@@ -10,6 +10,7 @@
 | V2EX | https://www.v2ex.com/ | 直接请求；有公开 JSON 接口 | 全站按回复数取，一天约 230 个新帖。少数节点要登录才能看，比如 aislop |
 | Linux.do | https://linux.do/ | 浏览器，要先过 Cloudflare 人机验证 | 一小时约 70 个新帖。地址还没能打开核实。备用：新帖转发频道 https://t.me/s/LinuxDoNew ，只有标题、分类和摘要 |
 | Product Hunt | https://www.producthunt.com/ | 浏览器，要先过 Cloudflare 人机验证；官方 feed：https://www.producthunt.com/feed | feed 能直接读，50 条，没有票数 |
+| Reddit | https://www.reddit.com/ | 浏览器 | 2026-12-09 加入。直接请求返回 403，内置浏览器也不让打开 reddit.com，地址还没能打开核实 |
 
 ## T2
 

@@ -1,6 +1,6 @@
 # 看别的平台上被讨论的 GitHub 链接
 
-> 什么时候用：收集社区平台（Hacker News、Reddit、Linux.do、V2EX 等）的帖子时，顺手做这件事。收集 X 时也做，X 上的不同之处见 x-community 文件夹的 [how-to-collect-x.md](../x-community/how-to-collect-x.md)。
+> 什么时候用：收集社区平台（Hacker News、Reddit、Linux.do、V2EX 等）的帖子时，顺手做这件事。收集 X 时也做，X 上的不同之处见 x 文件夹的 [how-to-collect-x.md](../x/how-to-collect-x.md)。
 > 目的：从社区讨论里发现 GitHub 上真正在火的项目和事件，补上只看 GitHub Trending 的不足。
 
 ## 为什么要做

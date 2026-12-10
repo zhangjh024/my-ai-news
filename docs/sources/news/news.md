@@ -13,6 +13,8 @@
 | The New York Times（纽约时报） | nytimes.com | 综合 |
 | CNBC | cnbc.com | 财经电视 |
 | Axios | axios.com | 综合 |
+| The Verge | theverge.com | 科技媒体 |
+| Wired（连线） | wired.com | 科技媒体 |
 
 ## T2：常报道 AI，或有别家替代不了的角度
 
@@ -32,6 +34,8 @@
 | BBC | bbc.com | 综合，多是跟进报道 |
 | CNN | cnn.com | 综合，多是跟进报道 |
 | NBC News | nbcnews.com | 综合，多是跟进报道 |
+| MIT Technology Review（麻省理工科技评论） | technologyreview.com | 科技媒体，AI 研究和深度报道 |
+| Tom's Hardware | tomshardware.com | 科技媒体，GPU 和芯片 |
 
 ## 聚合站
 

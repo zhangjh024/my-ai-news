@@ -180,7 +180,7 @@
 | papers.md | [TideDra/zotero-arxiv-daily](https://github.com/TideDra/zotero-arxiv-daily) | 6,189 | 2026-12 | 根据你的 Zotero 文献库，用 embedding 做个性化推荐 |
 | papers.md | [dw-dengwei/daily-arXiv-ai-enhanced](https://github.com/dw-dengwei/daily-arXiv-ai-enhanced) | 3,051 | 2026-12 | 每日爬取 arXiv，AI 总结后发布到 Pages |
 | communities.md | [polyrabbit/hacker-news-digest](https://github.com/polyrabbit/hacker-news-digest) | 754 | 2026-12 | LLM 总结 HN，有中文翻译和 RSS 输出 |
-| x-community.md | [liyedanpdx/reddit-ai-trends](https://github.com/liyedanpdx/reddit-ai-trends) | 880 | 2026-12 | 扫 AI 相关 subreddit 出趋势报告 |
+| communities.md | [liyedanpdx/reddit-ai-trends](https://github.com/liyedanpdx/reddit-ai-trends) | 880 | 2026-12 | 扫 AI 相关 subreddit 出趋势报告 |
 | github-huggingface.md | [wenbochang888/github-trending-spider](https://github.com/wenbochang888/github-trending-spider) | 164 | 2026-11 | GitHub Trending 加 HN，生成中文摘要 |
 
 ---
