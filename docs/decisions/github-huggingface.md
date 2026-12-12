@@ -18,6 +18,12 @@
 - **两种榜单**：同一时段，日榜榜首在 Trendshift 首页排第 8。[该仓库的历史图](https://trendshift.io/repositories/24012)当天的点是第 1，和 GitHub 日榜一致。首页标明是自有榜单。
 - **计数不一致**：历史榜列表给 [obra/superpowers](https://trendshift.io/repositories/17415) 标了 120 次。详情页默认图里能读到 119 个不同日期的排名点，其中 5 天排第 1，与图上标注的榜首天数一致。总数差异的原因没能核实。保留现有只作参考的处理。
 
+## 2026-12-12 用人工精选周刊检查补漏
+
+- **怎么试的**：从[科技爱好者周刊](https://github.com/ruanyf/weekly)打开[第 423 期](https://github.com/ruanyf/weekly/blob/master/docs/issue-423.md)，看完工具栏，选取两个有字幕翻译或音频处理功能的应用，分别读项目 README。
+- **结果**：[MoCast](https://github.com/ismoshushi/mocast) 的说明能核对到语音转写、翻译和总结，[Voxril](https://github.com/Harrison-Yuan/Voxril) 的说明能核对到本地 AI 变声。周刊对这两个应用的简介都没写 AI，只按关键词筛会漏。
+- **对照范围**：两个仓库均未出现在刚核对的 GitHub 日榜和新仓库搜索首页。没有完整搜索结果和历日快照，没能核实此前是否发现过它们，不能据此计算漏收率。本轮只核实项目用途，不作收录决定。
+
 ## 待定
 
 - 搜索快照可只存首页，也可以逐页取全并检查是否有缺页。建议按页核对唯一仓库数，记录页面提供的精确 star 数。没有精确值或缺少前一天记录时将增量留空，避免把首次看到的总量当成当天新增。
