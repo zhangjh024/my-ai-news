@@ -41,9 +41,22 @@ class TestWechat(TestCase):
         self.assertLess(text.index("mid=34&idx=1"), text.index("mid=34&idx=2"))
         self.assertIn(r"New \[title\]", text)
         self.assertEqual(text.count("[Title]"), 3)
+        self.assertEqual(text.count("3 篇的标题和订阅说明相同"), 3)
         self.assertEqual(text.count("缺号"), 1)
         self.assertNotIn("Not for storage", text)
         self.assertIn("没能核实", text)
+
+    def test_repeated_titles_do_not_establish_identical_descriptions(self):
+        for second in ("", "Title", "Another intro"):
+            with self.subTest(second=second):
+                raw = xml(entry(3, 1), entry(2, 1).replace("Not for storage", second),
+                          entry(1, 1).replace("Not for storage", second if second != "Another intro" else ""))
+                result = inspect("Sample", raw)
+                self.assertIn("1 个不同标题", result)
+                self.assertEqual(result.count("3 篇同标题"), 3)
+                self.assertEqual(result.count("https://mp.weixin.qq.com/s?"), 3)
+                self.assertNotIn("标题和订阅说明相同", result)
+                self.assertNotIn("Another intro", result)
 
     def test_rejects_unverifiable_articles_and_mixed_accounts(self):
         good = entry(12, 1)

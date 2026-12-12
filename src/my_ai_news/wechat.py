@@ -1,5 +1,6 @@
 """Inspect the article index of one listed public feed. Never request originals."""
 
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 import re
@@ -50,8 +51,9 @@ def inspect(name: str, data: bytes) -> str:
         raise CollectionError("公开订阅缺少名称或文章")
 
     account = None
-    batches: dict[str, dict[int, tuple[str, str]]] = {}
+    batches: dict[str, dict[int, tuple[str, str, str]]] = {}
     times: dict[str, datetime] = {}
+    titles, pairs = Counter(), Counter()
     for entry in entries:
         url = clean(entry.findtext("link"))
         title = clean(entry.findtext("title"))
@@ -69,19 +71,30 @@ def inspect(name: str, data: bytes) -> str:
         batch = batches.setdefault(mid, {})
         if idx in batch or times.setdefault(mid, published) != published:
             raise CollectionError("同一推送中序号重复或时间不一致")
-        batch[idx] = title, url
+        description = clean(entry.findtext("description"))
+        titles[title] += 1
+        if description and description != title:
+            pairs[title, description] += 1
+        batch[idx] = title, url, description
 
     lines = [f"# 公众号公开订阅 · {_safe(heading)}", "",
              f"清单名称为「{_safe(name)}」。订阅列出 {len(batches)} 批，共 {len(entries)} 篇。",
              "", "按订阅标注的北京时间排列，同批按原文序号排列。没能核实微信正文和每批是否收齐。"]
+    if len(titles) < len(entries):
+        lines.append(f"本次有 {len(titles)} 个不同标题。同标题或订阅说明相同不能证明正文相同，逐篇保留。")
     for mid in sorted(batches, key=times.get, reverse=True):
         articles = batches[mid]
         lines.extend(["", f"## {times[mid]:%Y-%m-%d %H:%M} · {len(articles)} 篇", ""])
         if max(articles) != len(articles):
             lines.extend(["**序号有缺号，本批可能不完整。**", ""])
-        for idx, (title, url) in sorted(articles.items()):
+        for idx, (title, url, description) in sorted(articles.items()):
             link = quote(url, safe=":/#?&=%+,;@~-._")
-            lines.append(f"- 第 {idx} 篇 · [{_safe(title)}]({link})")
+            note = ""
+            if pairs[title, description] > 1:
+                note = f" · {pairs[title, description]} 篇的标题和订阅说明相同"
+            elif titles[title] > 1:
+                note = f" · {titles[title]} 篇同标题"
+            lines.append(f"- 第 {idx} 篇 · [{_safe(title)}]({link}){note}")
     return "\n".join(lines) + "\n"
 
 
