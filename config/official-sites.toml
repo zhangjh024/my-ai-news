@@ -473,7 +473,7 @@ rule = "meta-research"
 company = "Meta"
 name = "AI Research（主发布渠道）"
 url = "https://research.meta.ai/"
-notes = "Muse 系列模型的发布、研究和安全文章。2026 年 8 月起模型发布都在这里，ai.meta.com/blog 7 月之后没再更新。个别条目链接到 muse.ai 和 ai.meta.com 上的原文"
+notes = "Muse 系列模型的发布、研究和安全文章。2026 年 8 月起模型发布都在这里。ai.meta.com/blog 首页可见的最新文章标为 2026-07-27，没能核实此后是否停更。个别条目链接到 muse.ai 和 ai.meta.com 上的原文"
 
 [[source]]
 id = "meta-news"

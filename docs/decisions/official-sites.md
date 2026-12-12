@@ -637,6 +637,12 @@
 - **怎么试的**：打开[产品页](https://grok.com/product/build/changelog)和[订阅](https://grok.com/product/build/changelog/rss.xml)，将 216 条订阅的锚点和 UTC 日期与前次在 Chrome 展开各栏得到的卡片逐一比对，一致。
 - **核对清单**：取 2026-11-12 至 2026-12-11 的 30 个完整 UTC 日。22 条更新分布在 16 天，其中 5 天有多条，11 月 30 日有 3 条。把“几乎每天”改成这次实际观察。产品页顶部的总体更新时间覆盖多个产品，不能用来给 Build 单独计数。
 
+## 2026-12-12 核对 Meta 旧博客原文的日期
+
+- **怎么试的**：从[开发者博客](https://dev.meta.ai/resources/blog)此前展开的卡片中，取实际指向[旧博客](https://ai.meta.com/blog/)的 6 个链接。逐一打开原文，核对文章所标日期与开发者目录创建时间的 UTC 日期。
+- **结果**：从[最早一篇](https://ai.meta.com/blog/scaling-how-we-build-test-advanced-ai/)的 2026-04-08 到[最晚一篇](https://ai.meta.com/blog/assistive-robotics-university-of-pittsburgh-sam-dino/)的 2026-07-27，6 组日期全部一致。旧博客首页的置顶文章是 [Muse Spark 1.1](https://ai.meta.com/blog/introducing-muse-spark-meta-model-api/)，标为 2026-07-09，早于最新一篇。
+- **边界**：没能核实首页未展示的文章和此后是否完全停更。清单改为记录首页可见的最新日期。其余旧文没有逐篇打开，保留原先的待核对处理。
+
 ## 待定
 
 - OpenAI 未标分类的条目可沿用全部略过的做法，也可只列出当天首次出现的标题供复核。建议单列候选，先不混入新增。隐私说明和项目公告也会缺标签，直接放开则会带入客户案例，历史未标分类的记录也不应一次报新。
