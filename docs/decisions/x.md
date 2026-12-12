@@ -79,6 +79,12 @@
 - [Dario Amodei 的个人页](https://darioamodei.com/)确认其为 Anthropic CEO。[Alex Albert 的个人页](https://alexalbert.me/)注明他在 Anthropic 从事技术工作，个人链接给出 @alexalbert__，与清单一致。
 - [Code w/ Claude 活动页](https://claude.com/code-with-claude/session/sf-live-coding-session-with-boris-cherny-and-jarred-sumner)在讲者栏将 Boris Cherny 列为 Claude Code 负责人。这能证明活动时的身份，没能核实当前具体职务。活动页和 Dario 的个人页没有给出各自的 X 账号链接。没有进入 X，近期发帖情况没能核实。
 
+## 2026-12-12 复核 Jim Fan 与 Clem Delangue 的资料入口
+
+- [Jim Fan 个人页](https://jimfan.me/)有直接指向 @DrJimFan 的入口，也有指向单条动态的链接。页面自述是 NVIDIA 高级研究科学家、AI Agents 项目负责人。没能核实自述更新时间或当前是否任机器人总监。NVIDIA 研究网站出现验证或登录提示，已停。
+- [Clem 的 Hugging Face 个人页](https://huggingface.co/clem)链接指向 @clementdelangue，大小写之外和清单相同。[AMD 的对谈介绍](https://www.amd.com/en/corporate/events/advancing-ai/sessions-catalog/shaping-the-future-of-ai-through-openness--a-fireside-chat-with-lisa-su-and-clem-delangue.html)称他为 Hugging Face CEO。只确认活动时的称谓。
+- 微软新闻站的 Satya Nadella 介绍页返回 HTTP 403，已停止访问。也没找到能直接确认 Madhu Guru 职位和账号的个人页或机构资料。这两项没能核实。没有通过镜像进入 X 或核验发帖。
+
 ## 待定
 
 - Grok 照新说明跑，搜索能不能按赞数筛。做不到的话，全站搜索要不要改用浏览器加小号，见 [how-to-collect-x.md](../sources/x/how-to-collect-x.md) 第 4 节。
