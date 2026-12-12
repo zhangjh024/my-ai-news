@@ -220,6 +220,34 @@ class TestState(TestCase):
             caught_up = update(db, SOURCE, client, NOW)
             self.assertEqual((caught_up.new, caught_up.revised), (1, 1))
 
+    def test_new_feed_channel_only_baselines_unambiguous_history(self):
+        app = replace(SOURCE, rule="channels", feed="", channels={"App": "https://example.org/app"})
+        both = replace(app, channels={"CLI": "https://example.org/cli", **app.channels})
+
+        def dated(*names):
+            data = feed(*names)
+            for key in names:
+                stamp = {"old": "2025-12-01", "edge": "2026-01-31", "next": "2026-02-01"}.get(key)
+                if stamp:
+                    data = data.replace(f"<title>{key}</title>".encode(),
+                                        f"<title>{key}</title><date>{stamp}T00:00:00Z</date>".encode())
+            return data
+
+        cli = dated("next", "edge", "old", "unknown", "shared").replace(
+            b"<title>shared</title>", b"<title>shared</title><date>2025-11-01</date><guid>cli</guid>")
+        established = dated("shared", "a")
+        client = Mock()
+        client.get.side_effect = [dated("a"), cli, established, cli, established,
+                                  cli.replace(b">old<", b">revised<"), established]
+        with database(self.path) as db:
+            self.assertEqual(update(db, app, client, NOW).status, "baseline")
+            added = update(db, both, client, NOW)
+            self.assertEqual((added.status, added.new, added.revised), ("ok", 4, 0))
+            titles = {r[0] for r in db.execute("SELECT json_extract(item, '$.title') FROM changes")}
+            self.assertEqual(titles, {"next", "edge", "unknown", "shared"})
+            self.assertEqual(update(db, both, client, NOW).new, 0)
+            self.assertEqual(update(db, both, client, NOW).revised, 1)
+
     def test_channel_catchup_keeps_history_and_counts_before_deduplication(self):
         source = replace(SOURCE, rule="channels", feed="", channels={
             "App": "https://example.org/app", "CLI": "https://example.org/cli",

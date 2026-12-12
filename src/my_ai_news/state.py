@@ -209,8 +209,10 @@ def _predates_check(published: str, previous: str, now: str) -> bool:
         if not all(stamp.tzinfo for stamp in times):
             return False
         boundary = min(times)
-        if len(published) == 10:
-            return date.fromisoformat(published) < boundary.astimezone(timezone(-timedelta(hours=12))).date()
+        # All Grok product feeds give midnight UTC even for unrelated releases.
+        if len(published) == 10 or published.endswith("T00:00:00+00:00"):
+            day = date.fromisoformat(published[:10])
+            return day < boundary.astimezone(timezone(-timedelta(hours=12))).date()
         stamp = datetime.fromisoformat(published)
         return stamp.tzinfo is not None and stamp < boundary
     except (ValueError, OverflowError):

@@ -210,6 +210,8 @@ def _channels(source, client, previous, max_pages):
     """A busy product must not hide a gap in another product's list."""
     anchors, items = [], []
     history, current = set(), set()
+    existing_links = set()
+    introduced = set()
     pages = scanned = filtered = 0
     for name, feed in source.channels.items():
         prefix = name + "|"
@@ -227,6 +229,10 @@ def _channels(source, client, previous, max_pages):
             # appear as a current update in a different product.
             keys = history if item.key in result.baseline_keys else current
             keys.add(tagged.key)
+            if prior:
+                existing_links.add(tagged.story_id)
+            elif previous:
+                introduced.add(tagged.key)
         scanned += result.batch.scanned
         filtered += result.batch.filtered
         pages += result.pages
@@ -235,7 +241,9 @@ def _channels(source, client, previous, max_pages):
     filtered += batch.filtered
     batch = replace(batch, scanned=scanned, filtered=filtered,
                     duplicates=scanned - filtered - len(batch.items))
-    return Snapshot(batch, tuple(anchors), pages, frozenset(history - current))
+    exclusive = frozenset(item.key for item in batch.items
+                          if item.key in introduced and item.story_id not in existing_links)
+    return Snapshot(batch, tuple(anchors), pages, frozenset(history - current), new_section_keys=exclusive)
 
 
 def _prompts(source, client, previous):
