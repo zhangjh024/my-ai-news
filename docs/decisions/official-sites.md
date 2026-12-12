@@ -972,7 +972,16 @@
 - **原因**：AI 栏目订阅 20 条中有 10 条把 `media:description` 放在文章的 `description` 前面。按同名字段取第一处会读到配图说明。现在解析文章时跳过 Media RSS 附件的字段。升级旧库时只用配图旧指纹核对，不能证明文章在首次纠正前是否改过摘要。
 - **复核**：在试跑库副本上回放含媒体字段的 7 个官网订阅，各跑 2 次，均无新增和修订。AI 栏目 20 条与 XML 中的文章描述逐一相符。按日回看时，原来有问题的 10 篇都显示了正确摘要。原库校验值不变。另用合成样例确认，仅改图片说明不报修订，之后改文章摘要会报。
 
+## 2026-12-12 Google 博客总页能补到哪些内容
+
+- **怎么试的**：从[总页](https://blog.google/)页脚打开[总订阅](https://blog.google/rss/)，20 条按 UTC 分布在 2026-12-09 至 2026-12-11。用标题或去跟踪参数后的原文地址逐条对照已接入的 Google 栏目。Chrome 首次能打开首页，但动态列表没有读到条目，另一次等页面完整加载时超时，没能核实动态列表是否与订阅一致。
+- **重合**：已有 10 篇原文。主发布页命中 6 篇，AI 栏目命中 5 篇，两者有 1 篇相同。主发布页命中的 6 篇中有 5 篇标题和日期都相符。另 1 篇 [Gemini Transcribe](https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-transcribe-1/) 的原文标题与总订阅相同，精选卡片却用另一标题。
+- **额外内容**：余下 10 个链接中，[Chrome 里的技能](https://blog.google/products-and-platforms/products/chrome/gemini-chrome-skills-update/)介绍创建和使用方式的变化，[医疗 AI 研究回顾](https://blog.google/innovation-and-ai/technology/health/10-years-health-ai-research/)与研究博客的眼科筛查回顾有交集，[Nano Banana 趋势](https://blog.google/products-and-platforms/products/gemini/nano-banana-trends-2026/)是应用盘点。它们都没有 AI 分类标签。链接不同不能推出都是新事件。
+- **边界**：[购物协议](https://blog.google/products-and-platforms/products/shopping/ucp-checkout-expansion/)谈到未来的 Gemini 使用场景，[防诈骗通报](https://blog.google/innovation-and-ai/technology/safety-security/fraud-scams-advisory-december-2026/)涉及 AI 的滥用与防护。总订阅还混有非 AI 游戏和手环更新。未改变正式清单和收录规则。
+
 ## 待定
+
+- **Google 博客总页**可以只用来核对已有文章，可以把其他栏目没覆盖的链接单列待核对，也可以全收。建议单列待核对，保留原来的主发布页和 AI 栏目，不把总页当作替代。现有栏目漏了 Chrome 技能等报道，但总页也有非 AI 消息。
 
 - Google 开发者博客可以沿用全栏目、只收 AI 和 Gemini，或保留全栏目并单列疑似客户案例复核。建议选最后一种。抽查时白名单会漏掉 5 篇与 AI 相关的文章，不能把标签外的内容一概排除。
 
