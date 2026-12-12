@@ -55,7 +55,7 @@ def load(path: Path = CONFIG) -> list[Source]:
             raise ValueError(f"字段值无效：{source.id}")
         if not isinstance(source.require_tags, bool) or source.identity not in ("version", "auto"):
             raise ValueError(f"分类或标识配置无效：{source.id}")
-        if source.rule not in ("", "feed") or (source.rule == "feed" and not source.feed):
+        if source.rule not in ("", "feed", "anthropic") or (source.rule == "feed" and not source.feed):
             raise ValueError(f"采集规则或订阅地址无效：{source.id}")
         if not re.fullmatch(r"[a-z0-9-]+", source.id) or source.id in seen:
             raise ValueError(f"信源 ID 无效或重复：{source.id}")

@@ -1,5 +1,6 @@
 """Read listings only. No embedded instructions or linked code are executed."""
 
+import json
 import re
 from urllib.parse import urljoin
 
@@ -64,4 +65,51 @@ def _feed(source: Source, data: bytes) -> Page:
 def read_page(source: Source, data: bytes) -> Page:
     if source.rule == "feed":
         return _feed(source, data)
+    if source.rule == "anthropic":
+        return _anthropic(source, data)
     raise CollectionError("未接入")
+
+
+def next_data(document, field: str):
+    """Decode public page data as JSON, never as JavaScript."""
+    chunks = []
+    for script in document.xpath("//script/text()"):
+        if not script.startswith("self.__next_f.push("):
+            continue
+        try:
+            payload, _ = json.JSONDecoder().raw_decode(script.split("(", 1)[1])
+        except ValueError:
+            continue
+        if len(payload) >= 2 and payload[0] == 1 and isinstance(payload[1], str):
+            chunks.append(payload[1])
+    data = "".join(chunks)
+    for match in re.finditer(re.escape(json.dumps(field)) + r"\s*:\s*", data):
+        try:
+            value, _ = json.JSONDecoder().raw_decode(data, match.end())
+            yield value
+        except ValueError:
+            continue
+
+
+def _anthropic(source: Source, data: bytes) -> Page:
+    document = html.fromstring(data.decode("utf-8"))
+    page = next((p for p in next_data(document, "initialPage")
+                 if isinstance(p, dict) and isinstance(p.get("posts"), list)), None)
+    if not page:
+        raise CollectionError("页面没有找到文章列表")
+    links = {urljoin(source.url, href).rstrip("/") for href in document.xpath("//a/@href")}
+    items = []
+    for post in page["posts"]:
+        slug = post["slug"]["current"]
+        path = post.get("linkedUrl") or "/" + post["articleType"] + "/" + slug
+        url = urljoin(source.url, path)
+        if url.rstrip("/") not in links:
+            raise CollectionError("页面里的文章地址和列表链接不一致")
+        tags = post.get("newsCategories") or post.get("topics") or []
+        items.append(Item(clean(post["title"]), url, date_text(post.get("publishedOn")),
+                          snippet(post.get("summary")), tuple(tags), post["_id"]))
+    next_links = document.xpath('//a[@rel="next"]/@href')
+    if next_links:
+        return Page(items, next_links[0])
+    note = "页面有更多文章，但未提供下一页链接，只核对首屏" if page.get("hasNextPage") else ""
+    return Page(items, note=note)

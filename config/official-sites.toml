@@ -69,6 +69,7 @@ notes = "全球事务团队的 newsletter"
 
 [[source]]
 id = "anthropic-news"
+rule = "anthropic"
 company = "Anthropic"
 name = "Newsroom（主发布渠道）"
 url = "https://www.anthropic.com/news"
