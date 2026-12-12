@@ -74,6 +74,11 @@
 - [Thariq 个人页](https://www.thariq.io/)没找到账号入口。[Techmeme 在 2026-11-26 收录的报道](https://techmeme.com/261126/p10)将他与 @trq212 关联，提到他在 10 月离开 Anthropic，之后加入 OpenAI。[RuntimeWire 关于 Cat Wu 的报道](https://runtimewire.com/article/cat-wu-joins-openai-core-products-product-management)写有 @_catwu，提到她在 10 月离开 Anthropic，11 月宣布加入 OpenAI 负责核心产品的产品管理。
 - 后两项是媒体记录，不能把报道日期当成实际到岗日。没能核实到岗日期或个人账号的最新动态，未进入 X。
 
+## 2026-12-12 复核 Anthropic 团队成员的公开资料
+
+- [Dario Amodei 的个人页](https://darioamodei.com/)确认其为 Anthropic CEO。[Alex Albert 的个人页](https://alexalbert.me/)注明他在 Anthropic 从事技术工作，个人链接给出 @alexalbert__，与清单一致。
+- [Code w/ Claude 活动页](https://claude.com/code-with-claude/session/sf-live-coding-session-with-boris-cherny-and-jarred-sumner)在讲者栏将 Boris Cherny 列为 Claude Code 负责人。这能证明活动时的身份，没能核实当前具体职务。活动页和 Dario 的个人页没有给出各自的 X 账号链接。没有进入 X，近期发帖情况没能核实。
+
 ## 待定
 
 - Grok 照新说明跑，搜索能不能按赞数筛。做不到的话，全站搜索要不要改用浏览器加小号，见 [how-to-collect-x.md](../sources/x/how-to-collect-x.md) 第 4 节。
