@@ -339,6 +339,26 @@ class TestDigest(TestCase):
         self.assertIn("过去 24 小时内有成功记录 **0 / 2**",
                       status(self.db, self.sources, TOMORROW + timedelta(seconds=1)))
 
+    def test_changed_catalog_excludes_old_runs_from_coverage_but_keeps_events(self):
+        from dataclasses import replace
+
+        run(self.db, feed("base"), OTHER)
+        save(self.db, self.sources, self.path, TODAY)
+        run(self.db, feed("later", "base"), OTHER)
+        run(self.db, feed("here"), SOURCE)
+        deferred = replace(OTHER, rule="", deferred="暂缓")
+        for sources in ([SOURCE], [SOURCE, deferred]):
+            text = render(self.db, sources, TODAY)
+            self.assertIn(f"已检查 1 / {len(sources)} 个来源", text)
+            self.assertIn(f"尚未接入 {len(sources) - 1} 个", text)
+            self.assertIn("不计入本期覆盖", text)
+            self.assertIn("新增 **1**", text)
+            self.assertIn("[later]", text)
+        save(self.db, [SOURCE], self.path, TOMORROW)
+        later = render(self.db, [SOURCE], TOMORROW)
+        self.assertNotIn("不计入本期覆盖", later)
+        self.assertNotIn("[later]", later)
+
     def test_reconnecting_after_a_gap_warns_once_even_without_errors(self):
         def observe(source, when):
             run(self.db, feed(source.id), source)

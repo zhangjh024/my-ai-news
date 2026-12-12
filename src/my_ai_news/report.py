@@ -240,12 +240,17 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *, edit
     catalog = {s.id: s for s in sources}
     labels = {s.id: s.label for s in sources}
     rows = db.execute("SELECT * FROM runs WHERE id>? ORDER BY id", (after,)).fetchall()
-    latest = {r["source"]: r for r in rows}
+    # Configuration can change between collection and publication. Use the
+    # current scope for coverage, but keep changes observed under the old one.
+    active = {s.id for s in sources if s.rule}
+    current = [r for r in rows if r["source"] in active]
+    inactive = {r["source"] for r in rows} - active
+    latest = {r["source"]: r for r in current}
     failures = [r for r in latest.values() if r["status"] == "error"]
     running = [r for r in latest.values() if r["status"] == "running"]
     stale = [labels.get(sid, sid) for sid, r in latest.items()
              if r["status"] in ("baseline", "ok") and _elapsed(now, r["observed"]) > timedelta(days=1)]
-    gaps = _collection_gaps(db, rows, after)
+    gaps = _collection_gaps(db, current, after)
     checked = len(latest) - len(failures) - len(running)
     pending = [s.label + (f"（{s.deferred}）" if s.deferred else "") for s in sources if not s.rule]
     missed = [s.label for s in sources if s.rule and s.id not in latest]
@@ -301,8 +306,11 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *, edit
              f"本期未查 {len(missed)} 个，尚未接入 {len(pending)} 个。"]
     if not checked:
         lines.extend(["", "**本期没有成功采集的来源，无法判断是否有更新。**"])
-    if failures or notes or missed or recovered or running or stale or gaps or partial:
+    if failures or notes or missed or recovered or running or stale or gaps or partial or inactive:
         lines.extend(["", "## 覆盖提醒", ""])
+        if inactive:
+            names = "、".join(labels.get(sid, sid) for sid in sorted(inactive))
+            lines.append("- 已停用来源不计入本期覆盖，先前采到的变更仍保留 · " + _safe(names))
         if stale:
             lines.append("- 超过 24 小时未成功采集 · " + _safe("、".join(stale)))
         if gaps:
