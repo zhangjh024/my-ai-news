@@ -1,0 +1,110 @@
+"""Shared representation of a listing. Preserve original links for the reader."""
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from hashlib import sha256
+import json
+import re
+from urllib.parse import unquote_plus, urlsplit, urlunsplit
+
+from .catalog import Source
+from .http import CollectionError
+
+
+def clean(text: str | None) -> str:
+    return " ".join((text or "").split())
+
+
+def date_text(text: str | None) -> str:
+    """Do not invent the day, timezone, or a missing publication date."""
+    text = clean(text)
+    if not text or re.fullmatch(r"\d{4}(-\d{2}(-\d{2})?)?", text):
+        return text
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        try:
+            dt = parsedate_to_datetime(text)
+        except (TypeError, ValueError, OverflowError):
+            return text
+    if dt.tzinfo:
+        dt = dt.astimezone(timezone.utc)
+    return dt.isoformat(timespec="seconds")
+
+
+def canonical(url: str) -> str:
+    parts = urlsplit(url)
+    if (parts.scheme not in ("http", "https") or not parts.hostname or parts.username is not None
+            or any(ord(c) < 32 for c in url)):
+        raise CollectionError("条目缺少可核对的原文地址")
+    query = []
+    for part in parts.query.split("&"):
+        key = unquote_plus(part.partition("=")[0]).lower()
+        if not key.startswith("utm_") and key not in {"gclid", "fbclid", "mc_cid", "mc_eid"}:
+            query.append(part)
+    # Many changelogs use fragments as the only way to distinguish versions.
+    return urlunsplit((parts.scheme, parts.netloc.lower(), parts.path.rstrip("/") or "/",
+                       "&".join(query), parts.fragment))
+
+
+@dataclass(frozen=True)
+class Item:
+    title: str
+    url: str
+    published: str = ""
+    summary: str = ""
+    tags: tuple[str, ...] = ()
+    uid: str = ""
+    review: bool = False
+
+    @property
+    def link(self) -> str:
+        return canonical(self.url)
+
+    @property
+    def key(self) -> str:
+        return "id:" + self.uid if self.uid else "url:" + self.link
+
+    @property
+    def fingerprint(self) -> str:
+        # Date-only corrections and tag reordering should not generate news.
+        fields = [self.title, self.summary, sorted(set(self.tags))]
+        return sha256(json.dumps(fields, ensure_ascii=False).encode()).hexdigest()
+
+
+@dataclass(frozen=True)
+class Page:
+    items: list[Item]
+    next_url: str = ""
+    note: str = ""
+
+
+@dataclass(frozen=True)
+class Batch:
+    items: list[Item]
+    scanned: int
+    filtered: int
+    duplicates: int
+    note: str = ""
+
+
+def select(source: Source, entries: list[Item], note: str = "") -> Batch:
+    if not entries:
+        raise CollectionError("未解析到任何条目，请核对页面结构")
+    if (source.require_tags or source.include) and not any(e.tags for e in entries):
+        raise CollectionError("全部分类缺失，无法执行筛选")
+    keep = {tag.casefold() for tag in source.include}
+    skip = {tag.casefold() for tag in source.exclude}
+    unique = {}
+    filtered = 0
+    for item in entries:
+        if not item.title or not item.link:
+            raise CollectionError("条目缺少标题或链接")
+        tags = {tag.casefold() for tag in item.tags}
+        if (source.require_tags and not tags) or (keep and not keep & tags) or skip & tags:
+            filtered += 1
+            continue
+        unique.setdefault(item.key, item)
+    return Batch(list(unique.values()), len(entries), filtered,
+                 len(entries) - filtered - len(unique), note)

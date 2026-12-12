@@ -2,6 +2,9 @@
 
 [[source]]
 id = "openai-news"
+rule = "feed"
+require_tags = true
+exclude = ["Startup"]
 company = "OpenAI"
 name = "新闻总页（主发布渠道）"
 url = "https://openai.com/news/"
@@ -139,6 +142,8 @@ notes = "Claude 应用的 system prompt 更新记录，按模型分页"
 
 [[source]]
 id = "claude-code"
+rule = "feed"
+identity = "version"
 company = "Anthropic"
 name = "Claude Code changelog"
 url = "https://code.claude.com/docs/en/changelog"

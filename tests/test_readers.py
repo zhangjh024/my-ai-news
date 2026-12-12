@@ -1,0 +1,63 @@
+from dataclasses import replace
+from unittest import TestCase
+
+from my_ai_news.catalog import Source
+from my_ai_news.http import CollectionError
+from my_ai_news.items import canonical, select
+from my_ai_news.readers import read_page
+
+SOURCE = Source("demo", "Lab", "News", "https://example.org/news/",
+                rule="feed", feed="https://example.org/feed")
+RSS = b"""<rss><channel>
+<item><title>Alpha</title><link>https://EXAMPLE.org/post/?utm_source=x</link>
+<category>Product</category><pubDate>Fri, 05 Jun 2026 01:00:00 +0200</pubDate>
+<description>&lt;b&gt;Headline&lt;/b&gt; &amp;amp; details</description></item>
+<item><title>Alpha</title><link>https://example.org/post</link><category>Product</category></item>
+<item><title>Promo</title><link>/sale</link><category>Startup</category></item>
+<item><title>Untitled tag</title><link>/story</link></item>
+</channel></rss>"""
+
+
+class TestFeed(TestCase):
+    def test_filter_deduplicate_and_keep_original(self):
+        src = replace(SOURCE, require_tags=True, exclude=("startup",))
+        batch = select(src, read_page(src, RSS).items)
+        self.assertEqual((batch.scanned, batch.filtered, batch.duplicates), (4, 2, 1))
+        item, = batch.items
+        self.assertEqual(item.link, "https://example.org/post")
+        self.assertIn("?utm_source=x", item.url)
+        self.assertEqual(item.published, "2026-06-04T23:00:00+00:00")
+        self.assertEqual(item.summary, "Headline & details")
+
+    def test_version_not_opaque_guid_and_not_shared_page(self):
+        raw = b"""<rss xmlns:c="urn:content"><channel><item><title>3.2.1</title>
+        <guid>random</guid><link>/log#3-2-1</link><c:encoded><![CDATA[
+        <ul><li>Faster</li><li>Smaller</li></ul>]]></c:encoded></item></channel></rss>"""
+        a, = read_page(replace(SOURCE, identity="version"), raw).items
+        self.assertEqual((a.uid, a.summary), ("3.2.1", "Faster Smaller"))
+        self.assertNotEqual(a.link, canonical("https://example.org/log#3-2-2"))
+        self.assertEqual(a.published, "")
+
+    def test_atom_and_semantic_query_parameters(self):
+        data = b"""<feed xmlns="http://www.w3.org/2005/Atom"><entry>
+        <title>Example</title><id>uuid:demo</id><link rel="self" href="entry"/>
+        <link href="/story?id=7&amp;utm_medium=rss&amp;idx=2"/>
+        <updated>2026-11-01</updated><category term="AI"/></entry></feed>"""
+        item, = read_page(SOURCE, data).items
+        self.assertEqual(item.link, "https://example.org/story?id=7&idx=2")
+        self.assertEqual(item.tags, ("AI",))
+        self.assertEqual(item.published, "")  # An edit is not a publication.
+        self.assertEqual(item.key, "id:uuid:demo")
+
+    def test_malformed_empty_and_incomplete_fail(self):
+        for data in (b"oops", b"<html/>", b"<rss/>", b'<!DOCTYPE rss><rss/>',
+                     b"<rss><channel><item><title>X</title></item></channel></rss>",
+                     RSS.replace(b"/story", b"javascript:alert(1)")):
+            with self.subTest(data=data[:20]), self.assertRaises(CollectionError):
+                select(SOURCE, read_page(SOURCE, data).items)
+
+    def test_filtering_everything_is_distinct_from_losing_tags(self):
+        src = replace(SOURCE, include=("Safety",))
+        self.assertFalse(select(src, read_page(src, RSS).items).items)
+        with self.assertRaisesRegex(CollectionError, "分类"):
+            select(src, read_page(src, RSS.replace(b"category", b"other")).items)

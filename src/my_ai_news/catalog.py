@@ -21,6 +21,10 @@ class Source:
     feed: str = ""
     notes: str = ""
     rule: str = ""
+    identity: str = "auto"
+    require_tags: bool = False
+    exclude: tuple[str, ...] = ()
+    include: tuple[str, ...] = ()
 
     @property
     def label(self) -> str:
@@ -35,12 +39,24 @@ def load(path: Path = CONFIG) -> list[Source]:
     sources = []
     seen = set()
     for row in data["source"]:
+        if not isinstance(row, dict):
+            raise ValueError("信源条目必须是表")
+        for key in ("include", "exclude"):
+            if key in row:
+                if not isinstance(row[key], list) or not all(isinstance(x, str) and x.strip() for x in row[key]):
+                    raise ValueError(f"{key} 需要标签列表")
+                row[key] = tuple(row[key])
         try:
             source = Source(**row)
         except TypeError as exc:
             raise ValueError(f"信源配置字段错误：{exc}") from exc
-        if not all(isinstance(v, str) and v.strip() for v in row.values()):
+        if not all(isinstance(v, str) and v.strip() for k, v in row.items()
+                   if k not in ("require_tags", "include", "exclude")):
             raise ValueError(f"字段值无效：{source.id}")
+        if not isinstance(source.require_tags, bool) or source.identity not in ("version", "auto"):
+            raise ValueError(f"分类或标识配置无效：{source.id}")
+        if source.rule not in ("", "feed") or (source.rule == "feed" and not source.feed):
+            raise ValueError(f"采集规则或订阅地址无效：{source.id}")
         if not re.fullmatch(r"[a-z0-9-]+", source.id) or source.id in seen:
             raise ValueError(f"信源 ID 无效或重复：{source.id}")
         for url in (source.url, source.feed):
