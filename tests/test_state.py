@@ -114,5 +114,7 @@ class TestState(TestCase):
             self.assertEqual(run(db, flip + yesterday + original, source).revised, 0)
             updated = flip + day(3, "Extra") + yesterday + day(1, "First", "a" * 601)
             self.assertEqual(run(db, updated, source).revised, 2)
+            retitled = run(db, updated.replace(b"Yesterday", b"Edited heading"), source)
+            self.assertEqual((retitled.new, retitled.revised), (0, 1))
             self.assertEqual(db.execute("SELECT count(*) FROM entries").fetchone()[0], 3)
             self.assertEqual(run(db, day(33, "Bad date"), source).status, "error")
