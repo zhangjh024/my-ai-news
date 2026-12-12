@@ -161,6 +161,27 @@ class TestDigest(TestCase):
         self.assertNotIn("首次接入预览", text)
         self.assertIn("Lab · News · Lab · Blog", text)
 
+    def test_original_title_comes_from_the_listing_with_the_latest_edit(self):
+        from dataclasses import replace
+
+        def listed(title):
+            return feed("same").replace(b">same<", f">{title}<".encode()).replace(
+                b"</item>", b"<description>Excerpt</description></item>")
+
+        run(self.db, listed("News title"))
+        run(self.db, listed("Blog title"), OTHER)
+        run(self.db, listed("Changed news"))
+        run(self.db, listed("First blog edit"), OTHER)
+        run(self.db, listed("Final blog edit"), OTHER)
+        report = render(self.db, [SOURCE, replace(OTHER, dated_sections=True)], TODAY)
+        self.assertIn("修订 **1**", report)
+        self.assertIn("[Final blog edit]", report)
+        self.assertIn("原标题为「Blog title」", report)
+        self.assertIn(f"[订阅摘录]({OTHER.feed})", report)
+        self.assertNotIn("News title", report)
+        self.assertNotIn("First blog edit", report)
+        self.assertIn("Lab · News · Lab · Blog", report)
+
     def test_latest_change_can_come_from_another_listing(self):
         for source in self.sources:
             run(self.db, feed("base"), source)

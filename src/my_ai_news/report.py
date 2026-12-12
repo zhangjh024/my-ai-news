@@ -333,8 +333,12 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *, edit
         others = db.execute("SELECT source FROM entries WHERE link=? ORDER BY source", (row["link"],))
         bylines = list(dict.fromkeys([first["source"], *(r[0] for r in others)]))
         item = _display_item(row, dates)
-        old = json.loads(first["previous"]) if first["previous"] else None
-        groups[first["kind"]].append((first["source"], item, bylines, old))
+        # An article can have different titles and excerpts on two listings.
+        # Compare against the same listing before its first edit this period.
+        initial, _ = events[row["source"], row["key"]]
+        previous = initial["previous"] if first["previous"] else None
+        old = json.loads(previous) if previous else None
+        groups[first["kind"]].append((row["source"], item, bylines, old))
 
     day = (edition or now.date()).isoformat()
     since = f"自上次出报（{last['written']}）以来" if last else "自开始采集以来"
