@@ -23,6 +23,31 @@ def listing(*slugs, nxt="", more=False, omit=False):
 
 
 class TestContinuity(TestCase):
+    def test_embedded_archive_backfill_and_burst_beyond_visible_cards(self):
+        from dataclasses import replace
+        source = replace(SOURCE, rule="openai-library")
+        def library(*slugs):
+            data = {"filters": [{"field": "topic", "options": [{"value": "t", "label": "Test"}]}],
+                    "items": [{"title": n, "href": "/" + n + "/", "date": "2025-01-01",
+                               "filters": {"topic": ["t"]}} for n in slugs]}
+            cards = "".join(f'<a href="/{s}"><time></time></a>' for s in slugs[:2])
+            script = "<script>self.__next_f.push(" + json.dumps([1, json.dumps(data)]) + ")</script>"
+            return (f"<main>{cards}<button>Load more</button></main>" + script).encode()
+
+        client = Mock()
+        client.get.return_value = library("one", "two", "old")
+        previous = ("url:https://example.org/one", "url:https://example.org/two")
+        first = collect(source, client, previous)
+        self.assertEqual(first.baseline_keys, {"url:https://example.org/old"})
+        self.assertEqual(first.batch.items[0].tags, ("Test",))
+        client.get.return_value = library("c", "b", "a", "one", "two", "old")
+        burst = collect(source, client, first.anchors)
+        self.assertEqual(len(burst.batch.items), 6)
+        self.assertFalse(burst.baseline_keys)
+        client.get.return_value = library("a", "b")
+        with self.assertRaises(CollectionError):
+            collect(source, client)
+
     def test_dated_listing_url_and_text_category(self):
         from my_ai_news.catalog import load
         source = next(s for s in load() if s.id == "google-developers")

@@ -63,14 +63,20 @@ def collect(source: Source, client: Client, previous: tuple[str, ...] = (),
             anchors = tuple(dict.fromkeys(keys))[:12]
             extra = page.extra
         seen.update(keys)
+        # An archive belongs to the main timeline. An independent dynamic
+        # section must establish continuity separately from the pinned cards.
+        overlap = seen.intersection(previous)
+        if extra and not source.browser_section:
+            overlap.update({item.key for item in extra}.intersection(previous))
         # One pinned item alone is not evidence of overlap for a multi-item list.
-        if not previous or len(seen.intersection(previous)) >= min(2, len(previous)):
+        if not previous or len(overlap) >= min(2, len(previous)):
             initial = frozenset()
             if extra:
-                current = tuple(dict.fromkeys("extra:" + item.key for item in extra))
-                if extra_prior and len(set(current) & set(extra_prior)) < min(2, len(extra_prior)):
+                current = tuple(dict.fromkeys("extra:" + item.key for item in extra))[:12]
+                if (source.browser_section and extra_prior
+                        and len(set(current) & set(extra_prior)) < min(2, len(extra_prior))):
                     raise CollectionError("动态栏目与上次重叠不足，可能漏收")
-                if not extra_prior:
+                if not extra_prior and (source.browser_section or seen.intersection(previous)):
                     initial = frozenset(item.key for item in extra if item.key not in seen)
                 extra_prior = current
                 items.extend(extra)

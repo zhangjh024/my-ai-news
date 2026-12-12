@@ -2,6 +2,7 @@
 
 import json
 import re
+from dataclasses import replace
 from datetime import date, datetime, timezone
 from hashlib import sha256
 from urllib.parse import urljoin
@@ -10,7 +11,7 @@ from lxml import etree, html
 
 from .catalog import Source
 from .http import CollectionError
-from .items import Item, Page, clean, date_text
+from .items import Item, Page, canonical, clean, date_text
 
 
 def snippet(value: str) -> str:
@@ -79,6 +80,8 @@ def read_page(source: Source, data: bytes) -> Page:
         return _meta_research(source, data)
     if source.rule == "meta-blog":
         return _meta_blog(source, data)
+    if source.rule == "openai-library":
+        return _openai_library(source, data)
     raise CollectionError("未接入")
 
 
@@ -129,6 +132,32 @@ def _anthropic(source: Source, data: bytes) -> Page:
         return Page(items, next_links[0])
     note = "页面有更多文章，但未提供下一页链接，只核对首屏" if page.get("hasNextPage") else ""
     return Page(items, note=note)
+
+
+def _openai_library(source: Source, data: bytes) -> Page:
+    document = html.fromstring(data.decode("utf-8"))
+    cards = {canonical(urljoin(source.url, link)) for link in document.xpath("//main//a[.//time]/@href")}
+    topics = {option["value"]: option["label"]
+              for filters in next_data(document, "filters") if isinstance(filters, list)
+              for field in filters if field.get("field") == "topic" for option in field["options"]}
+    for rows in next_data(document, "items"):
+        if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
+            continue
+        if not {"title", "href", "date", "filters"} <= rows[0].keys():
+            continue
+        visible, more = [], []
+        for row in rows:
+            item = Item(clean(row["title"]), urljoin(source.url, row["href"]),
+                        date_text(row["date"]), clean(row.get("description"))[:280])
+            tags = tuple(topics[tag] for tag in row["filters"]["topic"])
+            # Adding a filter label does not change the article itself.
+            target = visible if item.link in cards else more
+            target.append(replace(item, tags=tags, content_hash=item.fingerprint))
+        if cards and cards == {item.link for item in visible}:
+            if not more and document.xpath('//main//button[normalize-space(.)="Load more"]'):
+                raise CollectionError("页面仍可展开，但未找到更多文章")
+            return Page(visible, extra=tuple(more))
+    raise CollectionError("页面时间卡片和完整文章列表无法对应")
 
 
 def _meta_research(source: Source, data: bytes) -> Page:

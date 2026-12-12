@@ -17,13 +17,7 @@ company = "OpenAI"
 name = "安全与对齐"
 url = "https://openai.com/safety-alignment/"
 notes = "有只在这里发的对齐研究"
-rule = "html"
-[source.selectors]
-rows = "//main//a[.//time]"
-title = ".//span/span"
-href = "@href"
-date = ".//time/@datetime"
-summary = ".//span[contains(@class,\"whitespace-wrap\")]"
+rule = "openai-library"
 
 [[source]]
 id = "openai-deployment"

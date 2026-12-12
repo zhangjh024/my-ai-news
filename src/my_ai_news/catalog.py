@@ -99,7 +99,7 @@ def load(path: Path = CONFIG) -> list[Source]:
                 or (source.rule == "channels") != bool(source.channels)):
             raise ValueError(f"产品订阅配置无效：{source.id}")
         if (source.rule not in ("", "feed", "channels", "anthropic", "html", "daily",
-                                "gemini-log", "prompts", "meta-research", "meta-blog")
+                                "gemini-log", "prompts", "meta-research", "meta-blog", "openai-library")
                 or (source.rule == "feed" and not source.feed)):
             raise ValueError(f"采集规则或订阅地址无效：{source.id}")
         if not re.fullmatch(r"[a-z0-9-]+", source.id) or source.id in seen:
