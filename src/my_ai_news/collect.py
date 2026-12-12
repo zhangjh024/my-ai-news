@@ -180,11 +180,16 @@ def _channels(source, client, previous, max_pages):
 def _prompts(source, client, previous):
     """Rotate model pages. The first visit to a pre-existing model is a baseline."""
     models = prompt_models(source.url, client.get(source.url))
-    known = {key.removeprefix("pending:"): key for key in previous}
+    # Keep unvisited pages distinct from completed ones across rotations.
+    # Only a model added after initial setup should announce its latest section.
+    def model_url(key):
+        return key.removeprefix("pending:").removeprefix("new:")
+
+    known = {model_url(key): key for key in previous}
     if known and not models.keys() & known.keys():
         raise CollectionError("模型目录与上次没有重合，请核对页面")
     if previous:
-        fresh = [url for url in models if url not in known]
+        fresh = ["new:" + url for url in models if url not in known]
         queue = fresh + [key for url, key in known.items() if url in models]
     else:
         queue = ["pending:" + url for url in models]
@@ -192,16 +197,17 @@ def _prompts(source, client, previous):
     batch, waiting = queue[:6], queue[6:]
     items, initial = [], set()
     for key in batch:
-        url = key.removeprefix("pending:")
+        url = model_url(key)
         entries = prompt_dates(models[url], url, client.get(url))
         if key.startswith("pending:"):
             initial.update(item.key for item in entries)
-        elif url not in known:
+        elif key.startswith("new:"):
             initial.update(item.key for item in entries[1:])
         waiting.append(url)
         items.extend(entries)
     items.sort(key=lambda item: item.published, reverse=True)
-    note = f"模型页分批轮查，本次检查 {len(batch)} / {len(models)} 个"
+    ready = sum(key in models for key in waiting)
+    note = f"模型页分批轮查，本次检查 {len(batch)} 个，已建基线 {ready} / {len(models)} 个"
     if known.keys() - models.keys():
         note += "，部分旧模型已不在目录中"
     return Snapshot(select(source, items, note), tuple(waiting), len(batch) + 1, frozenset(initial))

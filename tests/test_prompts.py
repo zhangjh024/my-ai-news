@@ -27,6 +27,36 @@ def page(*days, variant="hello"):
 
 
 class TestPrompts(TestCase):
+    def test_new_models_across_batches_only_announce_each_latest_section(self):
+        client = Mock()
+        urls = {BASE + f"claude-{n}": page(1, 3, 2) for n in range(15)}
+        urls[SOURCE.url] = index([0])
+        client.get.side_effect = urls.__getitem__
+        with TemporaryDirectory() as tmp, database(Path(tmp)) as db:
+            self.assertEqual(update(db, SOURCE, client, NOW).status, "baseline")
+            urls[SOURCE.url] = index(range(15))
+            batches = [update(db, SOURCE, client, NOW) for _ in range(4)]
+            self.assertEqual([r.new for r in batches], [6, 6, 2, 0])
+            for result, count in zip(batches, (7, 13, 15, 15)):
+                self.assertIn(f"已建基线 {count} / 15", result.note)
+            self.assertEqual(db.execute("SELECT count(*) FROM entries").fetchone()[0], 45)
+            rows = db.execute("SELECT link FROM changes").fetchall()
+            self.assertEqual({r[0] for r in rows},
+                             {BASE + f"claude-{n}#day-3" for n in range(1, 15)})
+
+    def test_pending_initial_models_stay_quiet_when_new_models_take_priority(self):
+        client = Mock()
+        urls = {BASE + f"claude-{n}": page(2, 1) for n in range(14)}
+        urls[SOURCE.url] = index(range(7))
+        client.get.side_effect = urls.__getitem__
+        with TemporaryDirectory() as tmp, database(Path(tmp)) as db:
+            self.assertEqual(update(db, SOURCE, client, NOW).new, 0)
+            urls[SOURCE.url] = index(range(14))
+            self.assertEqual(update(db, SOURCE, client, NOW).new, 6)
+            self.assertEqual(update(db, SOURCE, client, NOW).new, 1)
+            self.assertEqual(db.execute("SELECT count(*) FROM entries").fetchone()[0], 28)
+            self.assertFalse(db.execute("SELECT 1 FROM changes WHERE link LIKE '%claude-6#%'").fetchone())
+
     def test_rotate_without_reporting_backfill_or_persisting_prompts(self):
         client = Mock()
         urls = {BASE + f"claude-{i}": page(1) for i in range(7)}
