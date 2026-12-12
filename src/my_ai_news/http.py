@@ -93,14 +93,14 @@ class Client:
         self.browser = browser
 
     def get(self, url: str, *, section: str = "", until_ids: tuple[str, ...] = (),
-            max_pages: int = 1) -> bytes:
+            max_pages: int = 1, wait_for: str = "") -> bytes:
         host = urlsplit(url).hostname or ""
         if host in self._blocked:
             raise Restricted("同域名本轮已遇到访问限制，跳过")
         try:
-            if self.browser and (section or until_ids):
+            if self.browser and (section or until_ids or wait_for):
                 _check_url(url, host)
-                return _render(url, host, section, self.timeout, until_ids, max_pages)
+                return _render(url, host, section, self.timeout, until_ids, max_pages, wait_for)
             return self._fetch(url, host)
         except Restricted:
             self._blocked.add(host)
@@ -151,7 +151,7 @@ class Client:
 
 
 def _render(url: str, host: str, section: str, timeout: float,
-            until_ids: tuple[str, ...], max_pages: int) -> bytes:
+            until_ids: tuple[str, ...], max_pages: int, wait_for: str = "") -> bytes:
     """Use a fresh Chrome context. A blocked visit is never retried by another client."""
     try:
         from playwright.sync_api import Error, sync_playwright
@@ -185,11 +185,18 @@ def _render(url: str, host: str, section: str, timeout: float,
                 page = browser.new_page(accept_downloads=False, service_workers="block")
                 page.set_default_timeout(timeout * 1000)
                 page.route("**/*", readonly)
-                response = page.goto(url, wait_until="domcontentloaded" if section else "load")
+                response = page.goto(url, wait_until="domcontentloaded" if section or wait_for else "load")
                 if not response or not response.ok:
                     raise Restricted("浏览器未能打开公开页面，已停止")
                 _check_response(response.status, response.headers)
                 check(page)
+                if wait_for:
+                    try:
+                        page.locator(wait_for).first.wait_for(state="visible")
+                    except Error:
+                        check(page)
+                        raise
+                    return check(page)
                 if section:
                     feed = page.locator(section)
                     feed.scroll_into_view_if_needed()

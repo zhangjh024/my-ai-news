@@ -126,6 +126,14 @@ trial="$(mktemp -d)"
 
 命令不访问微信正文，不调用 WeRSS，不保存数据，也不进入官网日报。
 
+## 核对 Terminal-Bench 成绩
+
+```sh
+./news terminal-bench
+```
+
+只读首页当前的榜单版本和成绩表，保留并列名次、模型设置和 agent。页面只有占位行时会报错。本机具备下方的浏览器环境时，可直接用 `./news terminal-bench --browser` 等待表格显示。命令不访问模型链接，不写库，也不按发布日期推断新上榜。
+
 ## 可选的 Chrome 读取
 
 本机有 Chrome 时，可再安装 Playwright。默认命令不需要浏览器。

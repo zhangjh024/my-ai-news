@@ -158,6 +158,8 @@ def main() -> int:
     thread.add_argument("--id", required=True, type=int, help="主帖编号")
     models = commands.add_parser("models", help="只读抽查 Hugging Face 热门模型的量化关系")
     models.add_argument("--rank", type=int, action="append", help="首页名次，可重复指定，最多三项，默认前三")
+    bench = commands.add_parser("terminal-bench", help="只读核对 Terminal-Bench 首页当前显示的成绩")
+    bench.add_argument("--browser", action="store_true", help="使用未登录的 Chrome 等待成绩表显示")
     papers = commands.add_parser("papers", help="单独核对 Hugging Face 每日论文榜")
     papers.add_argument("--data-dir", type=Path, help="本地状态目录")
     paper_mode = papers.add_mutually_exclusive_group()
@@ -199,6 +201,11 @@ def main() -> int:
                       help="按标注的发布日期回看本地记录，不登记出报")
     args = parser.parse_args()
     try:
+        if args.command == "terminal-bench":
+            from .http import Client
+            from .terminal_bench import check
+            print(check(Client(browser=args.browser)), end="")
+            return 0
         if args.command == "models":
             from .http import Client
             from .models import check

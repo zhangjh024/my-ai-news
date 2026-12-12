@@ -39,6 +39,12 @@
 - **重名和共用地址**：按完整模型栏与 agent 栏配对有 59 组，按模型链接与 agent 链接配对只有 58 组。第 19 名 Muse Ember 1.1 和第 32 名 Muse Ember 都用 Muse Code，推理设置都为 xhigh，指向同一[模型页](https://dev.meta.ai/models/muse-ember)和同一[工具文档](https://dev.meta.ai/docs/muse-code)。模型页当前标题是 Muse Ember 1.1。
 - **日期**：两行的 Release Date 分别是 2026-12-07 和 2026-11-09，与 [1.1 版公告](https://dev.meta.ai/resources/blog/build-with-muse-ember-1-1)和[早期版本公告](https://dev.meta.ai/resources/blog/build-with-muse-ember)的日期相符。没能核实首次上榜时间，不能按这列日期判断今日新上榜。
 
+## 2026-12-12 试跑独立的 Terminal-Bench 成绩核对
+
+- **怎么试的**：运行 `./news terminal-bench --browser`，用未登录的 Chrome 等待首页成绩行出现。只读选中版本和表格，按表头取值，不打开模型或工具链接。用已读到的两种初始页面核对直接读取的行为。
+- **结果**：联网读到 4.1 版共 59 行，两行并列第 3 名，两个 Muse Ember 版本都保留了。输出的名次、模型、agent、解决率和发布日期逐行与先前直接取得的实值表、Chrome 渲染的表一致。只有占位行的样本会明确报错。
+- **边界**：不根据发布时间判新旧，不写入官网日报。试跑库校验值前后一致。另用合成页面检查了缺列、错列、并列、组合重复和遇到访问限制后停止。
+
 ## 待定
 
 - **Terminal-Bench 怎么判新增**：可按榜上的发布日期，或比较同一版榜单两次实际观察到的完整模型名、推理设置和 agent。建议比较实值表，空表或榜单换版时不判上下榜，模型地址仅供回查。
