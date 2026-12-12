@@ -125,6 +125,12 @@
 - **补查**：重新打开[版本说明](https://gemini.google/release-notes/)和[订阅介绍](https://gemini.google/subscriptions/)。前面检查了页面链接和站点标签，漏看了页面中的 JSON-LD。两页的 `Organization` 都把品牌写为 Gemini，所属机构写为 Google，`sameAs` 列出的 Twitter 账号是 @geminiapp。与清单中的 @GeminiApp 一致。
 - **能确认的范围**：官网声明了这个账号。没有点开社交平台，账号是否可访问、是否仍在更新没能核实。
 
+## 2026-12-12 核对 Claude Code 和 LangChain 作者的账号线索
+
+- [Boris Cherny 的 GitHub 资料](https://github.com/bcherny)链接到[他的个人博客](https://borischerny.com/)。博客在 `twitter:site` 中写明 @bcherny，可以确认本人网站使用这个名字。GitHub 的同名用户名本身不能证明 X 账号归属。
+- [LangChain 的 Chat-Your-Data Challenge 公告](https://www.langchain.com/blog/chat-your-data-challenge)引用了署名 Harrison Chase、日期为 2023-02-06 的推文，署名和正文里的推文链接都对应 @hwchase17。能确认历史关联，没能核实现在是否沿用。
+- 两处都没有直接的个人主页链接。只读发布者提供的页面内容，没有进入 X 或 Twitter。账号当前状态和近期发帖没能核实。
+
 ## 待定
 
 - **兼有媒体与产品团队身份时怎么分级**：例如 swyx 可以按 Cognition 团队成员转到二级，也可先保留三级，等可核对具体发帖后再决定。建议先保留三级。任职关系已确认，是否经常发布自己团队的一手消息还没能核实。
