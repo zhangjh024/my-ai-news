@@ -146,6 +146,29 @@ class TestContinuity(TestCase):
         self.assertEqual((item.tags, item.published), (("AI",), "2025-12-02"))
         self.assertEqual(item.summary, "Abstract")
 
+    def test_repeated_boundary_article_does_not_count_as_two_seen_articles(self):
+        from my_ai_news.catalog import load
+        source = next(s for s in load() if s.id == "google-developers")
+
+        def page(*slugs, more=""):
+            cards = "".join(f"""<div><p class="search-result__eyebrow">DEC. 2, 2026 / AI</p>
+                <h3 class="search-result__title"><a href="/{slug}/">{slug}</a></h3></div>"""
+                            for slug in slugs)
+            return (cards + (f'<a aria-label="Next" href="?page={more}">Next</a>' if more else "")).encode()
+
+        client = Mock()
+        prior = tuple("url:" + source.url + slug for slug in ("known", "older"))
+        first = page("a", "b", more=2)
+        second = page("c", "known", more=3)
+        client.get.side_effect = [first, second, page("known", "older", "backfill")]
+        snapshot = collect(source, client, prior)
+        self.assertEqual((snapshot.pages, snapshot.batch.scanned, snapshot.batch.duplicates), (3, 7, 1))
+        self.assertEqual([i.title for i in snapshot.batch.items], ["a", "b", "c", "known", "older", "backfill"])
+        self.assertEqual(snapshot.baseline_keys, {"url:" + source.url + "backfill"})
+        client.get.side_effect = [first, second, page("known", "other")]
+        with self.assertRaisesRegex(CollectionError, "重叠不足"):
+            collect(source, client, prior)
+
     def test_single_page_with_dedicated_link(self):
         client = Mock()
         client.get.return_value = listing("special", "two", more=True)
