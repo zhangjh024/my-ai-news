@@ -65,11 +65,11 @@
 | 机器之心 | https://wechat2rss.xlab.app/feed/51e92aad2728acdd1fda7314be32b16639353001.xml | Wechat2RSS、BestBlogs | |
 | 量子位 | https://wechat2rss.xlab.app/feed/7131b577c61365cb47e81000738c10d872685908.xml | Wechat2RSS | |
 | 新智元 | https://wechat2rss.xlab.app/feed/ede30346413ea70dbef5d485ea5cbb95cca446e7.xml | Wechat2RSS、BestBlogs | |
-| 机器之心 SOTA 模型 | https://wechat2rss.bestblogs.dev/feed/2f520471856d56c7b3a95cd09eb777149b32828a.xml | BestBlogs | 机器之心旗下 |
+| 机器之心 SOTA 模型 | https://wechat2rss.bestblogs.dev/feed/2f520471856d56c7b3a95cd09eb777149b32828a.xml | BestBlogs | 机器之心旗下。订阅标题为机器之心SOTA |
 | 智东西 | https://wechat2rss.bestblogs.dev/feed/cfd52b4245ca6119b2fda4ef934832c689028927.xml | BestBlogs | |
 | AI 前线 | https://wechat2rss.bestblogs.dev/feed/25185b01482da0f485418ecb92e208b4416712fb.xml | BestBlogs | InfoQ 旗下 |
 | AI 科技评论 | https://wechat2rss.bestblogs.dev/feed/789e5fefb9cc2646ba7b680cb7a88378a34eb7a4.xml | BestBlogs | 雷峰网旗下 |
-| AI 科技大本营 | https://wechat2rss.bestblogs.dev/feed/dfd3b5e742e32d8032a445832373191957202bf3.xml | BestBlogs | CSDN 旗下 |
+| AI 科技大本营 | https://wechat2rss.bestblogs.dev/feed/dfd3b5e742e32d8032a445832373191957202bf3.xml | BestBlogs | 订阅标题为奇点折射，没能核实现在是否仍属 CSDN |
 | 智能涌现 | https://wechat2rss.bestblogs.dev/feed/049f4d78f94b31ab6afda95b1a65f0e562c8d5c2.xml | BestBlogs | 36 氪旗下 |
 | 晚点 AI | https://wechat2rss.bestblogs.dev/feed/316def62ee3a6d499bf3981ffe22a09bf7256265.xml | BestBlogs | 晚点旗下 |
 | 甲子光年 | https://wechat2rss.bestblogs.dev/feed/1c4008936645d5c17239d99bba91522cf2bdfa26.xml | BestBlogs | |
