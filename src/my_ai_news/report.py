@@ -12,7 +12,7 @@ from tempfile import NamedTemporaryFile
 from urllib.parse import quote
 
 from .catalog import Source
-from .items import clean
+from .items import Item, clean
 
 
 def _safe(value: str) -> str:
@@ -143,7 +143,9 @@ def _story(item: dict, labels: list[str], source: Source | None, previous: dict 
     when = item["published"] or ("更新于 " + item["updated"] if item.get("updated") else "日期未知")
     meta = " · ".join(filter(None, [*labels, when, item.get("subsection"), *item["tags"]]))
     lines = [f"- [{_safe(item['title'])}]({link})", f"  - {_safe(meta)}"]
-    if previous and previous["title"] != item["title"]:
+    if item.get("reverted"):
+        lines.append("  - 本期曾有改动，采集到的内容已恢复到本期首次修订前的版本。")
+    elif previous and previous["title"] != item["title"]:
         lines.append(f"  - 原标题为「{_safe(previous['title'])}」")
     if (previous and previous.get("page_hash") and item.get("page_hash")
             and previous["page_hash"] != item["page_hash"] and previous["summary"] == item["summary"]):
@@ -311,7 +313,7 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *, edit
     # for pending items without modifying the history or an already saved report.
     events = {}
     for row in db.execute("""
-        SELECT c.run, c.source, c.key, c.kind, c.previous,
+        SELECT c.run, c.source, c.key, c.kind, c.previous, e.fingerprint,
                coalesce(e.link, c.link) AS link, coalesce(e.item, c.item) AS item
         FROM changes c LEFT JOIN entries e ON e.source=c.source AND e.key=c.key
         WHERE c.run>? ORDER BY c.run, c.rowid
@@ -338,6 +340,8 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *, edit
         initial, _ = events[row["source"], row["key"]]
         previous = initial["previous"] if first["previous"] else None
         old = json.loads(previous) if previous else None
+        if old and initial["run"] != row["run"] and Item(**old).fingerprint == row["fingerprint"]:
+            item["reverted"] = True
         groups[first["kind"]].append((row["source"], item, bylines, old))
 
     day = (edition or now.date()).isoformat()

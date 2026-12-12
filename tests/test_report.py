@@ -61,6 +61,37 @@ class TestDigest(TestCase):
         self.assertIn("摘录未变", text)
         self.assertNotIn("replacement", text)
 
+    def test_reverted_edit_is_visible_once_without_hiding_changes_beyond_the_excerpt(self):
+        from dataclasses import replace
+
+        log = replace(SOURCE, track_details=True)
+        data = feed("v1").replace(b"</item>", b"<description>" + b"a" * 300 +
+                                  b" ending</description></item>")
+        run(self.db, data, log)
+        run(self.db, data.replace(b"ending", b"first edit"), log)
+        run(self.db, data.replace(b"ending", b"second edit"), log)
+        changed = render(self.db, [log], TODAY)
+        self.assertIn("摘录未变", changed)
+        self.assertNotIn("已恢复到", changed)
+
+        run(self.db, data, log)
+        report = save(self.db, [log], self.path, TODAY).read_text()
+        self.assertIn("修订 **1**", report)
+        self.assertIn("已恢复到", report)
+        self.assertNotIn("摘录未变", report)
+        self.assertNotIn("已恢复到", render(self.db, [log], TOMORROW))
+
+    def test_new_item_reverting_to_its_initial_title_stays_new(self):
+        run(self.db, feed("base"))
+        latest = feed("new", "base")
+        run(self.db, latest)
+        run(self.db, latest.replace(b">new<", b">edited<"))
+        run(self.db, latest)
+        report = render(self.db, self.sources, TODAY)
+        self.assertIn("新增 **1**", report)
+        self.assertIn("修订 **0**", report)
+        self.assertNotIn("已恢复到", report)
+
     def test_report_preview_and_same_day_retry_do_not_lose_news(self):
         run(self.db, feed("base"))
         first = render(self.db, self.sources, TODAY)
