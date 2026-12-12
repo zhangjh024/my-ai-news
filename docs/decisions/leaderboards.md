@@ -27,6 +27,12 @@
 - **怎么试的**：上一轮的初始页面里，174 个详情链接有 6 个以 `/site/` 开头，来自 5 个不同域名。没有把折叠项计算在内。
 - **核对**：[lark-shared](https://www.skills.sh/site/open.feishu.cn/lark-shared) 的 Source 指向飞书开放平台，[anti-prose-slop](https://www.skills.sh/site/proseify.xyz/anti-prose-slop) 指向 Proseify。此前核过的两份 agent-browser 详情直接指向 GitHub 仓库。清单已改正“都对应 GitHub 仓库”。没能核实网站背后是否另有仓库。
 
+## 2026-12-12 核对 skills.sh 的时间窗口
+
+- **Trending**：再次打开[榜单](https://www.skills.sh/trending)，页签为 Trending (24h)，网页标题和简介都写本周。两者不一致。没能核实实际窗口，不能直接用页面读数计算一天新增安装量。
+- **Hot**：[页面](https://www.skills.sh/hot)简介写明把最近一小时与昨天同一小时作比较。初始页面读取 174 个未折叠条目，带加号的数值依次持平或下降。第 17 名两列为 18 和 +16，第 18 名为 39 和 +15。只看前一列会把这两行顺序排反。
+- **边界**：[官方说明](https://www.skills.sh/docs)提到统计依据是命令行工具的匿名安装数据。此处只核对页面指标和本次已显示的名次，未核实折叠项或真实安装行为。
+
 ## 待定
 
 - 对只标网站的 skill，可以先按完整详情地址保留，也可在核实仓库后才计入项目数。建议榜单保留详情地址，同 GitHub 对照时只合并有明确仓库依据的项。同一网站也有多个不同的 skill。
