@@ -17,6 +17,13 @@ company = "OpenAI"
 name = "安全与对齐"
 url = "https://openai.com/safety-alignment/"
 notes = "有只在这里发的对齐研究"
+rule = "html"
+[source.selectors]
+rows = "//main//a[.//time]"
+title = ".//span/span"
+href = "@href"
+date = ".//time/@datetime"
+summary = ".//span[contains(@class,\"whitespace-wrap\")]"
 
 [[source]]
 id = "openai-deployment"
@@ -61,6 +68,13 @@ company = "OpenAI"
 name = "Signals"
 url = "https://openai.com/signals/"
 notes = "经济研究，有只在这里发的报告"
+rule = "html"
+[source.selectors]
+rows = "//main//a[.//h3 or contains(@data-analytics,\"recent-news-\")]"
+title = "@aria-label | .//h3"
+href = "@href"
+date = "substring-before(.//span[contains(@class,\"whitespace-wrap\")], \"|\")"
+summary = "substring-after(.//span[contains(@class,\"whitespace-wrap\")], \"|\")"
 
 [[source]]
 id = "openai-prompt"

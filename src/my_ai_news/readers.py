@@ -157,4 +157,8 @@ def _listing(source: Source, data: bytes) -> Page:
         items.append(Item(selectors.prefix + title, urljoin(source.url, link),
                           listing_date(first(row, selectors.date)),
                           first(row, selectors.summary)[:280], tags))
-    return Page(items, first(document, selectors.next))
+    next_url = first(document, selectors.next)
+    buttons = document.xpath("//main//button")
+    has_more = any(text(b).casefold() in {"load more", "see more", "view more"} for b in buttons)
+    note = "页面有更多内容，当前只核对首屏" if has_more and not next_url else ""
+    return Page(items, next_url, note)

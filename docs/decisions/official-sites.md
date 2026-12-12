@@ -104,6 +104,11 @@
 - [Responsible Scaling Policy](https://www.anthropic.com/responsible-scaling-policy)的版本表列出政策生效时间，下面的更新记录还有风险报告。按页面带日期和锚点的 13 个更新小节采集，避免把生效日期当发布时间。仅替换原有文件、未改页面小节的情况仍可能漏掉。
 - [Alignment Science](https://alignment.anthropic.com/) 列表有 96 个不同的文章链接。按前面的月份标题归属，保留到月的精度。三个页面回放均未重复报新。
 
+## 2026-12-12 OpenAI 安全研究和 Signals 首屏核对
+
+- [安全研究](https://openai.com/safety-alignment/)读到 20 个不同链接，都有日期。[Signals](https://openai.com/signals/) 的近期新闻用两种不同标记，按一种标记初次只读到 2 条，逐项对照后修正为 6 条。另有 10 个报告链接，日期只到月。
+- Signals 两类共 16 个不同链接、14 个不同标题，既有新闻解读也有报告原文。保留不同的原文链接。两页均有加载更多按钮，当前在日报标明只检查首屏。
+
 ## 待定
 
 - 是否安装系统定时任务、采用本机通知或其他送达方式。建议先看本地日报，确认内容和漏收提示有用后再开通知。

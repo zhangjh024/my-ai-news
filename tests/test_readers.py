@@ -82,6 +82,9 @@ class TestPublicLists(TestCase):
         self.assertEqual(item.url, "https://example.org/news/feature")
         month = read_page(src, html.replace(b"Dec 5,", b"December")).items[0]
         self.assertEqual(month.published, "2026-12")
+        one_page = html.split(b'<a href="?page')[0]
+        more = b"<main>" + one_page + b"<button>Load more</button></main>"
+        self.assertIn("首屏", read_page(src, more).note)
         with self.assertRaises(CollectionError):
             read_page(src, html.replace(b"<h2>", b"<aside>"))
 
