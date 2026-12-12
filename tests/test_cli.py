@@ -392,6 +392,31 @@ class TestCLI(TestCase):
         self.assertFalse(path.exists())
         self.client.get.assert_not_called()
 
+    def test_slow_output_does_not_hold_a_reader_lock_against_collection(self):
+        from contextlib import closing
+        import sqlite3
+
+        self.client.get.return_value = feed("base")
+        self.assertEqual(self.call("collect")[0], 0)
+        day = Path(self.call("report", "--save")[1].strip()).stem
+        real_print = print
+
+        def check_writer(*args, **kwargs):
+            with closing(sqlite3.connect(Path(self.directory) / "news.sqlite3", timeout=0)) as writer:
+                try:
+                    writer.execute("BEGIN EXCLUSIVE")
+                except sqlite3.OperationalError as exc:
+                    self.fail(f"output kept a read transaction open: {exc}")
+                writer.rollback()
+            real_print(*args, **kwargs)
+
+        for cmd in (("status",), ("report",), ("report", "--saved", day),
+                    ("report", "--published-on", day), ("run", "--dry-run")):
+            with self.subTest(cmd=cmd), patch("builtins.print", side_effect=check_writer):
+                code, out, _ = self.call(*cmd)
+                self.assertEqual(code, 0)
+                self.assertTrue(out)
+
     def test_preview_is_read_only_while_a_collection_is_in_flight(self):
         from my_ai_news.state import database
         from test_state import NOW

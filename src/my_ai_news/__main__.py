@@ -23,6 +23,8 @@ def run_collection(entries, args, parser):
             print(f"{day} 日报文件与出报副本不一致，原文件已保留。"
                   f"使用相同数据目录执行 ./news report --saved {day} 可查看原版。", file=sys.stderr)
 
+    # Build query results inside a consistent snapshot, then close the
+    # database before a pager or slow pipe can block the next collection.
     if args.command == "discussions":
         from .discussions import lookup, render_discussions, render_repositories, repository_evidence
         now = datetime.now(timezone.utc)
@@ -39,17 +41,19 @@ def run_collection(entries, args, parser):
         posts = lookup(Client(), day)
         observed = datetime.now(timezone.utc)
         if args.repositories:
-            print(render_repositories(archive, day, posts, observed), end="")
+            body = render_repositories(archive, day, posts, observed)
         else:
             with read_database(directory) as db:
-                print(render_discussions(db, entries, day, posts, observed), end="")
+                body = render_discussions(db, entries, day, posts, observed)
+        print(body, end="")
         return 0
     if args.command == "papers":
         from .papers import capture, render_papers
         connection = read_database if args.on else database
         with connection(directory) as db:
             day = args.on or capture(db, Client(), args.date)
-            print(render_papers(db, day), end="")
+            body = render_papers(db, day)
+        print(body, end="")
         return 0
     if args.command == "github-search":
         from .github_search import capture, render_search
@@ -58,18 +62,21 @@ def run_collection(entries, args, parser):
         connection = read_database if args.on else database
         with connection(directory) as db:
             day = args.on or capture(db, Client(), args.pages)
-            print(render_search(db, day), end="")
+            body = render_search(db, day)
+        print(body, end="")
         return 0
     if args.command == "trending":
         from .trending import capture, render_daily
         connection = read_database if args.on else database
         with connection(directory) as db:
             day = args.on or capture(db, Client(), datetime.now(timezone.utc))
-            print(render_daily(db, day), end="")
+            body = render_daily(db, day)
+        print(body, end="")
         return 0
     if args.command == "status":
         with read_database(directory) as db:
-            print(status(db, entries), end="")
+            body = status(db, entries)
+        print(body, end="")
         return 0
     if args.command == "report":
         writing = args.save or args.restore is not None
@@ -82,19 +89,19 @@ def run_collection(entries, args, parser):
                 body = saved_copy(db, args.saved)
                 if body is None:
                     raise ValueError(f"没有这一天的日报副本：{args.saved}")
-                print(body, end="")
             elif args.published_on:
-                print(published_on(db, entries, args.published_on), end="")
+                body = published_on(db, entries, args.published_on)
             elif args.restore:
-                print(restore(db, directory, args.restore))
+                body = str(restore(db, directory, args.restore)) + "\n"
                 verify_report(db, args.restore)
             elif args.save:
                 if not db.execute("SELECT 1 FROM runs LIMIT 1").fetchone():
                     parser.error("尚无采集记录，先运行 ./news collect")
-                print(save(db, entries, directory, now))
+                body = str(save(db, entries, directory, now)) + "\n"
                 verify_report(db, now.date())
             else:
-                print(render(db, entries, now), end="")
+                body = render(db, entries, now)
+        print(body, end="")
         return 0
 
     active = [s for s in entries if s.rule]
@@ -109,7 +116,8 @@ def run_collection(entries, args, parser):
             parser.error(f"不是数据目录：{directory}")
         path = directory / "news.sqlite3"
         with (read_database(directory) if path.exists() or path.is_symlink() else nullcontext()) as db:
-            print(preview(db, directory, selected, datetime.now(), args.hour, args.interval))
+            plan = preview(db, directory, selected, datetime.now(), args.hour, args.interval)
+        print(plan)
         return 0
     client = Client(browser=args.browser)
     failed = False
