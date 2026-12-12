@@ -109,6 +109,12 @@
 - [Behind the Craft 的介绍](https://creatoreconomy.so/about)能确认 Peter 做 AI 教程和访谈，没找到账号入口。再看 [Peter Yang 的公开资料](https://github.com/petergyang)，能同时对上刊物、网站和 @petergyang。
 - 只核实了身份和公开入口，没有访问 X 或 Twitter，没能核实各账号最新发帖。
 
+## 2026-12-12 核对投资人的简介和三级账号入口
+
+- [YC 的个人介绍](https://www.ycombinator.com/people/garry-tan)把 Garry Tan 列为总裁兼 CEO，给出 @garrytan。[Nikunj Kothari 的个人介绍](https://www.nikunjk.com/about)和 [South Park Commons 的团队页](https://www.southparkcommons.com/team/aditya-agarwal)分别给出 @nikunj 和 @adityaag，前者是 FPV Ventures 合伙人，后者是 South Park Commons 普通合伙人。
+- FirstMark 团队页返回 403，已停止访问该站。另在 [Matt Turck 本人的网站](https://www.mattturck.com/about)确认他是 FirstMark 合伙人，列有 MAD 播客和 @mattturck。
+- **合计**：和二级用相同办法核对，三级 11 个账号都能从本人或机构的公开页面找到入口。没有访问 X 或 Twitter，没能核实各账号近期发帖和原创比例。
+
 ## 待定
 
 - **兼有媒体与产品团队身份时怎么分级**：例如 swyx 可以按 Cognition 团队成员转到二级，也可先保留三级，等可核对具体发帖后再决定。建议先保留三级。任职关系已确认，是否经常发布自己团队的一手消息还没能核实。

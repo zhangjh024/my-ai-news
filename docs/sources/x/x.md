@@ -67,7 +67,7 @@
 | Rowan Cheung | https://x.com/rowancheung | AI 日报 The Rundown 创始人 |
 | Peter Yang | https://x.com/petergyang | Behind the Craft 作者，做 AI 教程和访谈 |
 | Dan Shipper | https://x.com/danshipper | Every 联合创始人兼 CEO，写 AI 专栏 Chain of Thought |
-| Garry Tan | https://x.com/garrytan | YC 总裁 |
-| Matt Turck | https://x.com/mattturck | FirstMark 投资人，MAD 播客 |
-| Nikunj Kothari | https://x.com/nikunj | FPV Ventures 投资人 |
-| Aditya Agarwal | https://x.com/adityaag | South Park Commons 投资人 |
+| Garry Tan | https://x.com/garrytan | YC 总裁兼 CEO |
+| Matt Turck | https://x.com/mattturck | FirstMark 合伙人，MAD 播客 |
+| Nikunj Kothari | https://x.com/nikunj | FPV Ventures 合伙人 |
+| Aditya Agarwal | https://x.com/adityaag | South Park Commons 普通合伙人 |
