@@ -1,7 +1,7 @@
 """Local, atomic digests. A preview never consumes a change."""
 
 from collections import defaultdict
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from html import escape
 import json
 import os
@@ -19,8 +19,13 @@ def _safe(value: str) -> str:
     return re.sub(r"([\\\[\]_*!|\x60~])", r"\\\1", escape(clean(value), quote=False))
 
 
-def status(db: sqlite3.Connection, sources: list[Source]) -> str:
+def _elapsed(now: datetime, observed: str) -> timedelta:
+    return now.astimezone(timezone.utc) - datetime.fromisoformat(observed).astimezone(timezone.utc)
+
+
+def status(db: sqlite3.Connection, sources: list[Source], now: datetime | None = None) -> str:
     """Summarize source health independently of the delivery checkpoint."""
+    now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).replace(microsecond=0)
     rows = db.execute("""
         WITH history AS (
             SELECT source, max(id) AS attempt,
@@ -56,7 +61,11 @@ def status(db: sqlite3.Connection, sources: list[Source]) -> str:
     states = {"baseline": "基线", "ok": "成功", "error": "失败", "running": "尚未完成"}
     active = [s for s in sources if s.rule]
     good = sum(s.id in attempts and attempts[s.id]["status"] in ("baseline", "ok") for s in active)
+    ages = {s.id: _elapsed(now, attempts[s.id]["success"]) for s in active
+            if s.id in attempts and attempts[s.id]["success"]}
+    recent = sum(timedelta(0) <= age <= timedelta(days=1) for age in ages.values())
     lines = ["# 官网采集状态", "",
+             f"截至 {now:%Y-%m-%d %H:%M} UTC，过去 24 小时内有成功记录 **{recent} / {len(active)}**。",
              f"最近一次检查成功 **{good} / {len(active)}**，尚未接入 {len(sources) - len(active)} 个。",
              "", "采集时间按 UTC 显示。保留数取自上次成功采集。日期覆盖为库中有完整发布日期的条数与总条数，"
              "不计待核对和仅给出更新时间的条目。最晚日期只代表库中所见，无法据此断定停更。",
@@ -66,6 +75,10 @@ def status(db: sqlite3.Connection, sources: list[Source]) -> str:
         sid = source.id
         row = attempts.get(sid)
         state = states.get(row["status"], "未知") if row else "未采集"
+        if sid in ages and ages[sid] > timedelta(days=1):
+            state += "（距上次成功超过 24 小时）"
+        elif sid in ages and ages[sid] < timedelta(0):
+            state += "（成功时间在未来，请核对时钟）"
         cells = [source.label, state if source.rule else "未接入",
                  stamp(row["observed"]) if row else "—", stamp(row["success"]) if row else "—",
                  str(row["accepted"]) if row and row["success"] else "—",
@@ -189,6 +202,8 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime) -> str:
     latest = {r["source"]: r for r in rows}
     failures = [r for r in latest.values() if r["status"] == "error"]
     running = [r for r in latest.values() if r["status"] == "running"]
+    stale = [labels.get(sid, sid) for sid, r in latest.items()
+             if r["status"] in ("baseline", "ok") and _elapsed(now, r["observed"]) > timedelta(days=1)]
     checked = len(latest) - len(failures) - len(running)
     pending = [s.label + (f"（{s.deferred}）" if s.deferred else "") for s in sources if not s.rule]
     missed = [s.label for s in sources if s.rule and s.id not in latest]
@@ -235,8 +250,10 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime) -> str:
              f"本期未查 {len(missed)} 个，尚未接入 {len(pending)} 个。"]
     if not checked:
         lines.extend(["", "**本期没有成功采集的来源，无法判断是否有更新。**"])
-    if failures or notes or missed or recovered or running:
+    if failures or notes or missed or recovered or running or stale:
         lines.extend(["", "## 覆盖提醒", ""])
+        if stale:
+            lines.append("- 超过 24 小时未成功采集 · " + _safe("、".join(stale)))
         for r in running:
             lines.append(f"- 采集尚未完成 · {_safe(labels.get(r['source'], r['source']))}")
         for r in failures + notes:

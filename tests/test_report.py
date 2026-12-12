@@ -259,6 +259,39 @@ class TestDigest(TestCase):
         self.assertIn("未接入", text)
         self.assertIn("等待核实", text)
 
+    def test_old_success_does_not_mask_a_missed_day_of_collection(self):
+        from dataclasses import replace
+
+        run(self.db, feed("a"))
+        run(self.db, feed("b"), OTHER)
+        self.db.execute("UPDATE runs SET observed=? WHERE source=?",
+                        ("2026-02-01T03:00:00-05:00", OTHER.id))
+        pending = replace(SOURCE, id="c", rule="", deferred="等待核实")
+        text = status(self.db, [SOURCE, OTHER, pending], TOMORROW)
+        self.assertIn("最近一次检查成功 **2 / 2**", text)
+        self.assertIn("过去 24 小时内有成功记录 **1 / 2**", text)
+        self.assertEqual(text.count("超过 24 小时"), 1)
+        self.assertIn("超过 24 小时", next(t for t in text.splitlines() if "Lab · News" in t))
+        self.assertNotIn("超过 24 小时", render(self.db, self.sources, TODAY))
+        digest = render(self.db, self.sources, TOMORROW)
+        self.assertIn("超过 24 小时未成功采集 · Lab · News", digest)
+        self.assertNotIn("超过 24 小时未成功采集 · Lab · Blog", digest)
+        self.assertIn("过去 24 小时内有成功记录 **0 / 2**",
+                      status(self.db, self.sources, TOMORROW + timedelta(seconds=1)))
+
+    def test_recent_success_and_later_error_are_both_visible(self):
+        run(self.db, feed("a"))
+        run(self.db, Restricted("需要验证"))
+        text = status(self.db, self.sources, TODAY)
+        self.assertIn("最近一次检查成功 **0 / 2**", text)
+        self.assertIn("过去 24 小时内有成功记录 **1 / 2**", text)
+        self.assertIn("需要验证", text)
+        self.assertIn("未采集", text)
+        earlier = TODAY - timedelta(days=1)
+        text = status(self.db, self.sources, earlier)
+        self.assertIn("核对时钟", text)
+        self.assertIn("过去 24 小时内有成功记录 **0 / 2**", text)
+
     def test_escape_untrusted_markdown(self):
         run(self.db, feed("a"))
         run(self.db, feed("b", "a").replace(b">b<", b">![x](javascript:foo) &lt;img&gt;<"))
