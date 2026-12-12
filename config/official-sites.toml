@@ -340,6 +340,14 @@ company = "Google"
 name = "Gemma releases"
 url = "https://gemma.ai/models/releases/"
 notes = "旧地址 ai.google.dev/gemma/docs/releases"
+rule = "html"
+[source.selectors]
+rows = "//article//h2[@id]"
+title = "text()"
+prefix = "Gemma 发布 · "
+href = "a[@class=\"headerlink\"]/@href"
+date = "text()"
+summary = "following-sibling::*[1][self::ul]"
 
 [[source]]
 id = "google-enterprise"
@@ -380,6 +388,15 @@ id = "antigravity-changelog"
 company = "Google"
 name = "Google Antigravity Changelog"
 url = "https://antigravity.google/docs/changelog"
+rule = "html"
+[source.selectors]
+rows = "//article[contains(@class,\"release-entry\") and @id]"
+title = ".//h3[contains(@class,\"rn-headline\")]"
+href = "concat(\"#\", @id)"
+date = ".//time"
+summary = ".//p"
+tags = ".//h3[@class=\"rn-version-heading\"] | ancestor::div[starts-with(@id,\"panel-\")]//h2[1]"
+uid = "@data-release-key"
 
 [[source]]
 id = "google-workspace"

@@ -129,6 +129,11 @@
 - [Innovation & AI](https://blog.google/innovation-and-ai/) 页面直接提供 10 张带链接的文章卡片，最新日期为 2026-12-10。另有动态加载的 All the Latest 区块，本次没能核实该区块的完整内容，程序在日报里提示。
 - 将卡片链接和 [AI 栏目订阅](https://blog.google/innovation-and-ai/technology/ai/rss/) 的 20 条比对，发现[同一篇文章](https://blog.google/innovation-and-ai/infrastructure-and-cloud/global-network/american-farm-bureau-federation-partnership/)，打开原文核对了日期。更正清单中“和上面那个不重合”的备注，保留两个入口，按原文去重。
 
+## 2026-12-12 Antigravity 同一发布在多个产品栏重复
+
+- [Antigravity 更新日志](https://antigravity.google/docs/changelog)共 336 张卡片，全部有不同的页面锚点。56 张带模型发布标识的卡片实际只有 10 个标识，同一标识的标题一致。按发布标识合并，其他变更按锚点区分，留下 290 条。仅按锚点会重复，仅按版本号又可能把不同产品合并。
+- [Gemma 更新页](https://gemma.ai/models/releases/)有 31 个带日期的发布小节。每个小节保留自身锚点和该日期下的变更说明，两页回放都没有重复新增。
+
 ## 待定
 
 - 是否安装系统定时任务、采用本机通知或其他送达方式。建议先看本地日报，确认内容和漏收提示有用后再开通知。

@@ -21,6 +21,7 @@ class Selectors:
     tags: str = ""
     next: str = ""
     prefix: str = ""
+    uid: str = ""
 
 
 @dataclass(frozen=True)

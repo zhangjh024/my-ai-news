@@ -111,3 +111,17 @@ class TestPublicLists(TestCase):
                     </uni-flex-card><uni-latest-news-feed></uni-latest-news-feed></main>""")
         self.assertIn("动态加载", page.note)
         self.assertEqual(page.items[0].published, "2026-01-02")
+
+    def test_repeated_announcement_in_two_product_tabs(self):
+        from my_ai_news.catalog import load
+        source = next(s for s in load() if s.id == "antigravity-changelog")
+        page = read_page(source, b"""
+            <article class="release-entry" id="tab-a" data-release-key="model/one">
+              <h3 class="rn-headline model">New model</h3><time>May 4, 2026</time></article>
+            <article class="release-entry" id="tab-b" data-release-key="model/one">
+              <h3 class="rn-headline model">New model</h3><time>May 4, 2026</time></article>
+            <article class="release-entry" id="app-v2">
+              <h3 class="rn-headline">New version</h3><time>May 4, 2026</time></article>""")
+        batch = select(source, page.items)
+        self.assertEqual(len(batch.items), 2)
+        self.assertEqual(batch.duplicates, 1)

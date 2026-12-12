@@ -162,7 +162,8 @@ def _listing(source: Source, data: bytes) -> Page:
         tags = tuple(text(tag) for tag in row.xpath(selectors.tags)) if selectors.tags else ()
         items.append(Item(selectors.prefix + title, urljoin(source.url, link),
                           listing_date(first(row, selectors.date)),
-                          first(row, selectors.summary)[:280], tags, review=source.review_only))
+                          first(row, selectors.summary)[:280], tags, first(row, selectors.uid),
+                          review=source.review_only))
     next_url = first(document, selectors.next)
     buttons = document.xpath("//main//button")
     has_more = any(text(b).casefold() in {"load more", "see more", "view more"} for b in buttons)
