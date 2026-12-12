@@ -605,6 +605,13 @@
 - **影响**：Grok API 的 60 项中有 37 项缺年份。Signals 的 17 项中有 11 项只到月份，另 6 项没有日期。状态表分别标出原因，不依据采集时间补齐。
 - **复核**：模拟在完整日期后附加无法解析的文字，原来查询只看前缀，会把它算进指定日。现在回看和状态表都要求能解析完整日期，12 月 11 日的实际回看内容逐字节一致。
 
+## 2026-12-12 从论文详情核对首屏新出现的条目
+
+- **怎么试的**：从试跑库 7 条 Google Research 待核对记录中抽 3 条，只读详情的引用信息和 Download 链接里的 DOI，再查 Crossref 登记信息。详情里的发布日期都只写 2026 年。
+- **同名**：[Flatland 论文](https://research.google/pubs/a-computer-vision-problem-in-flatland/)与[登记记录](https://api.crossref.org/works/10.1137/25M1727552)的标题、作者顺序相同。线上出版为 2026-01-02，纸质出版为 2026-03-31。
+- **标题有差异**：[Beyond PII](https://research.google/pubs/beyond-pii-how-users-perceive-and-attempt-to-mitigate-implicit-llm-inference/) 链接的[登记记录](https://api.crossref.org/works/10.1145/3772318.3791762)线上出版为 2026-04-13，副标题有差异。[多任务模型论文](https://research.google/pubs/learned-task-relationships-in-multi-task-models/)链接的[登记记录](https://api.crossref.org/works/10.1145/3773078.3831878)线上出版为 2026-09-27，标题和作者顺序都不同。没有用登记信息覆盖官网标题。
+- **结论**：这 3 个链接指向的论文都早已出版。网页首屏变化、目录收录和论文出版是不同的事，没能核实它们进入 Google 目录的日期。仍按待核对处理。
+
 ## 待定
 
 - OpenAI 未标分类的条目可沿用全部略过的做法，也可只列出当天首次出现的标题供复核。建议单列候选，先不混入新增。隐私说明和项目公告也会缺标签，直接放开则会带入客户案例，历史未标分类的记录也不应一次报新。
