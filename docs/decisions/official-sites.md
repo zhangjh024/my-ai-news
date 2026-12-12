@@ -826,6 +826,12 @@
 - **对照**：对同一份 Workspace 订阅查 API，在被筛掉的 20 条里，包含匹配有 17 条，按完整英文词匹配有 1 条。相差的 16 条都只命中 Rapid。再联网按完整英文词查询，结果与本地回放一致。打开[唯一匹配的原文](https://workspaceupdates.googleblog.com/2026/12/view-student-information-system-assignment-grades-in-Google-Classroom-analytics.html)确认写的是 OneRoster API 许可，并不能据此认定与 AI 有关。
 - **范围**：完整英文词匹配为可选项，也会略过 OpenAI 中的 AI 和 APIs 中的 API。原有包含查找和入库筛选不变，核对结果不自动进日报。
 
+## 2026-12-12 抽查 Meta 工程博客被筛掉的文章
+
+- **怎么试的**：逐篇打开上次查 AI 时被分类规则筛掉的 4 篇，核对 AI 是主题还是举例。只读公开说明，没有收听播客。
+- [AI 眼镜的电池续航](https://engineering.fb.com/2026/12/09/production-engineering/battery-life-engineering-for-ai-glasses/)讨论眼镜如何从软件侧省电，属于已排除的 Meta Tech Podcast。另 3 篇在标题之外提到 AI。[OHTTP](https://engineering.fb.com/2026/12/10/security/oblivious-http-ohttp-raising-the-bar-for-privacy-at-meta/)讲隐私保护，提到 AI 交互的资源开销。[Velox](https://engineering.fb.com/2026/12/07/open-source/meta-is-contributing-velox-to-the-linux-foundation/)讲把执行引擎交给 Linux 基金会，提到开发者使用 AI agent。[Cuttlefish](https://engineering.fb.com/2026/11/13/android/cuttlefish-on-mac/)讲在 Apple 芯片上运行 Android 虚拟设备，AI 眼镜是开发测试场景。
+- 这次样本中，按完整英文词查正文仍会带回背景提及，没能证明按关键词放宽分类能提高日报质量。保留现有筛选。
+
 ## 待定
 
 - **Google Cloud 的开发者实践文章怎么筛**：可维持排除、取消排除，或只把含明确发布用语的条目列入复核。建议先单列复核。Looker 插件的正式发布夹在实践文章中，直接取消排除也会带回教程。仅验证过本次样本，暂不把关键词命中算作新增。
