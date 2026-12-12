@@ -139,7 +139,9 @@ def markdown(sources: list[Source]) -> str:
             company = s.company
             lines.extend(["", f"## {company}", "",
                           "| 名称 | 地址 | 获取方式 | 备注 |", "|---|---|---|---|"])
-        access = s.access + (f"；RSS：{s.feed}" if s.feed else "")
+        access = s.deferred or s.access
+        if s.feed:
+            access += ("；RSS（未核实）：" if s.deferred else "；RSS：") + s.feed
         cells = [s.name, s.url, access, s.notes]
         lines.append("|" + "".join(" " + (c.replace("|", r"\|") + " " if c else "") + "|" for c in cells))
     return "\n".join(lines) + "\n"

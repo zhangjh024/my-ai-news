@@ -82,7 +82,7 @@ summary = "substring-after(.//span[contains(@class,\"whitespace-wrap\")], \"|\")
 
 [[source]]
 id = "openai-prompt"
-deferred = "本次请求遇到验证或登录提示，没能核实"
+deferred = "2026-12-12 遇到验证或登录提示，没能核实，暂未接入"
 company = "OpenAI"
 name = "The Prompt"
 url = "https://openaiglobalaffairs.substack.com/"

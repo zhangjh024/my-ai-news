@@ -12,7 +12,7 @@
 | API changelog | https://developers.openai.com/api/docs/changelog | 直接请求 | |
 | 开发者社区公告 | https://community.openai.com/c/announcements/6 | 直接请求；RSS：https://community.openai.com/c/announcements/6.rss | |
 | Signals | https://openai.com/signals/ | 直接请求 | 经济研究，有只在这里发的报告 |
-| The Prompt | https://openaiglobalaffairs.substack.com/ | 直接请求；RSS：https://openaiglobalaffairs.substack.com/feed | 全球事务团队的 newsletter |
+| The Prompt | https://openaiglobalaffairs.substack.com/ | 2026-12-12 遇到验证或登录提示，没能核实，暂未接入；RSS（未核实）：https://openaiglobalaffairs.substack.com/feed | 全球事务团队的 newsletter |
 
 ## Anthropic
 
