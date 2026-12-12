@@ -120,6 +120,8 @@ def main() -> int:
     actions.add_argument("--check", action="store_true", help="检查清单与配置一致")
     status = commands.add_parser("status", help="只读查看各来源最近采集结果与发布日期覆盖")
     status.add_argument("--data-dir", type=Path, help="与采集命令使用同一个目录")
+    wechat = commands.add_parser("wechat", help="只读核对一个公众号的公开订阅，不访问微信正文")
+    wechat.add_argument("--account", required=True, help="公众号清单里的完整名称")
     discussions = commands.add_parser("discussions", help="核对 Hacker News 主帖引用的本地官网原文")
     discussions.add_argument("--date", type=date.fromisoformat, metavar="YYYY-MM-DD",
                              help="联网查询指定 UTC 发帖日，默认前一天")
@@ -163,6 +165,11 @@ def main() -> int:
                       help="按标注的发布日期回看本地记录，不登记出报")
     args = parser.parse_args()
     try:
+        if args.command == "wechat":
+            from .http import Client
+            from .wechat import check
+            print(check(Client(), args.account), end="")
+            return 0
         independent = args.command in ("trending", "github-search", "papers") or (args.command == "report" and args.restore)
         entries = [] if independent else catalog.load()
         if args.command in ("collect", "report", "run", "status", "trending", "github-search", "papers",
