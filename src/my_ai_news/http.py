@@ -29,7 +29,7 @@ class _NoRedirect(HTTPRedirectHandler):
 _LIMIT = 12 * 1024 * 1024
 _GATE = re.compile(
     rb"<title[^>]*>\s*(?:just a moment|access denied|attention required|"
-    rb"sign in(?:\s|<)|log in(?:\s|<)|security verification|verify you are human)"
+    rb"sign[ -]?in(?:\s|<)|log[ -]?in(?:\s|<)|security verification|verify you are human|captcha)"
     rb"|/cdn-cgi/challenge-platform/|id=['\"]challenge-form['\"]"
     rb"|<input\b[^>]*type=['\"]password['\"]", re.I
 )
@@ -43,6 +43,28 @@ def _check_url(url: str, host: str) -> None:
     path = PurePosixPath(unquote(p.path).lower())
     if set(path.parts) & {"login", "log-in", "signin", "sign-in", "captcha", "challenge", "oauth"}:
         raise Restricted("需要登录或验证，已停止")
+
+
+def _body(response) -> bytes:
+    """Check wire length before decompression, including on HTTP error pages."""
+    headers = getattr(response, "headers", None) or {}
+    if getattr(response, "status", None) == 206 or headers.get("Content-Range"):
+        raise CollectionError("仅收到部分页面，已停止")
+    data = response.read(_LIMIT + 1)
+    length = headers.get("Content-Length")
+    if length is not None and int(length) != len(data) and len(data) <= _LIMIT:
+        raise CollectionError("响应长度不符，页面可能截断")
+    if data.startswith(b"\x1f\x8b") and len(data) <= _LIMIT:
+        try:
+            with gzip.GzipFile(fileobj=BytesIO(data)) as compressed:
+                data = compressed.read(_LIMIT + 1)
+        except (OSError, EOFError, zlib.error) as exc:
+            raise CollectionError("压缩响应损坏或截断") from exc
+    if _GATE.search(data[:131072]):
+        raise Restricted("遇到验证页或登录页，已停止")
+    if len(data) > _LIMIT:
+        raise CollectionError("页面超过读取上限")
+    return data
 
 
 class Client:
@@ -67,6 +89,9 @@ class Client:
         except Restricted:
             self._blocked.add(host)
             raise
+        except (OSError, HTTPException) as exc:
+            # Reading an error response can itself fail.
+            raise CollectionError("读取响应时连接中断") from exc
 
     def _fetch(self, url: str, host: str) -> bytes:
         retries = redirects = 0
@@ -80,32 +105,23 @@ class Client:
                                         "Accept-Encoding": "gzip"})
             try:
                 with self._open(req, timeout=self.timeout) as response:
-                    data = response.read(_LIMIT + 1)
-                    if data.startswith(b"\x1f\x8b") and len(data) <= _LIMIT:
-                        try:
-                            with gzip.GzipFile(fileobj=BytesIO(data)) as compressed:
-                                data = compressed.read(_LIMIT + 1)
-                        except (OSError, EOFError, zlib.error) as exc:
-                            raise CollectionError("压缩响应损坏或截断") from exc
-                    if _GATE.search(data[:131072]):
-                        raise Restricted("遇到验证页或登录页，已停止")
-                    if len(data) > _LIMIT:
-                        raise CollectionError("页面超过读取上限")
+                    data = _body(response)
                     if not data.strip():
                         raise CollectionError("空响应")
                     return data
             except HTTPError as exc:
                 with exc:
                     status = exc.code
+                    if (status in (401, 403, 407, 429, 451) or "Retry-After" in exc.headers or
+                            exc.headers.get("cf-mitigated")):
+                        raise Restricted(f"HTTP {status} 访问受限，已停止") from exc
                     if status in (301, 302, 303, 307, 308) and exc.headers.get("Location"):
                         if redirects >= 3:
                             raise CollectionError("跳转过多")
                         redirects += 1
                         url = urljoin(url, exc.headers["Location"])
                         continue
-                    if (status in (401, 403, 407, 429, 451) or "Retry-After" in exc.headers or
-                            exc.headers.get("cf-mitigated") or _GATE.search(exc.read(16384))):
-                        raise Restricted(f"HTTP {status} 访问受限，已停止") from exc
+                    _body(exc)
                     if status not in (500, 502, 503, 504) or retries:
                         raise CollectionError(f"HTTP {status}") from exc
             except (OSError, HTTPException) as exc:

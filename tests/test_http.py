@@ -20,6 +20,9 @@ class TestClient(TestCase):
 
     def test_stop_immediately_and_skip_same_host_after_gate(self):
         for result in [error(401), error(403), error(429), error(503, b"<title>Just a moment..."),
+                       error(503, gzip.compress(b"<title>Just a moment...</title>")),
+                       error(302, Location="/other", **{"Retry-After": "60"}),
+                       BytesIO(b"<title>Login - News</title>"),
                        error(302, Location="/login"), BytesIO(b'<input type="password">')]:
             with self.subTest(result=result):
                 client = Client(pause=0)
@@ -61,6 +64,28 @@ class TestClient(TestCase):
         for _ in range(2):
             with self.assertRaises(CollectionError):
                 self.client.get(URL)
+
+    def test_cut_off_html_and_content_range_cannot_replace_a_complete_list(self):
+        truncated = BytesIO(b"<article>visible")
+        truncated.headers = {"Content-Length": "1000"}
+        partial = BytesIO(b"<article>part</article>")
+        partial.status = 206
+        complete = BytesIO(gzip.compress(b"<article>complete</article>"))
+        complete.headers = {"Content-Length": str(len(complete.getvalue()))}
+        self.client._open.side_effect = [truncated, partial, complete]
+        with self.assertRaisesRegex(CollectionError, "截断"):
+            self.client.get(URL)
+        with self.assertRaisesRegex(CollectionError, "部分"):
+            self.client.get(URL)
+        self.assertIn(b"complete", self.client.get(URL))
+
+    def test_network_error_reading_server_failure_stays_local(self):
+        interrupted = Mock(closed=False)
+        interrupted.read.side_effect = ConnectionResetError()
+        self.client._open.side_effect = [HTTPError(URL, 503, "Error", {}, interrupted)]
+        with self.assertRaisesRegex(CollectionError, "中断"):
+            self.client.get(URL)
+        self.assertEqual(self.client._open.call_count, 1)
 
     @patch("my_ai_news.http._LIMIT", 100)
     def test_gzip_checked_after_decompression(self):
