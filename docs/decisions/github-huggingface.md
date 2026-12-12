@@ -41,6 +41,11 @@
 - **怎么试的**：打开[博客首页](https://huggingface.co/blog)和页面声明的[订阅](https://huggingface.co/blog/feed.xml)。主列表的 14 个不同链接都在订阅的 937 个链接中。首页另有 Community Blog & Articles 推荐区，这次没有把该区计入主列表。
 - **署名**：[主列表首篇](https://huggingface.co/blog/training-swarms-part-2)标为 2026-12-11，有指向 Hugging Face 博客仓库的编辑入口。[另一篇](https://huggingface.co/blog/nvidia/open-data-behind-nemotron-models)标为 2026-12-10，署名包含 NVIDIA 团队，在主列表和订阅都能找到。清单已注明来源混合，仅排除社区推荐区不足以判断文章归属。
 
+## 2026-12-12 同一天两次核对 GitHub 日榜
+
+- 07:31 UTC 再次匿名读取 [Trending](https://github.com/trending)，与本次早先保存于仓库外的页面对照。两次都是 Today，语言和编程语言均为 Any。15 个仓库的顺序、名称和 `stars today` 逐行相同，总 star 数则全部发生变化。榜首总数从 37028 变为 37114，两次显示的当天新增都是 468。
+- 日榜读取程序逐行核对仓库名称、链接、总数和当天新增，按原始顺序保留结果。遇到空榜、筛选范围不符、计数缩写、链接不匹配或仓库重复时整页报错。只读取榜单，没有再次访问此前打不开的 star 用户列表。两次读数相隔不到一天，无法用总数之差推断日增量。
+
 ## 待定
 
 - 博客入口可按原范围只收 Hugging Face 自己的发布，也可将外部团队署名的文章一起收。建议先维持原范围，遇到署名不清的保留待核对，避免把外部团队的发布归给平台。仅凭链接路径能否区分所有稿件还没能核实。
