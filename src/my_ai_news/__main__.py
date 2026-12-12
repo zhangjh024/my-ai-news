@@ -127,7 +127,7 @@ def run_collection(entries, args, parser):
             plan = preview(db, directory, selected, datetime.now(), args.hour, args.interval)
         print(plan)
         return 0
-    client = Client(browser=args.browser)
+    client = Client(browser=args.browser, official=True)
     failed = False
     with database(directory) as db:
         write_report = False
@@ -278,7 +278,7 @@ def main() -> int:
             source = next((s for s in entries if s.id == args.source), None)
             if not source:
                 parser.error(f"未知信源 {args.source}")
-            print(check(Client(), source, args.contains, whole_word=args.whole_word), end="")
+            print(check(Client(official=True), source, args.contains, whole_word=args.whole_word), end="")
             return 0
         if args.command in ("collect", "report", "run", "status", "trending", "github-search", "papers",
                             "discussions"):

@@ -13,6 +13,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import unquote, urljoin, urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, Request
 
+from .catalog import is_changelog
+
 
 class CollectionError(Exception):
     """The source did not provide a usable listing."""
@@ -48,7 +50,7 @@ def _backoff(headers) -> bool:
     return any(name.lower() in ("cf-mitigated", "retry-after") for name in headers)
 
 
-def _check_url(url: str, host: str) -> None:
+def _check_url(url: str, host: str, official: bool) -> None:
     p = urlsplit(url)
     if (not host or p.scheme != "https" or p.hostname != host or
             p.port not in (None, 443) or p.username is not None):
@@ -56,6 +58,8 @@ def _check_url(url: str, host: str) -> None:
     path = PurePosixPath(unquote(p.path).lower())
     if set(path.parts) & {"login", "log-in", "signin", "sign-in", "captcha", "challenge", "oauth"}:
         raise Restricted("需要登录或验证，已停止")
+    if official and is_changelog("", url):
+        raise CollectionError("官网地址指向更新日志或版本说明，已停止")
 
 
 def _check_response(status, headers) -> None:
@@ -122,13 +126,15 @@ def _body(response) -> bytes:
 
 
 class Client:
-    def __init__(self, *, timeout: float = 20, pause: float = 1.0, browser: bool = False):
+    def __init__(self, *, timeout: float = 20, pause: float = 1.0, browser: bool = False,
+                 official: bool = False):
         self._open = build_opener(_NoRedirect()).open
         self._blocked: set[str] = set()
         self._next: dict[str, float] = {}
         self.timeout = timeout
         self.pause = pause
         self.browser = browser
+        self.official = official
 
     def skip_hosts(self, hosts: set[str]) -> None:
         """Apply earlier access stops when resuming a scheduled slot."""
@@ -141,8 +147,8 @@ class Client:
             raise Restricted("同域名本轮已遇到访问限制，跳过")
         try:
             if self.browser and (section or until_ids or wait_for):
-                _check_url(url, host)
-                return _render(url, host, section, self.timeout, until_ids, max_pages, wait_for)
+                _check_url(url, host, self.official)
+                return _render(url, host, section, self.timeout, until_ids, max_pages, wait_for, self.official)
             return self._fetch(url, host)
         except Restricted as exc:
             self._blocked.add(host)
@@ -155,7 +161,7 @@ class Client:
     def _fetch(self, url: str, host: str) -> bytes:
         retries = redirects = 0
         while True:
-            _check_url(url, host)
+            _check_url(url, host, self.official)
             wait = self._next.get(host, 0) - time.monotonic()
             if wait > 0:
                 time.sleep(wait)
@@ -194,7 +200,7 @@ class Client:
 
 
 def _render(url: str, host: str, section: str, timeout: float,
-            until_ids: tuple[str, ...], max_pages: int, wait_for: str = "") -> bytes:
+            until_ids: tuple[str, ...], max_pages: int, wait_for: str, official: bool) -> bytes:
     """Use a fresh Chrome context. A blocked visit is never retried by another client."""
     try:
         from playwright.sync_api import Error, sync_playwright
@@ -211,7 +217,7 @@ def _render(url: str, host: str, section: str, timeout: float,
         if req.is_navigation_request() or (
                 req.resource_type in ("fetch", "xhr") and urlsplit(req.url).hostname == host):
             try:
-                _check_url(req.url, host)
+                _check_url(req.url, host, official)
             except Restricted as exc:
                 stopped = exc
                 return route.abort()
@@ -231,7 +237,7 @@ def _render(url: str, host: str, section: str, timeout: float,
     def check(page):
         if stopped:
             raise stopped
-        _check_url(page.url, host)
+        _check_url(page.url, host, official)
         data = page.content().encode()
         if _GATE.search(data[:131072]) or page.locator("#challenge-form, input[type=password]").count():
             raise Restricted("浏览器遇到验证或登录提示，已停止")

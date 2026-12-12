@@ -668,6 +668,30 @@ class TestCLI(TestCase):
         self.assertNotIn("验证页", next_slot)
         self.assertEqual(self.client.get.call_count, 2)
 
+    def test_official_redirect_to_release_notes_is_not_followed_or_saved(self):
+        from urllib.error import HTTPError
+        from my_ai_news.state import read_database
+        source = replace(SOURCE, exclude=("Promo",))
+        self.enterContext(patch("my_ai_news.http.time.sleep"))
+        calls = []
+
+        def fetch(request, **kwargs):
+            calls.append(request.full_url)
+            if request.full_url == source.feed:
+                raise HTTPError(source.feed, 302, "", {"Location": "/docs/release-notes/feed"}, BytesIO())
+            return BytesIO(feed("story").replace(b"</item>", b"<category>AI</category></item>"))
+
+        with patch("my_ai_news.catalog.load", return_value=[source, OTHER]), \
+                patch("my_ai_news.http.Client", Client), patch("my_ai_news.http.build_opener") as opener:
+            opener.return_value.open.side_effect = fetch
+            for args in [("audit", "--source", source.id, "--contains", "story"), ("collect",)]:
+                code, _, error = self.call(*args)
+                self.assertEqual(code, 1)
+                self.assertIn("版本说明", error)
+        self.assertEqual(calls, [source.feed, source.feed, OTHER.feed])
+        with read_database(Path(self.directory)) as db:
+            self.assertEqual([r[0] for r in db.execute("SELECT source FROM entries")], [OTHER.id])
+
     @patch("my_ai_news.__main__.datetime")
     def test_run_resumes_domain_stops_after_a_separate_collection(self, clock):
         from urllib.error import HTTPError

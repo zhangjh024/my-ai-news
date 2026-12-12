@@ -60,6 +60,16 @@ class TestBrowserAccess(TestCase):
         with self.assertRaisesRegex(Restricted, "同域名"):
             self.client.get(URL + "/next")
 
+    def test_official_browser_checks_the_final_page_before_reading_rows(self):
+        client = Client(browser=True, official=True)
+        self.page.url = "https://example.org/change-log/"
+        with self.assertRaisesRegex(CollectionError, "更新日志"):
+            client.get(URL, wait_for="article")
+        self.page.content.assert_not_called()
+        self.wait.assert_not_called()
+        self.page.url = URL
+        self.assertIn(b"Public", client.get(URL, wait_for="article"))
+
     def test_external_or_image_errors_do_not_block_public_rows(self):
         def load(**kwargs):
             for kind, address in (("xhr", "https://other.example.org/"), ("image", URL + "/pic")):
@@ -106,6 +116,13 @@ class TestClient(TestCase):
         self.assertEqual(req.full_url, "https://example.org/latest")
         self.assertEqual(req.get_method(), "GET")
         self.assertNotIn("Cookie", req.headers)
+
+    def test_official_prompt_directory_survives_a_same_host_redirect(self):
+        url = "https://platform.claude.com/docs/en/release-notes/system-prompts/overview"
+        client = Client(pause=0, official=True)
+        client._open = Mock(side_effect=[error(301, Location="./claude-one"), BytesIO(b"ok")])
+        self.assertEqual(client.get(url), b"ok")
+        self.assertEqual(client._open.call_count, 2)
 
     def test_success_status_with_access_prompt_or_backoff_stops_the_host(self):
         for html, headers in [

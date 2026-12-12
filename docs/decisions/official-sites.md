@@ -942,6 +942,12 @@
 - **漏掉的内容**：Cloud 下有 [AX 的 agent 工作负载](https://developers.googleblog.com/run-ai-agents-on-kubernetes-with-ax/)、[TensorFlow 2.22 的发布文章](https://developers.googleblog.com/whats-new-in-tensorflow-222/)、[连接 Cloud Run 上的 MCP 服务](https://developers.googleblog.com/how-to-securely-connect-internal-cloud-run-mcp-servers-to-gemini-enterprise/)和 [Gemini Enterprise 的身份管理](https://developers.googleblog.com/how-to-handle-user-connector-and-agent-auth-in-gemini-enterprise-with-a-custom-ui/)。Mobile 下有 [Google AI Edge Gallery 的端侧决策](https://developers.googleblog.com/on-device-structured-decisions-in-google-ai-edge-gallery/)。这些文章都与 AI 有关，其中也有操作指南。
 - **噪音**：Pay 下的 [PayerMax 文章](https://developers.googleblog.com/how-payermax-lifted-checkout-conversion-by-63-and-payment-success-rate-by-38-with-the-dynamic-google-pay-button/)重点是结账转化和支付成功率，属于客户案例。只根据这篇还不能判断整个 Pay 栏目。
 
+## 2026-12-12 官网入口跳转到已停收页面
+
+- **复现**：把正常的订阅地址模拟成同站跳转，目标是版本说明，里面的条目只写了新闻标题。原来的采集和分类复核会继续读取跳转目标，仅靠检查配置及条目无法识别这种情况。
+- **处理**：官网直连请求在跟随跳转前检查目标，浏览器模式也核对最终页面地址，遇到日志地址停止该入口。其他正常栏目仍可收集。没有把官网规则用于社区仓库等独立查询。
+- **复核**：从变更前的配置提取停收来源的网页、订阅和产品分栏，共 24 个不同地址。逐个模拟同站跳转，均只请求起始地址。按当前已接入配置提取的 54 个不同地址都能通过同样的模拟，包括保留的系统提示词。以上跳转全在本地模拟，未联网读取停收地址。
+
 ## 待定
 
 - Google 开发者博客可以沿用全栏目、只收 AI 和 Gemini，或保留全栏目并单列疑似客户案例复核。建议选最后一种。抽查时白名单会漏掉 5 篇与 AI 相关的文章，不能把标签外的内容一概排除。
