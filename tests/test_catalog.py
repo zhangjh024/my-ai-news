@@ -25,6 +25,7 @@ class TestCatalog(unittest.TestCase):
             path = Path(d) / "sites.toml"
             for text in ("", entry * 2, entry.replace("https", "file"),
                          entry + 'prefer_https = "yes"',
+                         entry + 'track_details = true',
                          entry + 'version_archive = "mintlify"',
                          entry + 'rule="feed"\nidentity="version"\nfeed="https://other.org/rss"\n'
                                  'version_archive="mintlify"',

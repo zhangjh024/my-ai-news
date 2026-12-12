@@ -19,6 +19,20 @@ RSS = b"""<rss><channel>
 
 
 class TestFeed(TestCase):
+    def test_release_edits_behind_a_fixed_summary(self):
+        data = b"""<feed><entry><title>Log</title><link href="/v1"/>
+            <summary>Preview</summary><content>&lt;p&gt;First&lt;/p&gt;</content>
+            </entry></feed>"""
+        source = replace(SOURCE, track_details=True)
+        first, = read_page(source, data).items
+        second, = read_page(source, data.replace(b"First", b"Second")).items
+        self.assertEqual(first.summary, second.summary)
+        self.assertNotEqual(first.fingerprint, second.fingerprint)
+        styled = data.replace(b"First", b"&lt;b&gt;First&lt;/b&gt;")
+        self.assertEqual(first.fingerprint, read_page(source, styled).items[0].fingerprint)
+        self.assertEqual(read_page(SOURCE, data).items[0].fingerprint,
+                         read_page(SOURCE, data.replace(b"First", b"Second")).items[0].fingerprint)
+
     def test_excerpt_replaces_repeated_title_without_storing_full_body(self):
         data = b"""<rss xmlns:c="urn:test"><channel><item><title>Desktop</title>
             <link>/post</link><description>Desktop</description><c:encoded># Desktop
@@ -70,6 +84,7 @@ class TestFeed(TestCase):
         source = next(s for s in load() if s.id == "google-enterprise")
         data = f"""<feed><entry><title>January 02, 2026</title>
             <link href="{source.url}#January_02_2026"/>
+            <content>New feature</content>
             <updated>2026-01-05T12:00:00Z</updated></entry></feed>""".encode()
         item, = read_page(source, data).items
         self.assertEqual(item.published, "2026-01-02")

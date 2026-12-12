@@ -21,6 +21,19 @@ class TestDigest(TestCase):
         self.db = self.enterContext(database(self.path))
         self.sources = [SOURCE, OTHER]
 
+    def test_marks_revision_that_is_not_visible_in_the_excerpt(self):
+        from dataclasses import replace
+
+        log = replace(SOURCE, track_details=True)
+        data = feed("v1").replace(b"</item>", b"<description>" + b"a" * 300 +
+                                  b" ending</description></item>")
+        run(self.db, data, log)
+        run(self.db, data.replace(b"ending", b"replacement"), log)
+        text = render(self.db, [log], TODAY)
+        self.assertIn("修订 **1**", text)
+        self.assertIn("摘录未变", text)
+        self.assertNotIn("replacement", text)
+
     def test_report_preview_and_same_day_retry_do_not_lose_news(self):
         run(self.db, feed("base"))
         first = render(self.db, self.sources, TODAY)

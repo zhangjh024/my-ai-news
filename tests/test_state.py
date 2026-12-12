@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
@@ -65,6 +66,29 @@ class TestState(TestCase):
             self.assertEqual(run(db, details.replace(b"features", b"changes")).revised, 1)
             run(db, base, OTHER)
             self.assertEqual(run(db, details, OTHER).revised, 1)
+
+    def test_long_release_notes_migrate_then_detect_changes_beyond_the_excerpt(self):
+        source = replace(SOURCE, track_details=True)
+        data = feed("v1").replace(b"</item>", b"<description>" + b"a" * 350 +
+                                  b" tail</description></item>")
+        with database(self.path) as db:
+            run(db, data)
+            self.assertEqual(run(db, data, source).revised, 0)
+            self.assertEqual(run(db, data.replace(b" tail", b"  tail"), source).revised, 0)
+            edited = data.replace(b"tail", b"another ending")
+            change = run(db, edited, source)
+            self.assertEqual((change.status, change.new, change.revised), ("ok", 0, 1))
+            self.assertEqual(run(db, edited, source).revised, 0)
+            self.assertNotIn("another ending", db.execute("SELECT item FROM entries").fetchone()[0])
+            self.assertEqual(run(db, feed("v1"), source).status, "error")
+            self.assertEqual(run(db, edited, source).revised, 0)
+
+    def test_enabling_detail_tracking_does_not_hide_visible_edits(self):
+        source = replace(SOURCE, track_details=True)
+        data = feed("v1").replace(b"</item>", b"<description>First</description></item>")
+        with database(self.path) as db:
+            run(db, data)
+            self.assertEqual(run(db, data.replace(b"First", b"Changed"), source).revised, 1)
 
     def test_new_link_seen_on_two_sites_retains_both_attributions(self):
         with database(self.path) as db:

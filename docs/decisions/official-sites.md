@@ -337,6 +337,12 @@
 - [Alignment Science 目录](https://alignment.anthropic.com/)中 2026 年 12 月下有两篇文章。[第一篇](https://alignment.anthropic.com/2026/pretraining-misalignment/)署名下写着 2026-12-09，[另一篇](https://alignment.anthropic.com/2026/hhh-robots/)署名区只写到 2026 年 12 月。逐篇打开也未必能补齐日期。
 - [Transformer Circuits 当月更新](https://transformer-circuits.pub/2026/december-update/index.html)的标题只到月。[订阅](https://transformer-circuits.pub/feed.xml)中该条标有 2026-12-11 的更新时间，没能核实具体发布日期。月份和更新时间都不计入按发布日的回看，按首次发现收集仍然可用。
 
+## 2026-12-12 验证长更新说明末尾的修订
+
+- **怎么试的**：用 ChatGPT 与 Codex、Claude Platform、Claude Code、Gemini 平台和 Grok 各产品的 8 份订阅，在本地副本上给每份首条的末尾加一句话。原来的比较只看标题、分类和摘录，漏了 7 次。试跑的 867 条记录里，654 条只显示前 280 个字符。
+- **处理**：这些更新日志用订阅中整段说明的可见文字计算指纹。数据库保留摘录和指纹，不另外存完整说明。旧记录第一次补指纹只能比较原有字段，没能核实此前摘录以外的改动。
+- **复核**：复制试跑库后离线升级，再读相同内容，新增和修订均为 0。模拟变动后只报 8 条修订，其中 7 条提示摘录没变。重复读取没有多报，完整性和外键检查通过。模拟改动没有写回试跑库。
+
 ## 待定
 
 - 研究文章缺少具体日期时，可保留目录原有精度，或仅对新出现的同站文章额外读取署名区。建议暂时保留目录精度。抽查的文章日期精度和署名区结构都不统一，按首次发现即可进入日报。

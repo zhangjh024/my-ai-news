@@ -28,7 +28,8 @@ class TestContinuity(TestCase):
         source = next(s for s in load() if s.id == "claude-code")
 
         def releases(*versions):
-            rows = "".join(f'<item><title>1.0.{n}</title><link>{source.url}#1-0-{n}</link></item>'
+            rows = "".join(f'<item><title>1.0.{n}</title><link>{source.url}#1-0-{n}</link>'
+                           f'<description>Change {n}</description></item>'
                            for n in versions)
             return f"<rss><channel>{rows}</channel></rss>".encode()
 

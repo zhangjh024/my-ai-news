@@ -14,7 +14,7 @@ from .http import CollectionError
 from .items import Item, Page, canonical, clean, date_text
 
 
-def snippet(value: str) -> str:
+def _plain_text(value: str) -> str:
     if not value:
         return ""
     if "<" in value or "&" in value:
@@ -25,8 +25,15 @@ def snippet(value: str) -> str:
             value = text(fragment)
         except etree.ParserError:
             return ""
-    value = clean(value)
+    return clean(value)
+
+
+def _excerpt(value: str) -> str:
     return value[:280] + ("…" if len(value) > 280 else "")
+
+
+def snippet(value: str) -> str:
+    return _excerpt(_plain_text(value))
 
 
 def _section_day(source: Source, title: str, url: str) -> str:
@@ -74,20 +81,29 @@ def _feed(source: Source, data: bytes) -> Page:
         tags = tuple(filter(None, (clean(e.get("term") or e.text) for e in entry.findall("{*}category"))))
         published = (_section_day(source, title, url) if source.dated_sections else
                      date_text(field("pubDate") or field("published") or field("date")))
-        summary = snippet(field("description") or field("summary"))
-        short = ""
-        if not summary or summary in title:
+        description = _plain_text(field("description") or field("summary"))
+        summary = _excerpt(description)
+        short = body = ""
+        if source.track_details or not summary or summary in title:
             body = entry.findtext("{*}encoded") or entry.findtext("{*}content") or ""
             if body.startswith("# "):
                 heading, _, rest = body.partition("\n")
                 if heading[2:].strip() == title:
                     body = rest
                 body = _plain_markdown(re.sub(r"^#{1,6}\s+", "", body, flags=re.M))
-            fuller = snippet(body)
-            if fuller and fuller not in title:
+            body = _plain_text(body)
+            fuller = _excerpt(body)
+            if (not summary or summary in title) and fuller and fuller not in title:
                 short, summary = summary, fuller
-        items.append(Item(title, url, published, summary, tags, uid, updated=date_text(field("updated")),
-                          short_summary=short))
+        item = Item(title, url, published, summary, tags, uid, updated=date_text(field("updated")),
+                    short_summary=short)
+        if source.track_details:
+            if not summary or summary in title:
+                raise CollectionError("订阅条目缺少更新说明，未推进进度")
+            # Hash all visible release text but retain only the short excerpt.
+            details = json.dumps([item.fingerprint, description, body], ensure_ascii=False)
+            item = replace(item, content_hash=sha256(details.encode()).hexdigest())
+        items.append(item)
     nxt = root.find(".//{*}link[@rel='next']")
     note = "按订阅所列小节日期记录，网页另有的小节未计入" if source.dated_sections else ""
     return Page(items, nxt.get("href", "") if nxt is not None else "", note)

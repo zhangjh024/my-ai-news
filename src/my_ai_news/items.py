@@ -93,9 +93,13 @@ class Item:
     def matches(self, fingerprint: str, previous: str) -> bool:
         if self.fingerprint == fingerprint:
             return True
+        old = json.loads(previous)
+        # On the first full-text comparison the old record has only an excerpt.
+        if self.content_hash and not old.get("content_hash"):
+            return replace(self, content_hash="").matches(fingerprint, previous)
         # The same response used to display just the title/version. Enriching
         # that preview is not an upstream edit. Later detail edits still count.
-        if not self.short_summary or "short_summary" in json.loads(previous):
+        if not self.short_summary or "short_summary" in old:
             return False
         return replace(self, summary=self.short_summary).fingerprint == fingerprint
 

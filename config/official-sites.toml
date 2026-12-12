@@ -31,6 +31,7 @@ notes = "各模型的 System Card"
 [[source]]
 id = "openai-changelog"
 rule = "feed"
+track_details = true
 company = "OpenAI"
 name = "ChatGPT 与 Codex changelog"
 url = "https://learn.chatgpt.com/docs/changelog"
@@ -180,6 +181,7 @@ notes = "开发者博客"
 [[source]]
 id = "claude-platform"
 rule = "feed"
+track_details = true
 company = "Anthropic"
 name = "Claude Platform release notes"
 url = "https://platform.claude.com/docs/en/release-notes/overview"
@@ -197,6 +199,7 @@ notes = "Claude 应用的 system prompt 更新记录，按模型分页"
 [[source]]
 id = "claude-code"
 rule = "feed"
+track_details = true
 identity = "version"
 version_archive = "mintlify"
 company = "Anthropic"
@@ -369,6 +372,7 @@ summary = "following-sibling::*[1][self::ul]"
 [[source]]
 id = "google-enterprise"
 rule = "feed"
+track_details = true
 dated_sections = true
 company = "Google"
 name = "Gemini platform release notes"
@@ -573,6 +577,7 @@ summary = "self::*[time]/span[1]/span[3] | span[2]/span[1]/span[3]"
 [[source]]
 id = "grok-releases"
 rule = "channels"
+track_details = true
 channels = { Grok = "https://grok.com/product/grok/changelog/rss.xml", Bot = "https://grok.com/product/bot/changelog/rss.xml", Build = "https://grok.com/product/build/changelog/rss.xml", API = "https://grok.com/product/api/changelog/rss.xml" }
 company = "xAI"
 name = "Grok Release notes"

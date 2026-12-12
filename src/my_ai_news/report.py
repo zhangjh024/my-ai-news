@@ -83,6 +83,11 @@ def _story(item: dict, labels: list[str], source: Source | None, previous: dict 
     lines = [f"- [{_safe(item['title'])}]({link})", f"  - {_safe(meta)}"]
     if previous and previous["title"] != item["title"]:
         lines.append(f"  - 原标题为「{_safe(previous['title'])}」")
+    if (previous and item["summary"] and previous.get("content_hash") and item.get("content_hash") and
+            previous["content_hash"] != item["content_hash"] and
+            previous["summary"] == item["summary"] and previous["title"] == item["title"] and
+            sorted(previous["tags"]) == sorted(item["tags"])):
+        lines.append("  - 摘录未变，完整内容有修改，请打开原文核对。")
     if item["summary"] and item["summary"] != item["title"]:
         excerpt = _safe(item["summary"])
         if source and source.dated_sections:
