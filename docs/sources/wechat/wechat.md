@@ -108,7 +108,7 @@
 | 窄播 | https://wechat2rss.bestblogs.dev/feed/61bdf2799e5208df45c8bbbd96ba81dd088d2483.xml | BestBlogs | AI 内容约占一半 |
 | 硅谷科技评论 | https://wechat2rss.bestblogs.dev/feed/4515ee058133ff68570ad586abdd81f54f2b6ee3.xml | BestBlogs | |
 | AI能见未来 | https://wechat2rss.xlab.app/feed/637d90c86fd6e675818697a749a8e1271c1530ab.xml | Wechat2RSS | 电力行业的 AI 应用 |
-| InfoQ | https://wechat2rss.xlab.app/feed/8182d531e8406dbb86a70a004affb708816769e0.xml | Wechat2RSS、BestBlogs | BestBlogs 里叫「InfoQ 中文」 |
+| InfoQ | https://wechat2rss.xlab.app/feed/8182d531e8406dbb86a70a004affb708816769e0.xml | Wechat2RSS、BestBlogs | 两家订阅都叫 InfoQ，首篇可能不同 |
 | CSDN | https://wechat2rss.bestblogs.dev/feed/b0b7f2852aecdcc5a0eb08d33afc1c08b855d98b.xml | BestBlogs | |
 | 51CTO 技术栈 | https://wechat2rss.bestblogs.dev/feed/d1fabe6c569ffc44979075dde2f57c65e07c3045.xml | BestBlogs | |
 | 稀土掘金技术社区 | https://wechat2rss.bestblogs.dev/feed/33ecd2122ae788ea02dfcf1df857a54b9ae1338d.xml | BestBlogs | |
