@@ -120,6 +120,11 @@
 - 从 [AK 的个人页](https://huggingface.co/akhaliq)找到置顶的图像编辑演示，打开[项目说明](https://huggingface.co/spaces/akhaliq/Qwen-Image-Edit-2511-LoRAs-Fast/blob/main/README.md)核对。这是他账号下的 Qwen Image Edit LoRA 演示，只读说明页，没运行应用。
 - 能核实的公开工作除了论文整理还有工具演示。没能核实这些内容有没有发到 X，也没有依据判定所有帖子都是转述。清单保留三级，标明这项判断的证据缺口。
 
+## 2026-12-12 从 Gemini 官网的机构资料确认账号
+
+- **补查**：重新打开[版本说明](https://gemini.google/release-notes/)和[订阅介绍](https://gemini.google/subscriptions/)。前面检查了页面链接和站点标签，漏看了页面中的 JSON-LD。两页的 `Organization` 都把品牌写为 Gemini，所属机构写为 Google，`sameAs` 列出的 Twitter 账号是 @geminiapp。与清单中的 @GeminiApp 一致。
+- **能确认的范围**：官网声明了这个账号。没有点开社交平台，账号是否可访问、是否仍在更新没能核实。
+
 ## 待定
 
 - **兼有媒体与产品团队身份时怎么分级**：例如 swyx 可以按 Cognition 团队成员转到二级，也可先保留三级，等可核对具体发帖后再决定。建议先保留三级。任职关系已确认，是否经常发布自己团队的一手消息还没能核实。

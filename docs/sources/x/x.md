@@ -13,7 +13,7 @@
 | Claude | https://x.com/claudeai | |
 | Google AI | https://x.com/GoogleAI | |
 | Google DeepMind | https://x.com/GoogleDeepMind | |
-| Gemini 应用 | https://x.com/GeminiApp | |
+| Gemini 应用 | https://x.com/GeminiApp | Gemini 官网在机构资料中列出此账号 |
 | Google Labs | https://x.com/GoogleLabs | |
 | SpaceX Super Intelligence | https://x.com/SpaceXSI | 原 xAI，做 Grok。旧账号是 @xai |
 | Grok Build | https://x.com/build | 原 Cursor，2026-11-30 改名。旧账号 @cursor_ai 已不存在 |
