@@ -692,6 +692,11 @@
 - **结果**：当前 20 条中筛掉 4 条。客户案例、评估方法和 API 密钥使用指南之外，还有 [Looker 插件](https://cloud.google.com/blog/products/business-intelligence/build-and-query-looker-from-antigravity-with-new-plugin/)。它带有 Developers & Practitioners 标签，文中说明插件已在 Antigravity Marketplace 正式可用。订阅时间为 2026-12-10 17:00 UTC，网页显示 2026-12-11，差异原因没能核实。
 - **交叉核对**：采集库的标题、链接和摘录里没找到 Looker。用同份订阅搜索 `now generally available`，被筛掉的条目中只命中这篇，位置在摘录之后。直接请求文章时遇到 TLS 中断，以上网页内容用公开浏览结果核对。
 
+## 2026-12-12 打开地址时的 TLS 连接中断
+
+- **怎么试的**：核对 Google Cloud 时遇到 `UNEXPECTED_EOF_WHILE_READING`。在本机用一对连接模拟握手时对端关闭，得到 `SSLEOFError`。再模拟 urllib 打开地址时返回这一错误、下次读到先前保存的公开订阅。未对真实站点制造故障。
+- **结果**：原来第 1 次失败就退出。现在仅将打开地址时包装的这类连接中断计入已有重试额度，原地址共请求 2 次，解析到 20 条、保留 16 条。连续中断或先遇到服务错误再中断，都只请求 2 次。证书错误、其他 TLS 错误均只请求 1 次，遇到限流后仍跳过同域名。
+
 ## 待定
 
 - **Google Cloud 的开发者实践文章怎么筛**：可维持排除、取消排除，或只把含明确发布用语的条目列入复核。建议先单列复核。Looker 插件的正式发布夹在实践文章中，直接取消排除也会带回教程。仅验证过本次样本，暂不把关键词命中算作新增。

@@ -6,6 +6,7 @@ from io import BytesIO
 from pathlib import PurePosixPath
 import re
 import socket
+import ssl
 import time
 import zlib
 from urllib.error import HTTPError, URLError
@@ -140,7 +141,10 @@ class Client:
                         raise CollectionError(f"HTTP {status}") from exc
             except (OSError, HTTPException) as exc:
                 cause = exc.reason if isinstance(exc, URLError) else exc
-                if retries or not isinstance(cause, (socket.timeout, ConnectionError)):
+                # Only count a TLS EOF wrapped by urllib while opening the URL.
+                # Verification failures and other TLS errors remain final.
+                opening_eof = isinstance(exc, URLError) and isinstance(cause, ssl.SSLEOFError)
+                if retries or not (opening_eof or isinstance(cause, (socket.timeout, ConnectionError))):
                     raise CollectionError(f"请求失败：{cause}") from exc
             retries += 1
             time.sleep(1)

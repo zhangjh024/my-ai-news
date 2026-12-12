@@ -1,5 +1,6 @@
 import gzip
 from io import BytesIO
+import ssl
 from unittest import TestCase
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError, URLError
@@ -102,6 +103,33 @@ class TestClient(TestCase):
         for _ in range(2):
             with self.assertRaises(CollectionError):
                 self.client.get(URL)
+
+    @patch("my_ai_news.http.time.sleep")
+    def test_only_retry_an_early_tls_eof_once_with_the_same_url(self, sleep):
+        def early_close():
+            return URLError(ssl.SSLEOFError("early close"))
+
+        self.client._open.side_effect = [early_close(), BytesIO(b"news")]
+        self.assertEqual(self.client.get(URL), b"news")
+        self.assertEqual([args.args[0].full_url for args in self.client._open.call_args_list], [URL, URL])
+        sleep.assert_called_once_with(1)
+        for errors in ([early_close(), early_close()], [error(503), early_close()],
+                       [URLError(ssl.SSLCertVerificationError("untrusted"))],
+                       [URLError(ssl.SSLError("other"))], [ssl.SSLEOFError("body interrupted")]):
+            client = Client(pause=0)
+            client._open = Mock(side_effect=[*errors, BytesIO(b"unexpected")])
+            with self.assertRaises(CollectionError):
+                client.get(URL)
+            self.assertEqual(client._open.call_count, len(errors))
+
+    @patch("my_ai_news.http.time.sleep")
+    def test_gate_after_opening_error_stops_the_host(self, sleep):
+        self.client._open.side_effect = [URLError(ssl.SSLEOFError()), error(429), BytesIO(b"more")]
+        for url in (URL, URL + "/feed"):
+            with self.assertRaises(Restricted):
+                self.client.get(url)
+        self.assertEqual(self.client._open.call_count, 2)
+        sleep.assert_called_once_with(1)
 
     def test_http_202_stops_the_host_even_with_a_plausible_listing(self):
         accepted = BytesIO(b"<article>Pending</article>")
