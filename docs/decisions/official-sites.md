@@ -98,6 +98,12 @@
 - **实测**：[网页](https://claude.com/changelog)首屏有 20 条，[页面声明的订阅](https://claude.com/changelog/rss.xml)有 49 条，交集却只有 19 条。漏掉的[首条原文](https://claude.com/changelog/dispatch-is-now-retired)可打开，页面标为 2026-12-11。没能核实订阅是暂时滞后还是长期漏发。
 - **处理**：按网页的标题链接、日期、导语和产品标签读取。按 View more 打开[下一页](https://claude.com/changelog?page=2)，用第二页的条目模拟上次成功位置。回放实际两页，共取到 40 个不同条目，找到历史记录后停止。只取订阅会漏首条，只取第一页有漏收风险。
 
+## 2026-12-12 区分发布日期、月份和活动日期
+
+- [活动页](https://www.anthropic.com/events)首屏有 10 个不同的活动链接，日期表示举办时间。它们放进活动说明，不当作发文日期。页面有下一页链接。
+- [Responsible Scaling Policy](https://www.anthropic.com/responsible-scaling-policy)的版本表列出政策生效时间，下面的更新记录还有风险报告。按页面带日期和锚点的 13 个更新小节采集，避免把生效日期当发布时间。仅替换原有文件、未改页面小节的情况仍可能漏掉。
+- [Alignment Science](https://alignment.anthropic.com/) 列表有 96 个不同的文章链接。按前面的月份标题归属，保留到月的精度。三个页面回放均未重复报新。
+
 ## 待定
 
 - 是否安装系统定时任务、采用本机通知或其他送达方式。建议先看本地日报，确认内容和漏收提示有用后再开通知。

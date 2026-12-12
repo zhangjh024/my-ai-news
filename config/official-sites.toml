@@ -101,6 +101,13 @@ company = "Anthropic"
 name = "Events"
 url = "https://www.anthropic.com/events"
 notes = "发布会、展会等官方活动"
+rule = "html"
+[source.selectors]
+rows = "//div[@role=\"listitem\" and contains(@class, \"event_list_item \")]"
+title = ".//div[contains(@class,\"cc-event\")]"
+href = ".//a/@href"
+summary = "concat(\"活动日期 \", .//div[contains(@class,\"u-color-faded\")])"
+next = "//a[@aria-label=\"Next Page\"]/@href"
 
 [[source]]
 id = "anthropic-rsp"
@@ -108,6 +115,14 @@ company = "Anthropic"
 name = "Responsible Scaling Policy"
 url = "https://www.anthropic.com/responsible-scaling-policy"
 notes = "按版本修订，页面上有版本记录"
+rule = "html"
+[source.selectors]
+rows = "//h3[@id and contains(@id, \"-20\")]"
+title = "."
+prefix = "政策与风险报告更新 · "
+href = "concat(\"#\", @id)"
+date = "."
+summary = "following-sibling::*[1][self::p]"
 
 [[source]]
 id = "claude-articles"
@@ -185,6 +200,13 @@ company = "Anthropic"
 name = "Alignment Science Blog"
 url = "https://alignment.anthropic.com/"
 notes = "对齐研究"
+rule = "html"
+[source.selectors]
+rows = "//div[@class=\"toc\"]/a[h3]"
+title = "h3"
+href = "@href"
+date = "preceding-sibling::div[@class=\"date\"][1]"
+summary = "div[@class=\"description\"]"
 
 [[source]]
 id = "google-innovation"
