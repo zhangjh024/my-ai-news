@@ -75,6 +75,36 @@ class TestClient(TestCase):
         self.assertEqual(self.client.get(URL), news)
         self.assertEqual(self.client.get(URL + "/feed"), b"next")
 
+    def test_product_login_headline_is_not_the_document_title(self):
+        rss = (b"<rss><channel><title>Updates</title><item><title>Sign in with Example</title>"
+               b"<link>https://example.org/announcement</link></item></channel></rss>")
+        atom = (b'<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Login changes</title>'
+                b'<link href="https://example.org/announcement"/></entry></feed>')
+        self.client._open.side_effect = [BytesIO(rss), BytesIO(gzip.compress(atom)), BytesIO(b"next")]
+        for expected in (rss, atom, b"next"):
+            self.assertEqual(self.client.get(URL), expected)
+        self.client._open.side_effect = [error(503, rss), BytesIO(b"unexpected")]
+        with self.assertRaises(Restricted):
+            self.client.get(URL)
+        self.assertEqual(self.client._open.call_count, 4)
+
+    def test_feed_title_or_other_access_checks_still_stop_the_host(self):
+        item = (b"<item><title>Sign in with Example</title>"
+                b"<link>https://example.org/announcement</link></item>")
+        for page in (b"<rss><channel><title>Sign in</title>" + item + b"</channel></rss>",
+                     b"<html><body>" + item + b"</body></html>",
+                     b"<rss><channel>" + item + b"</channel>",
+                     b"<rss><channel>" + item + b'<input type="password"/></channel></rss>',
+                     b"<rss><channel>" + item + b'<form id="challenge-form"/></channel></rss>',
+                     b"<rss><channel><item><title>Login</title></item></channel></rss>"):
+            with self.subTest(page=page):
+                client = Client(pause=0)
+                client._open = Mock(side_effect=[BytesIO(page), BytesIO(b"next")])
+                for url in (URL, URL + "/other"):
+                    with self.assertRaises(Restricted):
+                        client.get(url)
+                self.assertEqual(client._open.call_count, 1)
+
     @patch("my_ai_news.http.time.sleep")
     def test_denial_in_server_error_body_cancels_transient_retry(self, sleep):
         body = b"<h1>Oops</h1><p>Access denied: error code test.</p>"

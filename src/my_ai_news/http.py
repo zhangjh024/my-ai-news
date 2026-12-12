@@ -62,6 +62,35 @@ def _check_response(status, headers) -> None:
         raise CollectionError("仅收到部分页面，已停止")
 
 
+def _feed_headlines_only(data: bytes) -> bool:
+    """An article can announce a sign-in feature. Keep checking the feed itself."""
+    from lxml import etree
+
+    try:
+        parser = etree.XMLParser(resolve_entities=False, load_dtd=False, no_network=True)
+        root = etree.fromstring(data, parser)
+    except etree.XMLSyntaxError:
+        return False
+    if root.getroottree().docinfo.doctype:
+        return False
+    if root.tag == "rss":
+        entries = root.findall("channel/item")
+    elif root.tag in ("feed", "{http://www.w3.org/2005/Atom}feed"):
+        entries = root.findall("{*}entry")
+    else:
+        return False
+    cleared = False
+    for entry in entries:
+        link = entry.find("{*}link")
+        title = entry.find("{*}title")
+        if (link is not None and (link.get("href") or link.text or "").strip()
+                and title is not None and not len(title) and title.text
+                and _GATE.match(b"<title>" + title.text.encode() + b"</title>")):
+            title.text = ""
+            cleared = True
+    return cleared and not _GATE.search(etree.tostring(root, encoding="utf-8"))
+
+
 def _body(response) -> bytes:
     """Check wire length before decompression, including on HTTP error pages."""
     headers = getattr(response, "headers", None) or {}
@@ -76,8 +105,12 @@ def _body(response) -> bytes:
                 data = compressed.read(_LIMIT + 1)
         except (OSError, EOFError, zlib.error) as exc:
             raise CollectionError("压缩响应损坏或截断") from exc
-    if _GATE.search(data[:131072]):
-        raise Restricted("遇到验证页或登录页，已停止")
+    marker = _GATE.search(data[:131072])
+    if marker:
+        may_be_headline = (marker[0].lower().startswith(b"<title") and len(data) <= _LIMIT
+                           and getattr(response, "status", 200) == 200)
+        if not may_be_headline or not _feed_headlines_only(data):
+            raise Restricted("遇到验证页或登录页，已停止")
     if len(data) > _LIMIT:
         raise CollectionError("页面超过读取上限")
     return data
