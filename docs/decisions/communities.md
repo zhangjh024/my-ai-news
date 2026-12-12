@@ -118,6 +118,12 @@
 - **交叉核对**：沿原帖中的链接，在未登录的 Chrome 查看[服务介绍](https://h5.ruguoapp.com/jk-services-intro/product-launch-event)。页面说明产品发布需要提交材料、审核和付费，产品会在发布会广场展示。没有提交材料或开通服务。不能把圈子里的普通分享一概当成付费发布。
 - **时效**：[今日发布会](https://h5.ruguoapp.com/jk-product-launch-event/today)直接请求只有网页框架。独立浏览器打开两次，都只显示页面名称、探索产品和刷新提示，没有读到具体产品、日期或排名。清单中关于是否仍每天发布的疑问没能核实，也不能由此判断没有产品发布。
 
+## 2026-12-12 在 OpenAI 开发者社区试查 GitHub 链接
+
+- **怎么试的**：从官网库里的社区公告找到 [Agents API 和托管沙箱](https://community.openai.com/t/introducing-the-agents-api-and-hosted-sandboxes/1396481)，对照这一个公开主题的网页、网页中的结构化数据和[主题数据](https://community.openai.com/t/introducing-the-agents-api-and-hosted-sandboxes/1396481.json)。逐楼比对正文中的 GitHub 链接、发帖时间和赞数。
+- **结果**：主帖时间按秒为 2026-09-10 20:54:46 UTC，与公告订阅相同。主帖 11 赞，7 条公开回复共 26 赞。唯一出现的 GitHub 链接在主帖，指向 [openai/codex](https://github.com/openai/codex)，已核对公开仓库。这是相关项目入口，不能据此认定有版本发布。
+- **容易数错的地方**：楼号依次是 1、3、4、6、7、8、9、10。主题数据的 `posts_count` 是 8，`reply_count` 是 2，`highest_post_number` 是 10。网页实际可读的 7 条回复与 `answerCount` 一致，不能把最大楼号或 `reply_count` 当回复总数。缺号原因没能核实。
+
 ## 待定
 
 - **讨论里没有具体 issue 编号的链接**：可略过问题列表和里程碑，或保留成独立类型用于回查。建议保留原始地址及所在回复，不把列表当成一条 issue，也不把里程碑当成发布页。聚合时区分反馈、举例和主帖项目。
