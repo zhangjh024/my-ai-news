@@ -104,8 +104,16 @@ class TestFeed(TestCase):
     def test_filtering_everything_is_distinct_from_losing_tags(self):
         src = replace(SOURCE, include=("Safety",))
         self.assertFalse(select(src, read_page(src, RSS).items).items)
-        with self.assertRaisesRegex(CollectionError, "分类"):
-            select(src, read_page(src, RSS.replace(b"category", b"other")).items)
+        missing = read_page(src, RSS.replace(b"category", b"other")).items
+        for rule in [src, replace(SOURCE, require_tags=True), replace(SOURCE, exclude=("Startup",))]:
+            with self.subTest(rule=rule), self.assertRaisesRegex(CollectionError, "分类"):
+                select(rule, missing)
+        self.assertEqual(len(select(SOURCE, missing).items), 3)
+
+    def test_exclusions_do_not_drop_individual_untagged_articles(self):
+        source = replace(SOURCE, exclude=("Startup",))
+        items = select(source, read_page(source, RSS).items).items
+        self.assertEqual([i.title for i in items], ["Alpha", "Untitled tag"])
 
 
 class TestPublicLists(TestCase):

@@ -125,7 +125,7 @@ class Batch:
 def select(source: Source, entries: list[Item], note: str = "") -> Batch:
     if not entries:
         raise CollectionError("未解析到任何条目，请核对页面结构")
-    if (source.require_tags or source.include) and not any(e.tags for e in entries):
+    if (source.require_tags or source.include or source.exclude) and not any(e.tags for e in entries):
         raise CollectionError("全部分类缺失，无法执行筛选")
     keep = {tag.casefold() for tag in source.include}
     skip = {tag.casefold() for tag in source.exclude}

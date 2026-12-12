@@ -15,7 +15,7 @@ def sample(*names):
     extra = "".join(f"""<article>
         <a href="/{name}"><h3><!--render marker-->{name}</h3></a>
         <a class="uni-news-topics__link">AI</a></article>""" for name in names)
-    return f"""<main><uni-flex-card headline="Pin" cta-url="/pin"></uni-flex-card>
+    return f"""<main><uni-flex-card headline="Pin" cta-url="/pin" category-tag="AI"></uni-flex-card>
         <uni-latest-news-feed>{extra}</uni-latest-news-feed></main>""".encode()
 
 
