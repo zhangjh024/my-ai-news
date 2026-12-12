@@ -99,7 +99,15 @@
 - [Phonon 文章](https://huggingface.co/blog/phonon-15-languages)路径只有一段，也有到 Hugging Face 博客仓库的编辑入口，但署名区 5 位作者中有 3 位标注 [Gradium](https://huggingface.co/gradium)。其余 2 位没标机构，不能据此推定归属。
 - [评估报告文章](https://huggingface.co/blog/evaleval-eu-ai-office)也只有一段路径。4 位作者的署名中有 2 位标注 [Hugging Face Policy Team](https://huggingface.co/hfpolicy)，另两位分别标注 [EvalEval Coalition](https://huggingface.co/evaleval) 和 [Apart Research](https://huggingface.co/apart)。两篇都出现在主列表和订阅。只看路径或编辑入口会漏掉联合署名。
 
+## 2026-12-12 热门模型里的量化与适配器
+
+- **怎么试的**：再次打开[热门模型](https://huggingface.co/models?sort=trending)，核对首屏 30 张卡片的链接和页面自带的模型编号。接着抽查标为公开的第 11、22、27 项，只看模型说明和关系树。没有访问标注受限的模型或下载模型文件。
+- **结果**：[Strata](https://huggingface.co/strata-engine/Qwen4-35B-A3B-Strata) 和 [FP8](https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8) 的关系树均标为 Quantized，页面数据都有对应的 `base_model:quantized` 关系。Strata 名字里没有 GGUF。[Looped](https://huggingface.co/sliderforthewin/Looped-Qwen4-35B-A3B) 的硬件区显示 Quantized MLX，关系树却是 Adapter，页面数据也是 `base_model:adapter`。三者指向同一基座 Qwen/Qwen4-35B-A3B。
+- **边界**：只看名字会漏掉量化版，在整页搜索量化字样又可能把适配器误作量化版本。关系和基座需要一起核对。网页上的模型关系不代表已经独立验证过权重。
+
 ## 待定
+
+- **热门模型的关系不明确时**：可按名字猜基座，或只在关系树与页面数据都确认量化且指向同一个基座时归组，其他标为待核对。建议选后者。同一基座还可能有适配器，硬件区出现量化字样不足以确认关系。
 
 - 新建仓库搜索可以按页累计，也可按仓库 ID 去重后对照总数和页间排序。建议保留各页观察时间和 ID，出现重复、跳页或总数变化时标为可能不完整。不要把漏查的仓库当作从零星开始计算涨幅。
 
