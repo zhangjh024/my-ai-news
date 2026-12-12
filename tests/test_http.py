@@ -52,6 +52,7 @@ class TestClient(TestCase):
             ("<title>服务入口</title><div>正在进行安全检测...</div><p>请耐心等待</p>", {}),
             ("<title>请先登录</title>", {}),
             ("<title>安全验证</title>", {}),
+            ("<title>Oh noes!</title><p>Access Denied: error code example.</p>", {}),
             ("<main>waiting</main>", {"cf-mitigated": "challenge"}),
             ("<main>waiting</main>", {"Retry-After": "300"}),
         ]:
@@ -67,10 +68,21 @@ class TestClient(TestCase):
                 self.assertEqual(client._open.call_count, 1)
 
     def test_ordinary_article_mentioning_sign_in_does_not_block_the_host(self):
-        news = "<title>登录体验优化</title><nav>请先登录</nav><article>升级安全验证</article>".encode()
+        news = ("<title>登录体验优化</title><nav>请先登录</nav><article>升级安全验证</article>"
+                "<p>What to do when you see Access Denied: error code example.</p>").encode()
         self.client._open.side_effect = [BytesIO(news), BytesIO(b"next")]
         self.assertEqual(self.client.get(URL), news)
         self.assertEqual(self.client.get(URL + "/feed"), b"next")
+
+    @patch("my_ai_news.http.time.sleep")
+    def test_denial_in_server_error_body_cancels_transient_retry(self, sleep):
+        body = b"<h1>Oops</h1><p>Access denied: error code test.</p>"
+        self.client._open.side_effect = [HTTPError(URL, 503, "", {}, BytesIO(body)), BytesIO(b"next")]
+        for url in (URL, URL + "/feed"):
+            with self.assertRaises(Restricted):
+                self.client.get(url)
+        self.assertEqual(self.client._open.call_count, 1)
+        sleep.assert_not_called()
 
     @patch("my_ai_news.http.time.sleep")
     def test_retry_once_for_transient_errors_only(self, sleep):
