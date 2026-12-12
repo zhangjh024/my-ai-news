@@ -100,12 +100,12 @@ def _anthropic(source: Source, data: bytes) -> Page:
     links = {urljoin(source.url, href).rstrip("/") for href in document.xpath("//a/@href")}
     items = []
     for post in page["posts"]:
-        slug = post["slug"]["current"]
-        path = post.get("linkedUrl") or "/" + post["articleType"] + "/" + slug
+        path = post.get("linkedUrl") or "/" + post["articleType"] + "/" + post["slug"]["current"]
         url = urljoin(source.url, path)
         if url.rstrip("/") not in links:
             raise CollectionError("页面里的文章地址和列表链接不一致")
-        tags = post.get("newsCategories") or post.get("topics") or []
+        teams = [team["title"] for team in (post.get("cardTeams") or [])]
+        tags = post.get("newsCategories") or teams or post.get("topics") or []
         items.append(Item(clean(post["title"]), url, date_text(post.get("publishedOn")),
                           snippet(post.get("summary")), tuple(tags), post["_id"]))
     next_links = document.xpath('//a[@rel="next"]/@href')

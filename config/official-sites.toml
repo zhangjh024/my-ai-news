@@ -81,6 +81,7 @@ notes = "分类：Product、Models、Safeguards、Security、Features、Announce
 
 [[source]]
 id = "anthropic-research"
+rule = "anthropic"
 company = "Anthropic"
 name = "Research"
 url = "https://www.anthropic.com/research"
@@ -88,6 +89,7 @@ notes = "按分类拆：Societal Impacts、Alignment、Engineering、Economics�
 
 [[source]]
 id = "anthropic-institute"
+rule = "anthropic"
 company = "Anthropic"
 name = "The Anthropic Institute"
 url = "https://www.anthropic.com/institute"
