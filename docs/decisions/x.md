@@ -28,6 +28,12 @@
     - 5 个账号的最新原创帖时间写了"未知"。抽查的 @huggingface 和 @AIatMeta，主页上都能直接看到日期。
     - @swyx 没读完。
 
+## 2026-12-12 从官网反查 X 账号入口
+
+- 在本次已打开的官网页面里，抽查页脚和导航的账号链接。按账号名忽略大小写，能与清单对上的有 @OpenAI、@AnthropicAI、@claudeai、@GoogleDeepMind、@AIatMeta 和 @SpaceXSI。只能核实官网指向这些账号，没能核实它们在 X 上的更新情况。
+- [Cursor 博客](https://cursor.com/blog)和[更新日志](https://cursor.com/changelog)页脚仍指向旧账号 @cursor_ai。未登录的 Chrome 打开该链接时返回 `ERR_HTTP_RESPONSE_CODE_FAILURE`，已停止。没能核实旧账号状态或是否跳转到新账号。不能据旧页脚改回清单地址。
+- 这次只核对公开入口，未使用登录账号、List 或全站搜索。Grok Build 能否直接读 X 和按赞数筛选仍没能核实。
+
 ## 待定
 
 - Grok 照新说明跑，搜索能不能按赞数筛。做不到的话，全站搜索要不要改用浏览器加小号，见 [how-to-collect-x.md](../sources/x/how-to-collect-x.md) 第 4 节。
