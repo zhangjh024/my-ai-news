@@ -160,7 +160,7 @@ def _save(db: sqlite3.Connection, run: int, source: str, now: str,
           snapshot: Snapshot, baseline: bool) -> Result:
     counts = {"new": 0, "revised": 0, "review": 0}
     batch = snapshot.batch
-    status = "baseline" if baseline else "ok"
+    status = "partial" if snapshot.partial else "baseline" if baseline else "ok"
     for item in batch.items:
         old = db.execute("SELECT fingerprint, item FROM entries WHERE source=? AND key=?",
                          (source, item.key)).fetchone()
@@ -194,7 +194,7 @@ def _save(db: sqlite3.Connection, run: int, source: str, now: str,
 
 def update(db: sqlite3.Connection, source: Source, client: Client, now: str) -> Result:
     last = db.execute("""
-        SELECT anchors FROM runs WHERE source=? AND status IN ('baseline', 'ok')
+        SELECT anchors FROM runs WHERE source=? AND status IN ('baseline', 'ok', 'partial')
         ORDER BY id DESC LIMIT 1
     """, (source.id,)).fetchone()
     previous = tuple(json.loads(last["anchors"])) if last else ()

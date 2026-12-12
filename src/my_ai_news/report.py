@@ -27,14 +27,14 @@ def _model_coverage(db: sqlite3.Connection, source: Source, now: datetime, *, ga
     if source.rule != "prompts":
         return ""
     last = db.execute("""
-        SELECT anchors FROM runs WHERE source=? AND status IN ('baseline','ok')
+        SELECT anchors FROM runs WHERE source=? AND status IN ('baseline','ok','partial')
         ORDER BY id DESC LIMIT 1
     """, (source.id,)).fetchone()
     if not last or not last["anchors"]:
         return ""
     # The current queue includes unvisited models with pending: or new:
     # prefixes. They count towards the total, never as completed visits.
-    queue = set(json.loads(last["anchors"]))
+    queue = {key.removeprefix("retry:") for key in json.loads(last["anchors"])}
     rows = db.execute("SELECT link, last_seen FROM entries WHERE source=?", (source.id,))
     recent = {link.partition("#")[0] for link, seen in rows
               if timedelta(0) <= _elapsed(now, seen) <= timedelta(days=1)}
@@ -80,7 +80,7 @@ def status(db: sqlite3.Connection, sources: list[Source], now: datetime | None =
             return "—"
         return datetime.fromisoformat(value).astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M")
 
-    states = {"baseline": "基线", "ok": "成功", "error": "失败", "running": "尚未完成"}
+    states = {"baseline": "基线", "ok": "成功", "error": "失败", "partial": "部分失败", "running": "尚未完成"}
     active = [s for s in sources if s.rule]
     good = sum(s.id in attempts and attempts[s.id]["status"] in ("baseline", "ok") for s in active)
     ages = {s.id: _elapsed(now, attempts[s.id]["success"]) for s in active
@@ -262,7 +262,7 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *, edit
     current = [r for r in rows if r["source"] in active]
     inactive = {r["source"] for r in rows} - active
     latest = {r["source"]: r for r in current}
-    failures = [r for r in latest.values() if r["status"] == "error"]
+    failures = [r for r in latest.values() if r["status"] in ("error", "partial")]
     running = [r for r in latest.values() if r["status"] == "running"]
     stale = [labels.get(sid, sid) for sid, r in latest.items()
              if r["status"] in ("baseline", "ok") and _elapsed(now, r["observed"]) > timedelta(days=1)]
@@ -277,10 +277,10 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *, edit
     partial = [(s.label, info) for s in sources
                if (info := _model_coverage(db, s, now, gaps_only=True))]
     # A failure may have been the final observation in an earlier edition.
-    failed = {r["source"] for r in rows if r["status"] == "error"}
+    failed = {r["source"] for r in rows if r["status"] in ("error", "partial")}
     if after:
         failed.update(r[0] for r in db.execute("""
-            SELECT source FROM runs WHERE status='error'
+            SELECT source FROM runs WHERE status IN ('error','partial')
               AND id IN (SELECT max(id) FROM runs WHERE id<=? GROUP BY source)
         """, (after,)))
     recovered = {sid for sid, r in latest.items()
@@ -322,7 +322,9 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *, edit
              f"待核对 **{len(groups['review'])}** 条。", "",
              f"已检查 {checked} / {len(sources)} 个来源，失败 {len(failures)} 个，"
              f"本期未查 {len(missed)} 个，尚未接入 {len(pending)} 个。"]
-    if not checked:
+    if not checked and any(r["status"] == "partial" for r in failures):
+        lines.extend(["", "**本期只有部分页面可核实，仍可能漏收。**"])
+    elif not checked:
         lines.extend(["", "**本期没有成功采集的来源，无法判断是否有更新。**"])
     if failures or notes or missed or recovered or running or stale or gaps or partial or inactive or empty:
         lines.extend(["", "## 覆盖提醒", ""])
@@ -341,7 +343,7 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *, edit
         for r in running:
             lines.append(f"- 采集尚未完成 · {_safe(labels.get(r['source'], r['source']))}")
         for r in failures + notes:
-            prefix = "未核实" if r["status"] == "error" else "范围有限"
+            prefix = {"error": "未核实", "partial": "部分失败"}.get(r["status"], "范围有限")
             lines.append(f"- {prefix} · {_safe(labels.get(r['source'], r['source']))}。{_safe(r['note'])}")
         for sid in sorted(recovered):
             lines.append(f"- 曾失败，已恢复 · {_safe(labels.get(sid, sid))}")

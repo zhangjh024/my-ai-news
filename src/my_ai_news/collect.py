@@ -17,6 +17,7 @@ class Snapshot:
     anchors: tuple[str, ...]
     pages: int
     baseline_keys: frozenset[str] = frozenset()
+    partial: bool = False
 
 
 def _older_keys(items, previous) -> frozenset[str]:
@@ -204,7 +205,7 @@ def _prompts(source, client, previous):
     # Keep unvisited pages distinct from completed ones across rotations.
     # Only a model added after initial setup should announce its latest section.
     def model_url(key):
-        return key.removeprefix("pending:").removeprefix("new:")
+        return key.removeprefix("retry:").removeprefix("pending:").removeprefix("new:")
 
     known = {model_url(key): key for key in previous}
     if known and not models.keys() & known.keys():
@@ -218,8 +219,16 @@ def _prompts(source, client, previous):
     batch, waiting = queue[:6], queue[6:]
     items, initial = [], set()
     for key in batch:
+        key = key.removeprefix("retry:")
         url = model_url(key)
-        entries = prompt_dates(models[url], url, client.get(url))
+        # Fetch errors (including access gates) abort the round immediately.
+        # Only isolate a malformed detail within a successfully read listing.
+        data = client.get(url)
+        try:
+            entries = prompt_dates(models[url], url, data)
+        except (CollectionError, etree.LxmlError, ValueError):
+            waiting.append("retry:" + key)
+            continue
         if key.startswith("pending:"):
             initial.update(item.key for item in entries)
         elif key.startswith("new:"):
@@ -227,8 +236,14 @@ def _prompts(source, client, previous):
         waiting.append(url)
         items.extend(entries)
     items.sort(key=lambda item: item.published, reverse=True)
-    ready = sum(key in models for key in waiting)
+    unresolved = [models[model_url(key)] for key in waiting if key.startswith("retry:")]
+    ready = sum(key.removeprefix("retry:") in models for key in waiting)
     note = f"模型页分批轮查，本次检查 {len(batch)} 个，已建基线 {ready} / {len(models)} 个"
+    if unresolved:
+        note += "，以下模型页的日期或正文结构仍未核实：" + "、".join(unresolved)
+        if not items and len(models) == len(batch):
+            raise CollectionError(note)
     if known.keys() - models.keys():
         note += "，部分旧模型已不在目录中"
-    return Snapshot(select(source, items, note), tuple(waiting), len(batch) + 1, frozenset(initial))
+    result = select(source, items, note) if items else Batch([], 0, 0, 0, note)
+    return Snapshot(result, tuple(waiting), len(batch) + 1, frozenset(initial), partial=bool(unresolved))

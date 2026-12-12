@@ -27,6 +27,73 @@ def page(*days, variant="hello"):
 
 
 class TestPrompts(TestCase):
+    def test_bad_detail_does_not_stall_other_models_or_fake_a_recovery(self):
+        from datetime import datetime, timedelta
+        from my_ai_news.report import render, save, status
+        from my_ai_news.schedule import due
+
+        start = datetime.fromisoformat(NOW)
+        urls = {BASE + f"claude-{i}": page(2, 1) for i in range(13)}
+        urls[SOURCE.url] = index(range(13))
+        broken = BASE + "claude-0"
+        urls[broken] = b"<article>Broken</article>"
+        client = Mock()
+        client.get.side_effect = urls.__getitem__
+        with TemporaryDirectory() as tmp, database(Path(tmp)) as db:
+            first = update(db, SOURCE, client, NOW)
+            self.assertEqual((first.status, first.count, first.new), ("partial", 10, 0))
+            self.assertIn("Model 0", first.note)
+            self.assertIn("Model 0", render(db, [SOURCE], start))
+            self.assertIn("5 / 13", status(db, [SOURCE], start))
+            self.assertEqual(due(db, [SOURCE], start, 8, 6), ([], False, {SOURCE.id: first.note}))
+            save(db, [SOURCE], Path(tmp), start)
+            for i in (1, 2):
+                stamp = start + timedelta(hours=6 * i)
+                partial = update(db, SOURCE, client, stamp.isoformat())
+                self.assertEqual((partial.status, partial.new), ("partial", 0))
+                self.assertIn("Model 0", partial.note)
+                self.assertNotIn("曾失败，已恢复", render(db, [SOURCE], stamp))
+            self.assertIn("12 / 13", status(db, [SOURCE], stamp))
+            urls[broken] = page(3, 2, 1)
+            urls[BASE + "claude-6"] = page(3, 2, 1)
+            for i in (3, 4):
+                stamp = start + timedelta(hours=6 * i)
+                update(db, SOURCE, client, stamp.isoformat())
+            self.assertIn("曾失败，已恢复", render(db, [SOURCE], stamp))
+            self.assertIn("13 / 13", status(db, [SOURCE], stamp))
+            links = [r[0] for r in db.execute("SELECT link FROM changes")]
+            self.assertEqual(links, [BASE + "claude-6#day-3"])
+
+    def test_bad_new_model_remains_new_when_a_later_read_succeeds(self):
+        client = Mock()
+        client.get.side_effect = [index([1]), page(1), index([1, 2]), b"<article/>", page(1),
+                                  index([1, 2]), page(3, 2), page(1)]
+        with TemporaryDirectory() as tmp, database(Path(tmp)) as db:
+            update(db, SOURCE, client, NOW)
+            self.assertEqual(update(db, SOURCE, client, NOW).status, "partial")
+            caught_up = update(db, SOURCE, client, NOW)
+            self.assertEqual((caught_up.status, caught_up.new), ("ok", 1))
+            self.assertEqual(db.execute("SELECT link FROM changes").fetchone()[0], BASE + "claude-2#day-3")
+
+    def test_gate_after_an_invalid_detail_still_stops_the_entire_batch(self):
+        client = Mock()
+        client.get.side_effect = [index(range(5)), b"<article/>", page(1), Restricted("stop"), page(2)]
+        with TemporaryDirectory() as tmp, database(Path(tmp)) as db:
+            self.assertEqual(update(db, SOURCE, client, NOW).status, "error")
+            self.assertEqual(client.get.call_count, 4)
+            self.assertIsNone(db.execute("SELECT anchors FROM runs").fetchone()[0])
+            self.assertEqual(db.execute("SELECT count(*) FROM entries").fetchone()[0], 0)
+
+    def test_malformed_first_batch_cannot_block_later_models(self):
+        client = Mock()
+        client.get.side_effect = [index(range(7)), *([b"<article/>"] * 6),
+                                  index(range(7)), page(1), *([b"<article/>"] * 5)]
+        with TemporaryDirectory() as tmp, database(Path(tmp)) as db:
+            self.assertEqual(update(db, SOURCE, client, NOW).status, "partial")
+            second = update(db, SOURCE, client, NOW)
+            self.assertEqual((second.status, second.count, second.new), ("partial", 1, 0))
+            self.assertEqual(db.execute("SELECT link FROM entries").fetchone()[0], BASE + "claude-6#day-1")
+
     def test_recent_model_page_coverage_is_separate_from_a_complete_baseline(self):
         from datetime import datetime, timedelta
         from my_ai_news.report import render, save, status

@@ -97,9 +97,10 @@ def run_collection(entries, args, parser):
         for source in selected:
             now = datetime.now(timezone.utc).isoformat(timespec="seconds")
             result = update(db, source, client, now)
-            if result.status == "error":
+            if result.status in ("error", "partial"):
                 failed = True
-                print(f"{source.id} 失败，{result.note}", file=sys.stderr, flush=True)
+                label = "失败" if result.status == "error" else f"部分失败，保留 {result.count} 条"
+                print(f"{source.id} {label}，{result.note}", file=sys.stderr, flush=True)
                 continue
             title = "首次建基线" if result.status == "baseline" else "检查完成"
             print(f"{source.id} {title}，保留 {result.count}，新增 {result.new}，"

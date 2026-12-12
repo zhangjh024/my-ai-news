@@ -28,6 +28,6 @@ def due(db: sqlite3.Connection, sources: list[Source], now: datetime,
           AND status != 'running' AND note != '上次采集中断'
     """, (start.isoformat(),))}
     failures = {s.id: recent[s.id]["note"] for s in sources
-                if s.id in recent and recent[s.id]["status"] == "error"}
+                if s.id in recent and recent[s.id]["status"] in ("error", "partial")}
     reported = db.execute("SELECT 1 FROM reports WHERE day=?", (now.date().isoformat(),)).fetchone()
     return [s for s in sources if s.id not in recent], now.hour >= hour and not reported, failures

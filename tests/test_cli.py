@@ -34,6 +34,20 @@ class TestCLI(TestCase):
         self.client.get.assert_not_called()
         self.assertFalse(list(Path(self.directory).iterdir()))
 
+    def test_run_exposes_a_partial_model_check_without_repeating_requests(self):
+        from test_prompts import SOURCE as prompts, index, page
+        self.client.get.side_effect = [index([1, 2]), b"<article/>", page(1)]
+        with patch("my_ai_news.catalog.load", return_value=[prompts]):
+            code, _, error = self.call("run", "--hour", "0", "--interval", "24")
+            self.assertEqual(code, 1)
+            self.assertIn("部分失败", error)
+            self.assertIn("Model 1", error)
+            self.assertIn("近 24 小时核对模型页 1 / 2", self.call("status")[1])
+            code, _, error = self.call("run", "--hour", "0", "--interval", "24")
+            self.assertEqual(code, 1)
+            self.assertIn("未重试", error)
+            self.assertEqual(self.client.get.call_count, 3)
+
     def test_discussions_match_archive_by_url_without_changing_the_digest(self):
         from test_discussions import DAY, result, story
         self.assertEqual(self.call("discussions", "--date", str(DAY))[0], 1)
