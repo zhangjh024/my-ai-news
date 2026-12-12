@@ -39,6 +39,11 @@
 - [社区首页](https://community.openai.com/)可以直接读取。[站点统计](https://community.openai.com/about)近 7 天有 1426 个主题、10476 篇发言。[分类数据](https://community.openai.com/categories.json)中 ChatGPT 的周主题数为 1138，顶层分类合计 1236。分类与全站的统计范围是否一致没能核实，清单不据此推算全站占比。
 - 首页的公告区指向官网清单已接入的[同一页面](https://community.openai.com/c/announcements/6)。页面最后一列是 Activity。抽查首条，这列显示 2026-12-12，[公告订阅](https://community.openai.com/c/announcements/6.rss)的发布时间按 UTC 为 2026-12-11。活动时间不能直接当作新主题发布时间。
 
+## 2026-12-12 核对 Google AI 开发者论坛分区
+
+- [首页](https://discuss.ai.google.dev/)列出的 12 个分类与[公开分类数据](https://discuss.ai.google.dev/categories.json)逐项相符。原清单里的 Google Antigravity、Gemini API 和 Google AI Studio 是周主题数排在前面的分区，依次为 955、237、201。Gemma 和 Stitch 也各有新主题。
+- [站点统计](https://discuss.ai.google.dev/about)近 7 天为 1487 个主题，分类的周主题数相加为 1423。两者差异原因没能核实。清单用站点统计表示全站规模，分类数据只比较分区。
+
 ## 待定
 
 - 论坛公告可以全收，也可区分正式公告和发布讨论。建议按网页分类区分，后者只作社区线索。两类都出现在同一订阅里，单按订阅地址无法区分。

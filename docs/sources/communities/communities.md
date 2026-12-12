@@ -32,4 +32,4 @@
 |---|---|---|---|
 | OpenAI 开发者社区 | https://community.openai.com/ | 直接请求；有公开 JSON 接口 | 2026-12-12 站点统计显示近 7 天 1426 个新主题。公开分类中 ChatGPT 最多。公告区已在官网清单中收集 |
 | Grok 社区论坛（原 Cursor 论坛） | https://forum.cursor.com/ | 直接请求；有公开 JSON 接口 | 2026-12-12 站点统计显示近 7 天 420 个新主题。Support 也收配置和使用问题。官方公告在这里收，官网清单不再单列。公告区 RSS 也含 Release Discussions：https://forum.cursor.com/c/announcements/11.rss |
-| Google AI 开发者论坛 | https://discuss.ai.google.dev/ | 直接请求；有公开 JSON 接口 | 一周约 1500 个新帖，分 Antigravity、Gemini API、AI Studio 三个区 |
+| Google AI 开发者论坛 | https://discuss.ai.google.dev/ | 直接请求；有公开 JSON 接口 | 2026-12-12 站点统计显示近 7 天 1487 个新主题。首页有 12 个分类，周主题数最多的是 Google Antigravity、Gemini API、Google AI Studio |
