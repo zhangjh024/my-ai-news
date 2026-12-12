@@ -4,12 +4,14 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 import json
 import re
+import sqlite3
 
 from lxml import etree, html
 
-from .http import CollectionError
+from .http import Client, CollectionError
 from .items import clean
 from .readers import text
+from .report import _safe
 
 URL = "https://huggingface.co/papers"
 
@@ -100,3 +102,70 @@ def parse_listing(raw: bytes, requested: date | None = None) -> Listing:
         return Listing(day, previous, papers)
     except (AttributeError, TypeError, ValueError, KeyError, RecursionError, OverflowError, etree.LxmlError) as exc:
         raise CollectionError("无法核对每日论文榜页面结构") from exc
+
+
+def _rows(db, edition):
+    return db.execute("""
+        SELECT paper_id, title, published, votes, repo, stars
+        FROM daily_papers WHERE edition=? ORDER BY position
+    """, (edition,)).fetchall()
+
+
+def capture(db: sqlite3.Connection, client: Client, requested: date | None) -> date:
+    """One public page per call. A changed listing retains its previous edition."""
+    url = f"{URL}/date/{requested}" if requested else URL
+    listing = parse_listing(client.get(url), requested)
+    day = listing.day.isoformat()
+    previous = listing.previous.isoformat() if listing.previous else None
+    records = [(p.id, p.title, p.published.isoformat(), p.votes, p.repo, p.stars)
+               for p in listing.papers]
+    last = db.execute("""
+        SELECT id, previous_day FROM paper_editions WHERE day=? ORDER BY id DESC LIMIT 1
+    """, (day,)).fetchone()
+    if last:
+        old = [tuple(row) for row in _rows(db, last["id"])]
+        missing = {r[0] for r in old} - {r[0] for r in records}
+        if missing:
+            raise CollectionError(f"{day} 论文榜缺少上次的 {len(missing)} 个编号，未保存，请核对原页")
+        if old == records and previous == last["previous_day"]:
+            return listing.day
+    with db:
+        observed = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        edition = db.execute("""
+            INSERT INTO paper_editions(day, previous_day, observed, url) VALUES (?, ?, ?, ?)
+        """, (day, previous, observed, url)).lastrowid
+        db.executemany("INSERT INTO daily_papers VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                       ((edition, n, *row) for n, row in enumerate(records, 1)))
+    return listing.day
+
+
+def render_papers(db: sqlite3.Connection, day: date) -> str:
+    editions = db.execute("""
+        SELECT * FROM paper_editions WHERE day=? ORDER BY id
+    """, (day.isoformat(),)).fetchall() if db.execute("PRAGMA table_info(paper_editions)").fetchone() else []
+    if not editions:
+        raise CollectionError(f"{day} 没有每日论文榜快照")
+    latest = editions[-1]
+    rows = _rows(db, latest["id"])
+    initial = {row["paper_id"]: row for row in _rows(db, editions[0]["id"])}
+    repos = sum(bool(r["repo"]) for r in rows)
+    lines = [f"# Hugging Face 每日论文 · {day}", "",
+             f"[采集入口]({latest['url']}) · 快照时间 {latest['observed']} · {len(rows)} 篇，"
+             f"其中 {repos} 篇标有仓库。",
+             "", "按网页上榜日归档，发表日取论文记录。点赞数和 GitHub 星数分列，空白表示未提供。",
+             "仓库名取自榜单，未核实仓库内容、投票真实性或是否与官网重复。"]
+    if len(editions) > 1:
+        added = sum(row["paper_id"] not in initial for row in rows)
+        linked = sum(bool(row["repo"]) and not initial[row["paper_id"]]["repo"]
+                     for row in rows if row["paper_id"] in initial)
+        lines.extend(["", f"与同日首次快照相比，多出 {added} 个论文编号，已有论文补充仓库 {linked} 篇。"])
+    prev = latest["previous_day"]
+    if prev and not db.execute("SELECT 1 FROM paper_editions WHERE day=?", (prev,)).fetchone():
+        lines.extend(["", f"上一期 {prev} 未保存在本地，可用 `papers --date {prev}` 单独核对。"])
+    lines.extend(["", "| 顺序 | 论文 | 发表日 | 点赞 | 仓库 | 仓库星数 |", "|---:|---|---|---:|---|---:|"])
+    for i, row in enumerate(rows, 1):
+        repo = f"`{row['repo']}`" if row["repo"] else ""
+        stars = row["stars"] if row["stars"] is not None else ""
+        lines.append(f"| {i} | [{_safe(row['title'])}]({URL}/{row['paper_id']}) | {row['published']} | "
+                     f"{row['votes']} | {repo} | {stars} |")
+    return "\n".join(lines) + "\n"

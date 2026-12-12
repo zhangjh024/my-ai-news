@@ -34,6 +34,53 @@ class TestCLI(TestCase):
         self.client.get.assert_not_called()
         self.assertFalse(list(Path(self.directory).iterdir()))
 
+    def test_papers_use_the_listed_day_and_compare_reordered_papers_by_id(self):
+        from my_ai_news.papers import URL
+        from my_ai_news.state import read_database
+        from test_papers import DAY, page, paper
+
+        prior = DAY - timedelta(days=3)
+        first = page(paper(), paper("2601.00002"), previous=prior)
+        revised = page(paper("2601.00002", votes=99, repo="demo/research"),
+                       paper(), paper("2601.00003"), previous=prior)
+        self.client.get.side_effect = [first, first, revised, page(paper()),
+                                       page(paper("2601.00004", day=prior), day=prior)]
+        code, report, _ = self.call("papers")
+        self.assertEqual(code, 0)
+        self.assertIn(str(DAY), report)
+        self.assertIn(f"上一期 {prior}", report)
+        self.client.get.assert_called_once_with(URL)
+        self.assertEqual(self.call("papers", "--date", str(DAY))[1], report)
+        self.client.get.assert_called_with(URL + "/date/" + str(DAY))
+        code, revised_report, _ = self.call("papers")
+        self.assertEqual(code, 0)
+        self.assertIn("多出 1 个论文编号，已有论文补充仓库 1 篇", revised_report)
+        self.assertIn("99 | `demo/research` |  |", revised_report)
+        self.assertEqual(self.call("papers")[0], 1)
+        self.assertEqual(self.call("papers", "--on", str(DAY))[1], revised_report)
+        self.assertEqual(self.call("papers", "--on", str(prior))[0], 1)
+        self.assertEqual(self.call("papers", "--date", str(prior))[0], 0)
+        self.assertNotIn("上一期", self.call("papers", "--on", str(DAY))[1])
+        self.assertEqual(self.client.get.call_count, 5)
+        self.assertNotIn("demo/research", self.call("report")[1])
+        self.assertEqual(self.call("report", "--save")[0], 2)
+        with read_database(Path(self.directory)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM paper_editions").fetchone()[0], 3)
+            self.assertEqual(db.execute("SELECT count(*) FROM daily_papers").fetchone()[0], 6)
+
+    def test_paper_errors_do_not_replace_the_current_list_or_open_links(self):
+        from test_papers import DAY, page, paper
+        self.client.get.side_effect = [Restricted("stop"), page(), page(paper()), page(paper())]
+        self.assertEqual(self.call("papers", "--date", str(DAY), "--on", str(DAY))[0], 2)
+        self.assertEqual(self.call("papers", "--on", str(DAY))[0], 1)
+        self.client.get.assert_not_called()
+        for _ in range(2):
+            self.assertEqual(self.call("papers")[0], 1)
+        self.assertEqual(self.call("papers", "--date", "2026-02-01")[0], 1)
+        self.assertEqual(self.call("papers", "--on", str(DAY))[0], 1)
+        self.assertEqual(self.call("papers")[0], 0)
+        self.assertEqual(self.client.get.call_count, 4)
+
     @patch("my_ai_news.__main__.datetime")
     def test_trending_is_daily_and_independent_of_the_official_digest(self, clock):
         from test_trending import daily

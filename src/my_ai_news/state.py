@@ -90,6 +90,26 @@ CREATE TABLE IF NOT EXISTS github_search (
     UNIQUE(day, repo_id),
     UNIQUE(day, repo)
 );
+CREATE TABLE IF NOT EXISTS paper_editions (
+    id INTEGER PRIMARY KEY,
+    day TEXT NOT NULL,
+    previous_day TEXT,
+    observed TEXT NOT NULL,
+    url TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS by_paper_day ON paper_editions(day, id);
+CREATE TABLE IF NOT EXISTS daily_papers (
+    edition INTEGER NOT NULL REFERENCES paper_editions(id),
+    position INTEGER NOT NULL,
+    paper_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    published TEXT NOT NULL,
+    votes INTEGER NOT NULL,
+    repo TEXT NOT NULL,
+    stars INTEGER,
+    PRIMARY KEY(edition, paper_id),
+    UNIQUE(edition, position)
+);
 """
 
 
