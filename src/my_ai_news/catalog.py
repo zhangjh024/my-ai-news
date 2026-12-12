@@ -4,11 +4,37 @@ from dataclasses import dataclass
 from pathlib import Path
 import re
 import tomllib
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = ROOT / "config/official-sites.toml"
 LIST = ROOT / "docs/sources/official-sites/official-sites.md"
+
+# Historical databases retain IDs, not the former source names. Never reuse
+# these IDs for a new listing or its history would inherit old checkpoints.
+RETIRED_LOGS = frozenset({
+    "openai-changelog", "chatgpt-releases", "openai-api", "claude-changelog",
+    "claude-platform", "claude-code", "gemini-api", "google-enterprise",
+    "gemini-apps", "antigravity-changelog", "deepseek-changelog", "muse-code",
+    "grok-releases", "grok-api", "cursor-changelog",
+})
+_LOG_NAME = re.compile(r"(?<![a-z])(?:change[\s_-]*logs?|release[\s_-]+notes?)(?![a-z])"
+                       r"|更新日志|变更日志|版本说明|发布说明", re.I)
+
+
+def is_changelog(title: str, url: str) -> bool:
+    """Explicit labels and log routes only. A version number is not a log."""
+    if _LOG_NAME.search(title):
+        return True
+    parts = urlsplit(url)
+    path = unquote(parts.path).casefold().strip("/")
+    if parts.hostname == "platform.claude.com" and re.match(
+            r"docs/[^/]+/release-notes/system-prompts(?:/|$)", path):
+        return False
+    if parts.hostname == "api-docs.deepseek.com" and path in ("updates", "zh-cn/updates"):
+        return True
+    return any(_LOG_NAME.fullmatch(segment) for segment in path.split("/")) or bool(
+        _LOG_NAME.search(path.split("/")[-1]))
 
 
 @dataclass(frozen=True)
@@ -137,6 +163,8 @@ def load(path: Path = CONFIG) -> list[Source]:
             raise ValueError(f"采集规则或订阅地址无效：{source.id}")
         if not re.fullmatch(r"[a-z0-9-]+", source.id) or source.id in seen:
             raise ValueError(f"信源 ID 无效或重复：{source.id}")
+        if source.id in RETIRED_LOGS:
+            raise ValueError(f"已停收的更新日志标识不能复用：{source.id}")
         for url in (source.url, source.feed, source.listing_url, *(source.channels or {}).values()):
             if not isinstance(url, str):
                 raise ValueError(f"缺少订阅地址：{source.id}")
@@ -144,6 +172,8 @@ def load(path: Path = CONFIG) -> list[Source]:
                 parts = urlsplit(url)
                 if parts.scheme != "https" or not parts.hostname or parts.username is not None:
                     raise ValueError(f"需要公开 HTTPS 地址：{source.id}")
+                if is_changelog(source.name, url):
+                    raise ValueError(f"官网不收更新日志和版本说明：{source.id}")
         seen.add(source.id)
         sources.append(source)
     return sources

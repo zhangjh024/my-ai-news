@@ -6,6 +6,29 @@ from my_ai_news import catalog
 
 
 class TestCatalog(unittest.TestCase):
+    def test_removed_logs_are_unavailable_but_related_publications_remain(self):
+        sources = {s.id: s for s in catalog.load()}
+        self.assertTrue(catalog.RETIRED_LOGS.isdisjoint(sources))
+        for sid in ("claude-prompts", "gemma-releases", "anthropic-rsp", "deepseek-news",
+                    "antigravity-blog", "cursor-blog", "grok-news", "meta-developers",
+                    "openai-news", "anthropic-news", "google-workspace"):
+            with self.subTest(sid=sid):
+                self.assertTrue(sources[sid].rule)
+
+    def test_reject_log_names_routes_and_retired_ids_even_on_renamed_sources(self):
+        entry = ('[[source]]\nid="a"\ncompany="Lab"\nname="Blog"\n'
+                 'url="https://example.org/blog"\nrule="feed"\nfeed="https://example.org/feed"\n')
+        with TemporaryDirectory() as d:
+            path = Path(d) / "sites.toml"
+            for key, value in (("Blog", "API Changelog"), ("Blog", "Change Log"),
+                               ("Blog", "Product RELEASE NOTES"), ("Blog", "工具版本说明"),
+                               ("Blog", "开发者更新日志"), ("/blog", "/docs/change-log/"),
+                               ("/feed", "/release-notes/rss"), ('id="a"', 'id="claude-code"')):
+                with self.subTest(value=value):
+                    path.write_text(entry.replace(key, value), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "更新日志"):
+                        catalog.load(path)
+
     def test_current_list_is_reproducible(self):
         sources = catalog.load()
         self.assertEqual(catalog.LIST.read_text(encoding="utf-8"), catalog.markdown(sources))

@@ -28,60 +28,6 @@ class TestMeta(TestCase):
         self.assertTrue(paper.review and other.review)
         self.assertEqual(page.next_url, "?page=2")
 
-    def test_versions_keep_optional_date_and_own_full_section(self):
-        from my_ai_news.catalog import load
-        source = next(s for s in load() if s.id == "muse-code")
-        raw = b"""<main><article>
-            <h2 id="a"><a href="#a">2.0.1</a></h2>
-            <p><em>Dec 6, 2025</em></p><!--comment-->
-            <ul><li>Summary</li><li>More</li></ul>
-            <h2 id="b"><a href="#b">1.0.x</a></h2>
-            <p>Overview</p><ul><li>Previous</li></ul>
-            </article></main>"""
-        first, old = read_page(source, raw).items
-        self.assertEqual((first.published, old.published), ("2025-12-06", ""))
-        self.assertEqual((first.uid, old.uid), ("2.0.1", "1.0.x"))
-        changed, same = read_page(source, raw.replace(b"More", b"Update")).items
-        self.assertEqual(first.summary, changed.summary)
-        self.assertNotEqual(first.fingerprint, changed.fingerprint)
-        self.assertEqual(same.fingerprint, old.fingerprint)
-
-    def test_version_date_is_metadata_but_other_emphasized_text_is_content(self):
-        from hashlib import sha256
-        from my_ai_news.catalog import load
-
-        source = next(s for s in load() if s.id == "muse-code")
-
-        def entry(stamp="", detail="Detail"):
-            p = f"<p><em>{stamp}</em></p>" if stamp else ""
-            data = f"""<main><article><h2 id="a"><a href="#a">1.2.3</a></h2>
-                {p}<ul><li>Fix</li><li>{detail}</li></ul></article></main>"""
-            return read_page(source, data.encode()).items[0]
-
-        plain = entry()
-        dated = entry("December 8, 2026")
-        old = sha256(b"December 8, 2026 Fix Detail").hexdigest()
-        self.assertEqual(dated.published, "2026-12-08")
-        self.assertEqual(plain.fingerprint, dated.fingerprint)
-        legacy = json.dumps({"content_hash": old, "published": "2026-12-08"})
-        for new in (plain, dated, entry("December 9, 2026")):
-            self.assertEqual(new.fingerprint, dated.fingerprint)
-            self.assertTrue(new.matches(old, legacy))
-        self.assertFalse(entry("December 9, 2026", "Edited").matches(old, legacy))
-        for label in ("Important", "February 30, 2026"):
-            self.assertEqual(entry(label).published, "")
-            self.assertNotEqual(entry(label).fingerprint, plain.fingerprint)
-
-    def test_version_links_cannot_point_to_a_different_or_ambiguous_section(self):
-        from my_ai_news.catalog import load
-        source = next(s for s in load() if s.id == "muse-code")
-        first = b'<h2 id="a"><a href="#a">2.0.1</a></h2><ul><li>Fix</li></ul>'
-        last = b'<h2 id="b"><a href="#b">2.0.0</a></h2><ul><li>Old</li></ul>'
-        for row in (first.replace(b' id="a"', b""), first.replace(b"#a", b"#b"),
-                    first.replace(b'"a"', b'"b"').replace(b"#a", b"#b"), first + first):
-            with self.subTest(row=row), self.assertRaisesRegex(CollectionError, "锚点"):
-                read_page(source, b"<main><article>" + row + last + b"</article></main>")
-
     def test_blog_uses_public_article_url_and_never_guesses_from_slug(self):
         source = Source("b", "Lab", "Blog", "https://example.org/", rule="meta-blog")
         article = {"collection": "blog", "cms_id": "post:a", "title": "New",

@@ -282,20 +282,6 @@ class TestDigest(TestCase):
         self.assertEqual(source.reader_url(other), other)
         self.assertEqual(SOURCE.reader_url("http://example.org/post"), "http://example.org/post")
 
-    def test_dated_changelog_labels_the_feed_excerpt_separately(self):
-        from my_ai_news.catalog import load
-        from my_ai_news.report import published_on
-
-        source = next(s for s in load() if s.id == "google-enterprise")
-        url = source.url + "#February_01_2026"
-        xml = f"""<feed><entry><title>February 01, 2026</title><link href="{url}"/>
-            <content>New release</content><updated>2026-02-03</updated></entry></feed>""".encode()
-        run(self.db, xml, source)
-        text = published_on(self.db, [source], TODAY.date())
-        self.assertIn(f"[订阅摘录]({source.feed})", text)
-        self.assertIn(f"[February 01, 2026]({url})", text)
-        self.assertNotIn("2026-02-03", text)
-
     def test_month_or_year_can_use_the_day_from_a_matching_listing_for_display_only(self):
         for source in self.sources:
             run(self.db, feed("base"), source)

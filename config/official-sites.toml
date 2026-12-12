@@ -29,37 +29,6 @@ feed = "https://deploymentsafety.openai.com/rss.xml"
 notes = "各模型的 System Card"
 
 [[source]]
-id = "openai-changelog"
-rule = "feed"
-track_details = true
-company = "OpenAI"
-name = "ChatGPT 与 Codex changelog"
-url = "https://learn.chatgpt.com/docs/changelog"
-feed = "https://learn.chatgpt.com/docs/changelog/rss.xml"
-
-[[source]]
-id = "chatgpt-releases"
-company = "OpenAI"
-name = "ChatGPT 版本说明"
-url = "https://help.openai.com/en/articles/6825453-chatgpt-release-notes"
-rule = "daily"
-[source.selectors]
-rows = "//div[contains(@class,\"article-content\")]/*[h1]"
-date = "h1"
-title = "h2 | h3[not(../h2)] | *[not(self::h1) and not(../h2 or ../h3)][1]"
-
-[[source]]
-id = "openai-api"
-company = "OpenAI"
-name = "API changelog"
-url = "https://developers.openai.com/api/docs/changelog"
-rule = "daily"
-[source.selectors]
-rows = "//main//h3/../div[@class=\"mt-5\"]"
-date = "concat(.//*[@data-variant=\"outline\"],\", \",substring-after(preceding-sibling::h3[1],\", \"))"
-title = ".//div[contains(@class,\"_ChangelogMarkdown_\")]"
-
-[[source]]
 id = "openai-community"
 rule = "feed"
 company = "OpenAI"
@@ -153,23 +122,6 @@ feed = "https://claude.com/resources/articles/rss.xml"
 notes = "有 7 种语言，收英文"
 
 [[source]]
-id = "claude-changelog"
-rule = "html"
-feed = "https://claude.com/changelog/rss.xml"
-company = "Anthropic"
-name = "Changelog"
-url = "https://claude.com/changelog"
-notes = "Claude 应用的更新记录。2026-12-12 复查时，订阅已补上先前缺少的首条公告。网页和订阅各取前 50 条，只有 47 条原文相同，发布日期也有差异"
-[source.selectors]
-rows = "//article[@data-post]"
-title = ".//h2/a"
-href = ".//h2/a/@href"
-date = ".//span[contains(@class,\"__postDate\")]"
-summary = ".//div[contains(@class,\"__summary\")]"
-tags = ".//a[starts-with(@href,\"/changelog?\")]"
-next = "//a[starts-with(@href,\"/changelog?page=\") and normalize-space(.)=\"View more\"]/@href"
-
-[[source]]
 id = "claude-dev"
 rule = "feed"
 company = "Anthropic"
@@ -179,34 +131,12 @@ feed = "https://claude.dev/rss.xml"
 notes = "开发者博客"
 
 [[source]]
-id = "claude-platform"
-rule = "feed"
-track_details = true
-company = "Anthropic"
-name = "Claude Platform release notes"
-url = "https://platform.claude.com/docs/en/release-notes/overview"
-feed = "https://platform.claude.com/docs/en/release-notes/feed.xml"
-notes = "API、SDK、Console 的更新"
-
-[[source]]
 id = "claude-prompts"
 rule = "prompts"
 company = "Anthropic"
 name = "System prompts"
 url = "https://platform.claude.com/docs/en/release-notes/system-prompts/overview"
 notes = "Claude 应用的 system prompt 更新记录，按模型分页"
-
-[[source]]
-id = "claude-code"
-rule = "feed"
-track_details = true
-identity = "version"
-version_archive = "mintlify"
-company = "Anthropic"
-name = "Claude Code changelog"
-url = "https://code.claude.com/docs/en/changelog"
-feed = "https://code.claude.com/docs/en/changelog/rss.xml"
-notes = "按版本记录"
 
 [[source]]
 id = "transformer-circuits"
@@ -349,14 +279,6 @@ summary = "p[@class='search-result__summary']"
 next = "//a[@aria-label='Next']/@href"
 
 [[source]]
-id = "gemini-api"
-rule = "gemini-log"
-company = "Google"
-name = "Gemini API Release notes"
-url = "https://aistudio.google.com/docs/changelog"
-notes = "旧地址 ai.google.dev/gemini-api/docs/changelog"
-
-[[source]]
 id = "gemma-releases"
 company = "Google"
 name = "Gemma releases"
@@ -372,17 +294,6 @@ date = "text()"
 summary = "following-sibling::*[1][self::ul]"
 
 [[source]]
-id = "google-enterprise"
-rule = "feed"
-track_details = true
-dated_sections = true
-company = "Google"
-name = "Gemini platform release notes"
-url = "https://docs.cloud.google.com/gemini-enterprise-agent-platform/release-notes"
-feed = "https://docs.cloud.google.com/static/feeds/gemini-enterprise-agent-platform-release-notes.xml"
-notes = "订阅标题仍为 Gemini Enterprise Agent Platform - Release notes。原 Vertex AI 的生成式 AI 更新记录"
-
-[[source]]
 id = "google-cloud-ai"
 rule = "feed"
 exclude = ["Customers","Developers & Practitioners"]
@@ -393,41 +304,12 @@ feed = "https://cloudblog.withgoogle.com/products/ai-machine-learning/rss/"
 notes = "去掉 Customers、Developers & Practitioners 等标签的客户案例和教程"
 
 [[source]]
-id = "gemini-apps"
-company = "Google"
-name = "Gemini Apps release notes"
-url = "https://gemini.google/release-notes/"
-notes = "有多个国家和语言版本，收国际版"
-rule = "daily"
-[source.selectors]
-rows = "//div[contains(@class,\"_releaseNoteCard_\") and h2]"
-date = "h2"
-title = ".//h3"
-
-[[source]]
 id = "antigravity-blog"
 rule = "feed"
 company = "Google"
 name = "Google Antigravity Blog"
 url = "https://antigravity.google/blog"
 feed = "https://antigravity.google/blog/rss.xml"
-
-[[source]]
-id = "antigravity-changelog"
-company = "Google"
-name = "Google Antigravity Changelog"
-url = "https://antigravity.google/docs/changelog"
-rule = "html"
-[source.selectors]
-rows = "//article[contains(@class,\"release-entry\")]"
-title = ".//h3[contains(@class,\"rn-headline\")]"
-href = "concat(\"#\", @id)"
-date = ".//time"
-summary = ".//p"
-tags = ".//h3[@class=\"rn-version-heading\"] | ancestor::div[starts-with(@id,\"panel-\")]//h2[1]"
-uid = "@data-release-key"
-details = ".//li | self::article[@data-release-key]//p"
-tabs = "//*[@role='tab']"
 
 [[source]]
 id = "google-workspace"
@@ -454,20 +336,6 @@ href = "@href"
 date = "translate(substring(.,string-length(.)-9),\"/\",\"-\")"
 
 [[source]]
-id = "deepseek-changelog"
-company = "DeepSeek"
-name = "API 文档 · Change Log"
-url = "https://api-docs.deepseek.com/updates/"
-notes = "模型和 API 的具体变更。有中文版 /zh-cn/updates/，条目一致"
-rule = "anchored-log"
-[source.selectors]
-rows = "//article//h3"
-title = "text()"
-href = "a[@class=\"hash-link\"]/@href"
-date = "substring-after(preceding-sibling::h2[1]/@id, \"date-\")"
-summary = "following-sibling::*[1][self::p or self::ul or self::ol]"
-
-[[source]]
 id = "meta-research"
 rule = "meta-research"
 company = "Meta"
@@ -492,22 +360,6 @@ company = "Meta"
 name = "AI Developer blog"
 url = "https://dev.meta.ai/resources/blog"
 notes = "模型上线 API、Muse Code 新功能、开发者活动。列表页不显示日期，日期在文章页里"
-
-[[source]]
-id = "muse-code"
-company = "Meta"
-name = "Muse Code Changelog"
-url = "https://dev.meta.ai/docs/muse-code/changelog"
-notes = "Muse Code 是 Meta 的编程 agent。按版本记录，部分版本标有日期。也有 Markdown 版 /docs/muse-code/changelog.md"
-rule = "html"
-identity = "version"
-[source.selectors]
-rows = "//main//article/h2"
-title = "."
-prefix = "Muse Code "
-href = "a/@href"
-date = "following-sibling::*[1][self::p]/em"
-summary = "following-sibling::ul[1]/li[1]"
 
 [[source]]
 id = "muse-blog"
@@ -579,35 +431,11 @@ tags = "p/span[1] | self::*[time]/span[1]/span[1] | span[2]/span[1]/span[1]/span
 summary = "self::*[time]/span[1]/span[3] | span[2]/span[1]/span[3]"
 
 [[source]]
-id = "grok-releases"
-rule = "channels"
-track_details = true
-channels = { Grok = "https://grok.com/product/grok/changelog/rss.xml", Bot = "https://grok.com/product/bot/changelog/rss.xml", Build = "https://grok.com/product/build/changelog/rss.xml", API = "https://grok.com/product/api/changelog/rss.xml" }
-company = "xAI"
-name = "Grok Release notes"
-url = "https://grok.com/product/changelog"
-notes = "Grok、Grok Bot、Grok Build、Grok API 的版本更新，条目带产品标签，页面只显示最近 24 条。2026-11-12 至 2026-12-11（UTC）共 30 天，Grok Build 有 16 天发布更新，合计 22 条，多是细节改动。总页没有 RSS，分产品页有：/product/grok/changelog/rss.xml，bot、build、api 同理"
-
-[[source]]
-id = "grok-api"
-company = "xAI"
-name = "Grok API Release notes"
-url = "https://docs.grok.com/developers/release-notes"
-notes = "API 的新模型、新功能和下线通知，按月记录。docs.x.ai 已跳到 docs.grok.com"
-rule = "anchored-log"
-[source.selectors]
-rows = "//h3"
-title = "a"
-href = "a/@href"
-summary = "../following-sibling::*[1][self::p or self::ul or self::ol]"
-date = "concat(../../../div[1]/div/text()[1], \" \", substring-after(preceding::h2[1], \" \"))"
-
-[[source]]
 id = "cursor-blog"
 company = "xAI"
 name = "Cursor Blog"
 url = "https://cursor.com/blog"
-notes = "价值主要在研究和工程文章，产品文章和 Cursor Changelog 多有重复。去掉 Customers 分类（客户案例）。Cursor 被 SpaceX 收购，11-30 改名 Grok Build，之后的发布多发在 Grok News"
+notes = "价值主要在研究和工程文章。去掉 Customers 分类（客户案例）。Cursor 被 SpaceX 收购，11-30 改名 Grok Build，之后的发布多发在 Grok News"
 rule = "cursor-blog"
 exclude = ["Customers"]
 require_tags = true
@@ -617,19 +445,3 @@ title = ".//p[1]"
 href = "@href"
 date = ".//time/@datetime"
 tags = ".//time/../span[2]"
-
-[[source]]
-id = "cursor-changelog"
-company = "xAI"
-name = "Cursor Changelog"
-url = "https://cursor.com/changelog"
-notes = "原 Cursor 编辑器（现在的 Grok Build 桌面端）的功能更新"
-rule = "html"
-[source.selectors]
-rows = "//article[.//a[time]]"
-title = ".//h1"
-href = ".//a[time]/@href"
-date = ".//time/@datetime"
-summary = "(.//p[not(.//time)])[1]"
-details = ".//div[contains(concat(' ', normalize-space(@class), ' '), ' prose ')]"
-next = "//a[starts-with(@href,'/changelog/page/') and contains(normalize-space(.),'Older posts')]/@href"

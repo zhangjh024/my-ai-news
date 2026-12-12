@@ -78,22 +78,6 @@ class TestFeed(TestCase):
         self.assertEqual(item.date_label, "更新于 2026-11-01")
         self.assertEqual(item.key, "id:uuid:demo")
 
-    def test_release_day_must_match_the_heading_and_link_not_the_atom_update(self):
-        from my_ai_news.catalog import load
-
-        source = next(s for s in load() if s.id == "google-enterprise")
-        data = f"""<feed><entry><title>January 02, 2026</title>
-            <link href="{source.url}#January_02_2026"/>
-            <content>New feature</content>
-            <updated>2026-01-05T12:00:00Z</updated></entry></feed>""".encode()
-        item, = read_page(source, data).items
-        self.assertEqual(item.published, "2026-01-02")
-        self.assertEqual(item.updated, "2026-01-05T12:00:00+00:00")
-        for invalid in (data.replace(b"02_2026", b"03_2026"), data.replace(b"02", b"38"),
-                        data.replace(b"#January", b"/other#January"), data.replace(b"January", b"JanXYZ")):
-            with self.assertRaises(CollectionError):
-                read_page(source, invalid)
-
     def test_malformed_empty_and_incomplete_fail(self):
         for data in (b"oops", b"<html/>", b"<rss/>", b'<!DOCTYPE rss><rss/>',
                      b"<rss><channel><item><title>X</title></item></channel></rss>",
@@ -117,31 +101,6 @@ class TestFeed(TestCase):
 
 
 class TestPublicLists(TestCase):
-    def test_cursor_pagination_follows_older_entries_even_with_a_numbered_back_link(self):
-        from my_ai_news.catalog import load
-        source = next(s for s in load() if s.id == "cursor-changelog")
-        newer = b'<a href="/changelog/page/2"><span>Previous</span><span>Newer posts</span></a>'
-        older = b'<a href="/changelog/page/4"><span>Next</span><span>Older posts</span></a>'
-        for links in (newer + older, older + newer):
-            self.assertEqual(read_page(source, b"<nav>" + links + b"</nav>").next_url,
-                             "/changelog/page/4")
-        self.assertFalse(read_page(source, newer).next_url)
-
-    def test_cursor_release_follows_the_article_body_without_the_date_or_navigation(self):
-        from my_ai_news.catalog import load
-        source = next(s for s in load() if s.id == "cursor-changelog")
-        data = b"""<article><p><a href="/log/a"><time datetime="2026-05-12">Today</time></a></p>
-            <h1>Version</h1><div class="prose prose--block"><p>Intro</p><p>Detail</p></div>
-            <div class="prose-nav">Other</div></article>"""
-        first, = read_page(source, data).items
-        edit, = read_page(source, data.replace(b"Detail", b"Correction")).items
-        ui, = read_page(source, data.replace(b"Other", b"Older").replace(b"Today", b"Yesterday")).items
-        self.assertEqual(first.summary, "Intro")
-        self.assertNotEqual(first.fingerprint, edit.fingerprint)
-        self.assertEqual(first.fingerprint, ui.fingerprint)
-        with self.assertRaises(CollectionError):
-            read_page(source, data.replace(b"prose prose--block", b"article-body"))
-
     def test_policy_revision_includes_nested_subheadings_only_until_next_update(self):
         from my_ai_news.catalog import load
         source = next(s for s in load() if s.id == "anthropic-rsp")
@@ -157,49 +116,6 @@ class TestPublicLists(TestCase):
         self.assertEqual(second.fingerprint, same.fingerprint)
         with self.assertRaises(CollectionError):
             read_page(source, data.replace(b'id="may-1-2026"', b''))
-
-    def test_log_keeps_sibling_bullets_and_stops_at_the_next_date_or_section(self):
-        from my_ai_news.catalog import load
-        source = next(s for s in load() if s.id == "deepseek-changelog")
-        data = b"""<article><h2 id="date-2026-05-12">Date: 2026-05-12</h2>
-            <h3 id="a">First<a class="hash-link" href="#a"></a></h3>
-            <ul><li>First note</li></ul><p>Extra</p>
-            <h3 id="b">Second<a class="hash-link" href="#b"></a></h3>
-            <p>Other note</p><h2 id="date-2026-05-11">Earlier</h2><p>Other date</p></article>"""
-        first, second = read_page(source, data).items
-        self.assertEqual((first.published, second.published), ("2026-05-12", "2026-05-12"))
-        self.assertEqual(first.summary, "First note")
-        changed, same = read_page(source, data.replace(b"Extra", b"Correction")
-                                          .replace(b"Other date", b"Different date")).items
-        self.assertNotEqual(first.fingerprint, changed.fingerprint)
-        self.assertEqual(second.fingerprint, same.fingerprint)
-        for bad in (data.replace(b"id=\"a\"", b""), data.replace(b"#a", b"#c"),
-                    data.replace(b"<p>Other note</p>", b"")):
-            with self.assertRaises(CollectionError):
-                read_page(source, bad)
-
-    def test_grok_anchored_notes_keep_lists_and_stop_before_the_next_heading(self):
-        from my_ai_news.catalog import load
-        source = next(s for s in load() if s.id == "grok-api")
-        data = b"""<h2>December 2025</h2><div><div><div>December 17</div></div><div>
-        <span><h3 id="abc"><a href="#abc">First</a></h3></span>
-        <ul><li>One</li><li>Two</li></ul><p>Extra detail</p>
-        <span><h3 id="def"><a href="#def">Second</a></h3></span>
-        <p>Other note</p></div></div>"""
-        first, second = read_page(source, data).items
-        self.assertEqual(first.summary, "One Two")
-        self.assertEqual(second.summary, "Other note")
-        self.assertEqual(first.published, "2025-12-17")
-        changed, same = read_page(source, data.replace(b"detail", b"information")).items
-        self.assertNotEqual(first.fingerprint, changed.fingerprint)
-        self.assertEqual(second.fingerprint, same.fingerprint)
-        partial = read_page(source, data.replace(b"December 2025", b"December")).items
-        self.assertEqual(partial[0].published, "December 17")
-        self.assertEqual(first.fingerprint, partial[0].fingerprint)
-        for bad in (data.replace(b"#abc", b"#missing"),
-                    data.replace(b"<p>Other note</p>", b""), data.replace(b"def", b"abc")):
-            with self.subTest(bad=bad), self.assertRaises(CollectionError):
-                read_page(source, bad)
 
     def test_inline_word_break_does_not_split_version(self):
         from my_ai_news.readers import snippet
@@ -291,64 +207,3 @@ class TestPublicLists(TestCase):
                     </uni-flex-card><uni-latest-news-feed></uni-latest-news-feed></main>""")
         self.assertIn("动态加载", page.note)
         self.assertEqual(page.items[0].published, "2026-01-02")
-
-    def test_nested_extension_labels_distinguish_otherwise_identical_releases(self):
-        from my_ai_news.catalog import load
-        source = next(s for s in load() if s.id == "antigravity-changelog")
-
-        def subpanel(name):
-            return f"""<button role="tab" id="{name}" aria-controls="sub-{name}">{name}</button>
-                <div role="tabpanel" id="sub-{name}" aria-labelledby="{name}">
-                <article class="release-entry" id="release-{name}">
-                <h3 class="rn-headline">New version</h3><p>Intro</p><ul><li>Fix</li></ul>
-                </article></div>"""
-
-        page = f"""<button role="tab" id="extensions" aria-controls="panel-ext">Extensions</button>
-            <div role="tabpanel" id="panel-ext" aria-labelledby="extensions"><h2>Extensions</h2>
-            {subpanel("A")}{subpanel("B")}</div>""".encode()
-        a, b = read_page(source, page).items
-        self.assertEqual((a.subsection, b.subsection), ("A", "B"))
-        self.assertNotEqual(a.link, b.link)
-        renamed = read_page(source, page.replace(b">A</button>", b">Other</button>")).items[0]
-        self.assertEqual(renamed.subsection, "Other")
-        self.assertEqual(renamed.fingerprint, a.fingerprint)
-        with self.assertRaises(CollectionError):
-            read_page(source, page.replace(b">A</button>", b"></button>"))
-
-    def test_repeated_announcement_in_two_product_tabs(self):
-        from my_ai_news.catalog import load
-        source = next(s for s in load() if s.id == "antigravity-changelog")
-        page = read_page(source, b"""
-            <button role="tab" id="tab" aria-controls="app">App</button>
-            <div role="tabpanel" id="app" aria-labelledby="tab">
-            <article class="release-entry" id="tab-a" data-release-key="model/one">
-              <p>Model description</p>
-              <h3 class="rn-headline model">New model</h3><time>May 4, 2026</time></article>
-            <article class="release-entry" id="tab-b" data-release-key="model/one">
-              <p>Model description</p>
-              <h3 class="rn-headline model">New model</h3><time>May 4, 2026</time></article>
-            <article class="release-entry" id="app-v2">
-              <p>App changes</p><details><ul><li>Fix</li></ul></details>
-              <h3 class="rn-headline">New version</h3><time>May 4, 2026</time></article></div>""")
-        batch = select(source, page.items)
-        self.assertEqual(len(batch.items), 2)
-        self.assertEqual(batch.duplicates, 1)
-
-    def test_release_card_details_are_compared_but_not_stored(self):
-        from my_ai_news.catalog import load
-        source = next(s for s in load() if s.id == "antigravity-changelog")
-        html = b"""<button role="tab" id="tab" aria-controls="app">App</button>
-          <div role="tabpanel" id="app" aria-labelledby="tab"><article class="release-entry" id="version">
-          <h3 class="rn-headline">Release</h3><time>May 4, 2026</time>
-          <p>Short description</p><details><ul><li>One</li><li>Two</li></ul></details>
-          </article></div>"""
-        first, = read_page(source, html).items
-        updated, = read_page(source, html.replace(b"Two", b"Three")).items
-        corrected, = read_page(source, html.replace(b"May 4", b"May 5")).items
-        self.assertEqual(first.summary, updated.summary)
-        self.assertNotIn("Two", repr(first))
-        self.assertNotEqual(first.fingerprint, updated.fingerprint)
-        self.assertEqual(first.fingerprint, corrected.fingerprint)
-        for bad in (html.replace(b"li>", b"em>"), html.replace(b"Two", b""), html.replace(b"p>", b"span>")):
-            with self.assertRaises(CollectionError):
-                read_page(source, bad)
