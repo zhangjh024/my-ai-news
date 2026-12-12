@@ -17,6 +17,11 @@
 - **结果**：正文提到 [Togobot](https://github.com/alexazhou/togobot)，回复里另有 [DS-Bot](https://github.com/Fei-Craft/DS-Bot) 和 [OpenMausBot](https://github.com/milind-soni/OpenMausBot)。逐个打开，仓库名和链接能对上，README 都介绍了多个 AI 助手协作。都是项目首页，没有版本发布或 issue 链接。
 - **交叉核对**：其中 DS-Bot 也出现在本次核过的 [HelloGitHub 第 128 期](https://hellogithub.com/en/periodical/volume/128)，两个入口指向同一仓库。一个来自回复，一个来自人工精选，不能说是多个社区独立发帖，也不能把主帖的热度算给回复里提到的项目。
 
+## 2026-12-12 核对 Product Hunt 订阅的日期含义
+
+- **订阅**：先读取清单中的[公开订阅](https://www.producthunt.com/feed)，50 条都有各自的帖子 ID，没有票数字段。按原文的时区取日期，updated 都在 2026-12-11，published 则分布在 10 个日期，最早为 2026-11-05，最晚为 2026-12-10。两种时间不能互换。
+- **网页**：用未登录的 Chrome 打开清单中的首页时返回 HTTP 403 和验证页，已停。没能核实页面上的实际发布日、票数或排名。订阅仍能用于发现候选，不能据其顺序推断产品日榜。
+
 ## 待定
 
 - 这页的 129 条评论都没有显示得分，没能核实哪些是高赞。可只取主帖，也可保留评论中的线索并注明来源。建议保留，评论分数留空，帖子热度只计一次。仅取主帖会漏掉本次的 issue。
