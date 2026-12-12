@@ -48,7 +48,7 @@
 | Jim Fan | https://x.com/DrJimFan | NVIDIA 机器人总监 |
 | Clem Delangue | https://x.com/ClementDelangue | Hugging Face CEO |
 | Madhu Guru | https://x.com/realmadhuguru | Meta AI 高级总监 |
-| 李飞飞 | https://x.com/drfeifei | AMD 首席科学家。2026-09 宣布 World Labs 并入 AMD |
+| 李飞飞 | https://x.com/drfeifei | AMD 执行副总裁兼首席科学家。AMD 于 2026-11-16 宣布完成对 World Labs 的收购 |
 | Amjad Masad | https://x.com/amasad | Replit CEO |
 | Guillermo Rauch | https://x.com/rauchg | Vercel CEO |
 | Harrison Chase | https://x.com/hwchase17 | LangChain 创始人 |

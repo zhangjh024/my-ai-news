@@ -58,6 +58,11 @@
 - Perplexity 的公开介绍页直接读取返回 HTTP 403，已停止，账号没能核实。
 - **合计**：从已打开的官网或团队资料中重新提取账号链接，与 21 个一级账号逐一核对，16 个名字一致。@arena、@build、@ChatGPT、@GeminiApp 和 @perplexity_ai 没能通过这次检查核实。只计实际入口，不把社交标签单独算在内。这些结果都不能证明账号近期还在发帖。
 
+## 2026-12-12 核对李飞飞的职位和 World Labs 的收购进度
+
+- [AMD 高管页](https://www.amd.com/en/corporate/leadership/fei-fei-li.html)列出的职务是执行副总裁兼首席科学家，个人社交入口给出 @drfeifei，与清单一致。未进入 X，最近发帖情况没能核实。
+- AMD 在 [2026-09-28 的公告](https://newsroom.amd.com/news/amd-acquire-world-labs/)中说明签署了收购协议，[2026-11-16 的公告](https://newsroom.amd.com/news/amd-completes-acquisition-world-labs/)才宣布完成收购并确认李飞飞加入。已更新清单备注。
+
 ## 待定
 
 - Grok 照新说明跑，搜索能不能按赞数筛。做不到的话，全站搜索要不要改用浏览器加小号，见 [how-to-collect-x.md](../sources/x/how-to-collect-x.md) 第 4 节。
