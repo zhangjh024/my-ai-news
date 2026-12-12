@@ -1,0 +1,64 @@
+# my-ai-news
+
+从公开官网收集 AI 生态动态，在本机生成 Markdown 日报。当前程序覆盖[官网清单](docs/sources/official-sites/official-sites.md)，其他平台仍在单独试跑。运行 `./news sources` 可查看逐项接入状态。
+
+## 先试一个来源
+
+在项目根目录使用 Python 3.11 或更新版本。程序使用 Unix 文件锁，已在 macOS 上验证。
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+./news sources --check
+trial="$(mktemp -d)"
+./news collect --source anthropic-news --data-dir "$trial"
+./news report --data-dir "$trial"
+```
+
+首次成功时只建基线，预览里的历史文章不计入新增。再运行同一采集命令，程序会检查新增和修订。试跑目录仅供测试，日常使用要固定数据目录。
+
+## 收集和看日报
+
+```sh
+./news collect
+./news report
+./news report --save
+```
+
+- `collect` 读取已接入来源。可重复指定 `--source` 只检查部分来源。失败时返回非零状态，其他来源照常处理。遇到验证或登录要求会停止访问该域名。
+- `report` 预览上次出报后的变化。新增、修订和待核对分开列出。先看覆盖提醒，采集失败时无法判断该来源有没有新消息。
+- `report --save` 保存当天日报并登记进度。同一天再次保存只返回原文件，此后采到的消息留给下一期。只试了部分来源时建议先预览。
+- `report --published-on 2026-12-11` 回看库中标为该日期的内容。带时区的时间按 UTC 取日。这个查询不登记出报，也不能复原过去某一天实际收到的内容。
+
+默认目录为 `~/.local/share/my-ai-news/`，包含 `news.sqlite3` 和 `reports/`。指定 `--data-dir` 时，采集和出报要使用同一路径。数据留在仓库外。
+
+## 按时段运行
+
+```sh
+./news run --interval 6 --hour 8
+```
+
+`run` 每次检查一次到期任务就退出。默认每隔 6 小时收集，按本机时间当天 08:00 起生成一次日报。漏跑后下次调用时补查，短列表可能已有缺口。仅在当天尚未出报时保存。
+
+持续运行需要由本机 launchd 或 cron 定期调用项目中 `news` 的绝对路径。仓库没有安装定时任务，也不会发送通知。
+
+## 可选的 Chrome 读取
+
+本机有 Chrome 时，可再安装 Playwright。默认命令不需要浏览器。
+
+```sh
+.venv/bin/python -m pip install playwright
+trial="$(mktemp -d)"
+./news collect --browser --source google-innovation --data-dir "$trial"
+```
+
+`collect` 和 `run` 都接受 `--browser`。程序用独立的临时会话读取 Google 主发布页的动态栏目。Anthropic 的首屏接不上旧记录时，程序还可以点开公开的更多文章。首次启用动态栏目只补充历史，不把它算成新增。
+
+## 核对规则和运行离线测试
+
+官网的配置和采集规则在 [config/official-sites.toml](config/official-sites.toml)。核实并更新配置后，用 `./news sources --write` 生成清单，再检查差异。试跑结果和覆盖限制见[官网决定记录](docs/decisions/official-sites.md)。
+
+```sh
+./news sources --check
+PYTHONPATH=src .venv/bin/python -m unittest discover -s tests
+```
