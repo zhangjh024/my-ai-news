@@ -81,6 +81,16 @@ class TestCLI(TestCase):
         self.assertEqual(output.count("## "), 2)
         self.assertEqual(self.client.get.call_count, 4)
 
+    def test_openai_thread_uses_only_the_public_topic_page(self):
+        from test_discussions import forum_page
+        self.client.get.return_value = forum_page()
+        with patch("my_ai_news.catalog.load", side_effect=AssertionError), \
+                patch("my_ai_news.state.database", side_effect=AssertionError):
+            code, output, error = self.call("thread", "--site", "openai", "--id", "7")
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("回复 4 · 2 赞", output)
+        self.client.get.assert_called_once_with("https://community.openai.com/t/7")
+
     def test_audit_word_boundaries_check_the_first_real_match(self):
         source = replace(SOURCE, include=("Keep",))
         self.client.get.return_value = """<feed>

@@ -165,7 +165,7 @@ def main() -> int:
                              help="联网查询指定 UTC 发帖日，默认前一天")
     discussions.add_argument("--data-dir", type=Path, help="已有官网采集库所在目录")
     thread = commands.add_parser("thread", help="只读核对一个讨论页里主帖和回复中的 GitHub 链接")
-    thread.add_argument("--site", choices=("hn", "v2ex"), default="hn", help="默认 Hacker News")
+    thread.add_argument("--site", choices=("hn", "v2ex", "openai"), default="hn", help="默认 Hacker News")
     thread.add_argument("--id", required=True, type=int, help="主帖编号")
     models = commands.add_parser("models", help="只读抽查 Hugging Face 热门模型的量化关系")
     models.add_argument("--rank", type=int, action="append", help="首页名次，可重复指定，最多三项，默认前三")
@@ -231,9 +231,9 @@ def main() -> int:
             print(check(Client(), args.rank or [1, 2, 3]), end="")
             return 0
         if args.command == "thread":
-            from .discussions import thread_links, v2ex_links
+            from .discussions import openai_forum_links, thread_links, v2ex_links
             from .http import Client
-            inspect = v2ex_links if args.site == "v2ex" else thread_links
+            inspect = {"hn": thread_links, "v2ex": v2ex_links, "openai": openai_forum_links}[args.site]
             print(inspect(Client(), args.id), end="")
             return 0
         if args.command == "wechat":

@@ -256,6 +256,77 @@ def v2ex_links(client: Client, story_id: int) -> str:
     return _render_links(lines, groups)
 
 
+def openai_forum_links(client: Client, story_id: int) -> str:
+    """Read the public topic page once. Post numbers can have gaps."""
+    from lxml import etree, html
+
+    if story_id < 1:
+        raise CollectionError("请指定正整数主帖编号")
+    origin = "https://community.openai.com"
+    data = client.get(f"{origin}/t/{story_id}")
+    observed = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+    def field(node, name):
+        value, = node.xpath('./meta[@itemprop=$name]/@content', name=name)
+        return value
+
+    def number(node, name):
+        value = field(node, name)
+        if not re.fullmatch("[0-9]+", value):
+            raise CollectionError("社区页面的回复数或赞数无法核实")
+        return int(value)
+
+    groups = {}
+    try:
+        page = html.fromstring(data.decode("utf-8"))
+        url, = page.xpath('//link[@rel="canonical"]/@href')
+        heading, = page.xpath('//h1/a[@href]')
+        topic, = page.xpath('//div[@itemprop="mainEntity"]')
+        title = clean(heading.text_content())
+        path = heading.get("href")
+        if (not re.fullmatch(rf"/t/[a-zA-Z0-9_%~-]+/{story_id}", path)
+                or url != origin + path or not title or title != clean(field(topic, "name"))):
+            raise CollectionError("社区主题地址、编号或标题与页面不一致")
+        created = datetime.fromisoformat(field(topic, "datePublished"))
+        total = number(topic, "answerCount")
+        votes = number(topic, "upvoteCount")
+        rows = topic.xpath('./div[contains(concat(" ", @class, " "), " crawler-post ")]')
+        if not rows or not created.tzinfo:
+            raise CollectionError("社区主题缺少发帖时间或主帖")
+        seen = set()
+        for index, row in enumerate(rows):
+            match = re.fullmatch(r"post_([1-9][0-9]*)", row.get("id", ""))
+            if not match or match[1] in seen or (match[1] == "1") != (index == 0):
+                raise CollectionError("社区帖子编号缺失、重复或主帖位置不一致")
+            pid = match[1]
+            seen.add(pid)
+            body, = row.xpath('./div[@class="post"]')
+            stamp, = row.xpath('./div[@class="crawler-post-meta"]//time/@datetime')
+            posted = datetime.fromisoformat(stamp)
+            if not posted.tzinfo or (index == 0 and posted != created):
+                raise CollectionError("社区发帖时间不一致或缺少时区")
+            location = f"主帖 {votes} 赞"
+            if index:
+                target = field(row, "url")
+                if target != f"{url}/{pid}":
+                    raise CollectionError("社区回复地址与楼号不一致")
+                location = f"[回复 {pid} · {number(row, 'upvoteCount')} 赞]({target})"
+            for address in body.xpath(".//a/@href"):
+                _collect_link(groups, address, location, context=True)
+    except (ValueError, OverflowError, etree.LxmlError) as exc:
+        raise CollectionError("没能核实 OpenAI 开发者社区的公开帖子结构") from exc
+
+    count = sum(map(len, groups.values()))
+    lines = ["# OpenAI 开发者社区单帖中的 GitHub 线索", "",
+             f"[{_safe(title)}]({url}) · 发帖时间 {created.astimezone(timezone.utc).isoformat()} · 主帖 {votes} 赞",
+             "", f"截至 {observed}，本页读到 {len(rows) - 1} 条回复正文，"
+             f"找到 {len(groups)} 个仓库名、{count} 个不同的 GitHub 链接。"]
+    if len(rows) - 1 != total or page.xpath('//*[@rel="next"]'):
+        lines.extend(["", "**回复只核对了当前页，没能核实是否完整。**"])
+    lines.extend(["", "赞数属于发言。正文中出现的链接可能只是举例，项目与发布状态仍需核实。"])
+    return _render_links(lines, groups)
+
+
 def repository_evidence(db: sqlite3.Connection) -> dict[str, list[str]]:
     """Read one consistent snapshot, including archives created before the other collectors."""
     tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}

@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 from urllib.parse import urlencode
 
 from my_ai_news.discussions import (
-    _params, _repository, lookup, repository_evidence, thread_links, v2ex_links,
+    _params, _repository, lookup, openai_forum_links, repository_evidence, thread_links, v2ex_links,
 )
 from my_ai_news.http import CollectionError, Restricted
 
@@ -137,6 +137,61 @@ class V2ThreadTests(TestCase):
         with self.assertRaises(Restricted):
             v2ex_links(client, 7)
         client.get.assert_called_once()
+
+
+def forum_page():
+    return b"""<link rel="canonical" href="https://community.openai.com/t/tool/7">
+      <h1><a href="/t/tool/7">[Tool]</a></h1><div itemprop="mainEntity">
+      <meta itemprop="name" content="[Tool]"><meta itemprop="answerCount" content="1">
+      <meta itemprop="datePublished" content="2026-02-01T16:00:00Z">
+      <meta itemprop="upvoteCount" content="5">
+      <div id="post_1" class="topic-body crawler-post">
+        <div class="crawler-post-meta"><time datetime="2026-02-01T16:00:00Z"></time></div>
+        <div class="post"><a href="https://github.com/org/app">app</a></div>
+      </div>
+      <div id="post_4" class="topic-body crawler-post" itemprop="suggestedAnswer">
+        <div class="crawler-post-meta"><time datetime="2026-02-01T16:01:00Z"></time></div>
+        <div class="post"><a href="https://github.com/Org/app/issues/3">bug</a>
+          <a href="https://github.com/org/app">also</a>
+          <a href="https://github.com.evil/org/fake">ignore</a></div>
+        <meta itemprop="upvoteCount" content="2">
+        <meta itemprop="url" content="https://community.openai.com/t/tool/7/4">
+      </div></div><a href="https://github.com/ignore/footer">outside</a>"""
+
+
+class OpenAIThreadTests(TestCase):
+    def test_number_gaps_keep_actual_post_urls_and_votes(self):
+        client = Mock()
+        client.get.return_value = forum_page()
+        result = openai_forum_links(client, 7)
+        client.get.assert_called_once_with("https://community.openai.com/t/7")
+        self.assertIn("2026-02-01T16:00:00+00:00", result)
+        self.assertIn("1 个仓库名、2 个不同", result)
+        self.assertIn("主帖 5 赞、[回复 4 · 2 赞](https://community.openai.com/t/tool/7/4)", result)
+        self.assertIn("[issue](https://github.com/Org/app/issues/3)", result)
+        self.assertNotIn("没能核实是否完整", result)
+        self.assertNotIn("fake", result)
+        self.assertNotIn("footer", result)
+        for data in (forum_page() + b'<a href="/t/tool/7?page=2" rel="next">more</a>',
+                     forum_page().replace(b'answerCount" content="1', b'answerCount" content="7')):
+            client.get.return_value = data
+            self.assertIn("没能核实是否完整", openai_forum_links(client, 7))
+
+    def test_missing_or_conflicting_identifiers_are_rejected(self):
+        client = Mock()
+        with self.assertRaises(CollectionError):
+            openai_forum_links(client, 0)
+        client.get.assert_not_called()
+        for old, new in ((b'/tool/7', b'/tool/8'), (b'/tool/7/4', b'/tool/7/6'),
+                         (b'post_4', b'post_1'), (b'post_4', b'hidden'),
+                         (b'16:00:00Z', b'16:00:00'), (b'content="[Tool]"', b'content="other"'),
+                         (b'content="2"', b'content="-1"'), (b'class="post"', b'class="private"')):
+            client.get.return_value = forum_page().replace(old, new)
+            with self.subTest(old=old), self.assertRaises(CollectionError):
+                openai_forum_links(client, 7)
+        client.get.side_effect = Restricted("stop")
+        with self.assertRaises(Restricted):
+            openai_forum_links(client, 7)
 
 
 def story(n, link="https://example.org/old", points=50, hour=10):
