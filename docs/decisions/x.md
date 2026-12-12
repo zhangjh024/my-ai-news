@@ -63,6 +63,11 @@
 - [AMD 高管页](https://www.amd.com/en/corporate/leadership/fei-fei-li.html)列出的职务是执行副总裁兼首席科学家，个人社交入口给出 @drfeifei，与清单一致。未进入 X，最近发帖情况没能核实。
 - AMD 在 [2026-09-28 的公告](https://newsroom.amd.com/news/amd-acquire-world-labs/)中说明签署了收购协议，[2026-11-16 的公告](https://newsroom.amd.com/news/amd-completes-acquisition-world-labs/)才宣布完成收购并确认李飞飞加入。已更新清单备注。
 
+## 2026-12-12 分开核对 Google 团队成员的职位和账号
+
+- [Demis Hassabis](https://blog.google/authors/demis-hassabis/) 的介绍列出 Google DeepMind 联合创始人兼董事长、Alphabet 首席科学家。[Sundar Pichai](https://blog.google/authors/sundar-pichai/) 是 Google 和 Alphabet 的 CEO。[Josh Woodward](https://blog.google/authors/josh-woodward/) 的署名同时列有 Labs、Gemini 应用和 AI Studio。三页均未找到直接指向个人 X 或 Twitter 账号的链接，账号没能核实。
+- [Philipp Schmid 的个人介绍](https://www.philschmid.de/philipp-schmid)说明他在 Google DeepMind 从事开发者体验与关系工作，链接给出的账号为 @_philschmid，与清单一致。Google 的[这篇 Gemini API 更新](https://blog.google/innovation-and-ai/technology/developers-tools/gemini-api-tooling-updates/)有他的署名。只检查页面提供的入口，未进入 X 或 Twitter，发帖情况没能核实。
+
 ## 待定
 
 - Grok 照新说明跑，搜索能不能按赞数筛。做不到的话，全站搜索要不要改用浏览器加小号，见 [how-to-collect-x.md](../sources/x/how-to-collect-x.md) 第 4 节。
