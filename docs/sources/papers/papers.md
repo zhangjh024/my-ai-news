@@ -4,4 +4,4 @@
 
 | 名称 | 地址 | 获取方式 | 备注 |
 |---|---|---|---|
-| Hugging Face Daily Papers | https://huggingface.co/papers | 直接请求；有公开 JSON 接口 | 社区投票选出的每日论文，每篇有点赞数，多数带 GitHub 仓库。热度集中在前几篇。按日期看的页面是 /papers/date/日期。筛的时候看点赞数，也看有没有代码仓库，防止刷票。各公司自己的论文在官网那边收，这里不重复 |
+| Hugging Face Daily Papers | https://huggingface.co/papers | 直接请求。公开 JSON 接口默认每页 50 篇，可能少于当天网页 | 社区投票选出的每日论文，每篇有点赞数，多数带 GitHub 仓库。热度集中在前几篇。按日期看的页面是 /papers/date/日期。筛的时候看点赞数，也看有没有代码仓库，防止刷票。各公司自己的论文在官网那边收，这里不重复 |
