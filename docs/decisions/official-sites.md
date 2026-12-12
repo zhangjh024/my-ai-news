@@ -465,6 +465,12 @@
 - **不同文章**：[Cursor](https://cursor.com/blog/grok-4-6)和 [SpaceXSI](https://spacexsi.com/news/grok-4-6)的 Grok 4.6 文章都标为 2026-08-12，分别可以打开。再往前的 Grok 4.5 虽然同名，[Cursor 页](https://cursor.com/blog/grok-4-5)标为 2026-07-08，[SpaceXSI 页](https://spacexsi.com/news/grok-4-5)标为 2026-07-16。
 - **另行刊载**：OpenAI 的[安全栏目文章](https://openai.com/safety-alignment/how-we-detect-frontier-model-misalignment/)注明首发于[新闻页](https://openai.com/index/how-we-detect-frontier-model-misalignment)，两页标为 2026-10-29，各自的规范地址不同。同名适合筛查重合线索，不能据此认定网址可以互换。
 
+## 2026-12-12 用较早的试跑库核对订阅升级
+
+- 本机进入下一个采集时段后，分小批联网检查此时到期的 17 个单订阅来源。共读到 2412 条，按原规则过滤 241 条，合并来源内重复 1 条，保留 2170 条。没有新增或修订。
+- 和升级前的库备份比，437 条指纹变化，分别是 ChatGPT 与 Codex 日志 215 条、Claude Platform 207 条、Claude Code 15 条。逐字段检查都是从未存完整说明指纹变为有值。所有条目首次发现时间不变。
+- 再用当前程序重新解析早先保存在仓库外的原始响应，2170 条的标识、完整指纹和存储字段都与这轮联网结果逐项一致。这次没观察到要报的真实修改。
+
 ## 待定
 
 - 同名不同网址可全部保留，也可只对已核实的永久跳转合并展示。建议后者，保留各自出处和原始地址。两篇独立文章或另行刊载只作关联线索，避免同名误合并。
