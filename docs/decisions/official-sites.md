@@ -332,7 +332,14 @@
 - **差异**：[2026-12-11 的小节](https://docs.cloud.google.com/gemini-enterprise-agent-platform/release-notes#December_11_2026)在网页和订阅都有，但网页没有订阅开头的上下文缓存说明。没能核实差异原因。日报将订阅摘录单独标明，并给出订阅链接供核对。
 - **结果**：这个来源用标题和锚点一致的日期作为更新日志标注日。Atom 更新时间另存，不据此推断发布日期。联网复查原库后，30 条补齐日期，没有新增或修订。当天完整日期回看从 20 条变为 21 条。再次离线隐藏并恢复该日条目，找回 21 条，再跑无重复。首次已保存的日报文件未改。
 
+## 2026-12-12 从研究原文核对月份能否补成发布日期
+
+- [Alignment Science 目录](https://alignment.anthropic.com/)中 2026 年 12 月下有两篇文章。[第一篇](https://alignment.anthropic.com/2026/pretraining-misalignment/)署名下写着 2026-12-09，[另一篇](https://alignment.anthropic.com/2026/hhh-robots/)署名区只写到 2026 年 12 月。逐篇打开也未必能补齐日期。
+- [Transformer Circuits 当月更新](https://transformer-circuits.pub/2026/december-update/index.html)的标题只到月。[订阅](https://transformer-circuits.pub/feed.xml)中该条标有 2026-12-11 的更新时间，没能核实具体发布日期。月份和更新时间都不计入按发布日的回看，按首次发现收集仍然可用。
+
 ## 待定
+
+- 研究文章缺少具体日期时，可保留目录原有精度，或仅对新出现的同站文章额外读取署名区。建议暂时保留目录精度。抽查的文章日期精度和署名区结构都不统一，按首次发现即可进入日报。
 
 - Gemini 平台更新的网页和订阅内容有差异。可沿用订阅并标注摘录出处，也可同时列出仅在网页出现的预告。建议先用前者，不能把未来日期小节直接当作当前的新发布。
 
