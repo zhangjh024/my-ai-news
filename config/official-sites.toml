@@ -134,14 +134,14 @@ company = "Anthropic"
 name = "Responsible Scaling Policy"
 url = "https://www.anthropic.com/responsible-scaling-policy"
 notes = "按版本修订，页面上有版本记录"
-rule = "html"
+rule = "anchored-log"
 [source.selectors]
-rows = "//h3[@id and contains(@id, \"-20\")]"
+rows = "//h3[contains(@id, '-20') or contains(normalize-space(.), ', 20')]"
 title = "."
 prefix = "政策与风险报告更新 · "
 href = "concat(\"#\", @id)"
 date = "."
-summary = "following-sibling::*[1][self::p]"
+summary = "following-sibling::*[1][self::p or self::ul or self::ol] | following-sibling::*[1][self::h4]/following-sibling::*[1][self::p]"
 
 [[source]]
 id = "claude-articles"

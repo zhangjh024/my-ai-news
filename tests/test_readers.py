@@ -117,6 +117,22 @@ class TestFeed(TestCase):
 
 
 class TestPublicLists(TestCase):
+    def test_policy_revision_includes_nested_subheadings_only_until_next_update(self):
+        from my_ai_news.catalog import load
+        source = next(s for s in load() if s.id == "anthropic-rsp")
+        data = b"""<div><h3 id="versions">Versions</h3><p>Effective date</p>
+            <h3 id="may-1-2026">May 1, 2026</h3><h4>Overview</h4><p>Intro</p>
+            <h4>Changes</h4><ul><li>Prior wording</li></ul>
+            <h3 id="april-1-2026">April 1, 2026</h3><p>Earlier</p></div>"""
+        first, second = read_page(source, data).items
+        self.assertEqual((first.published, first.summary), ("2026-05-01", "Intro"))
+        changed, same = read_page(source, data.replace(b"Prior", b"Updated")).items
+        self.assertEqual(first.summary, changed.summary)
+        self.assertNotEqual(first.fingerprint, changed.fingerprint)
+        self.assertEqual(second.fingerprint, same.fingerprint)
+        with self.assertRaises(CollectionError):
+            read_page(source, data.replace(b'id="may-1-2026"', b''))
+
     def test_log_keeps_sibling_bullets_and_stops_at_the_next_date_or_section(self):
         from my_ai_news.catalog import load
         source = next(s for s in load() if s.id == "deepseek-changelog")
