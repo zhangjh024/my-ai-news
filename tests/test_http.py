@@ -1,3 +1,4 @@
+import gzip
 from io import BytesIO
 from unittest import TestCase
 from unittest.mock import Mock, patch
@@ -60,3 +61,17 @@ class TestClient(TestCase):
         for _ in range(2):
             with self.assertRaises(CollectionError):
                 self.client.get(URL)
+
+    @patch("my_ai_news.http._LIMIT", 100)
+    def test_gzip_checked_after_decompression(self):
+        self.client._open.side_effect = [BytesIO(gzip.compress(b"<feed/>")),
+                                        BytesIO(gzip.compress(b"a" * 101)),
+                                        BytesIO(gzip.compress(b"broken")[:-2]),
+                                        BytesIO(gzip.compress(b"<title>Access denied</title>"))]
+        self.assertEqual(self.client.get(URL), b"<feed/>")
+        with self.assertRaisesRegex(CollectionError, "读取上限"):
+            self.client.get(URL)
+        with self.assertRaisesRegex(CollectionError, "截断"):
+            self.client.get(URL)
+        with self.assertRaises(Restricted):
+            self.client.get(URL)

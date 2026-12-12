@@ -70,6 +70,12 @@
 - [Transformer Circuits](https://transformer-circuits.pub/) 的 59 条原文地址和列表里的日期均能与订阅对上。但订阅只写了更新时间，不能当作发布时间。日报将其标为“更新于”，保留发布日期为空。
 - 以上来源逐个用当次响应重跑，均未误报新增或修订。
 
+## 2026-12-12 Google 博客的压缩响应和缺失日期
+
+- **实测**：[Google AI](https://blog.google/innovation-and-ai/technology/ai/) 的订阅有 20 条，都带 AI 标签。首页静态链接没匹配到首条，在[文章页](https://blog.google/innovation-and-ai/technology/ai/new-updates-to-synthid-detector/)核对到一致的发布时间。[Google Research](https://research.google/blog/) 的订阅读到 100 条，开头两条都能匹配网页。
+- **修复**：[DeepMind](https://deepmind.google/blog/) 返回压缩内容，直接按 XML 读失败。识别 gzip 并限制解压大小后读到 100 条。另用合成响应核对压缩包截断、解压超限和验证页均会报错。
+- **仍有缺口**：[Google Developers](https://developers.googleblog.com/) 的 20 条订阅都没有发布时间，首条在网页上能读到日期。当前保留原文和首次发现时间，未用订阅生成时间补日期。
+
 ## 待定
 
 - 是否安装系统定时任务、采用本机通知或其他送达方式。建议先看本地日报，确认内容和漏收提示有用后再开通知。

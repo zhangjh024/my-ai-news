@@ -183,6 +183,7 @@ notes = "汇总 AI 板块的各个栏目：Google DeepMind、Google Research、G
 
 [[source]]
 id = "google-ai"
+rule = "feed"
 company = "Google"
 name = "Google 博客 · AI 栏目"
 url = "https://blog.google/innovation-and-ai/technology/ai/"
@@ -191,6 +192,7 @@ notes = "收 Search、Maps、Android 等产品栏目里带 AI 标签的文章，
 
 [[source]]
 id = "deepmind-news"
+rule = "feed"
 company = "Google"
 name = "Google DeepMind News（主发布渠道）"
 url = "https://deepmind.google/blog/"
@@ -213,6 +215,7 @@ notes = "关于 AGI 的长文"
 
 [[source]]
 id = "google-research"
+rule = "feed"
 company = "Google"
 name = "Google Research Blog"
 url = "https://research.google/blog/"
@@ -234,6 +237,7 @@ notes = "会议和活动"
 
 [[source]]
 id = "google-developers"
+rule = "feed"
 company = "Google"
 name = "Google for Developers Blog"
 url = "https://developers.googleblog.com/"

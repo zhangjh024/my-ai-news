@@ -1,10 +1,13 @@
 """Anonymous GET only. Never follow an access gate or an off-site redirect."""
 
+import gzip
 from http.client import HTTPException
+from io import BytesIO
 from pathlib import PurePosixPath
 import re
 import socket
 import time
+import zlib
 from urllib.error import HTTPError, URLError
 from urllib.parse import unquote, urljoin, urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, Request
@@ -68,10 +71,17 @@ class Client:
             if wait > 0:
                 time.sleep(wait)
             self._next[host] = time.monotonic() + self.pause
-            req = Request(url, headers={"User-Agent": "my-ai-news/0.1 (public news reader)"})
+            req = Request(url, headers={"User-Agent": "my-ai-news/0.1 (public news reader)",
+                                        "Accept-Encoding": "gzip"})
             try:
                 with self._open(req, timeout=self.timeout) as response:
                     data = response.read(_LIMIT + 1)
+                    if data.startswith(b"\x1f\x8b") and len(data) <= _LIMIT:
+                        try:
+                            with gzip.GzipFile(fileobj=BytesIO(data)) as compressed:
+                                data = compressed.read(_LIMIT + 1)
+                        except (OSError, EOFError, zlib.error) as exc:
+                            raise CollectionError("压缩响应损坏或截断") from exc
                     if _GATE.search(data[:131072]):
                         raise Restricted("遇到验证页或登录页，已停止")
                     if len(data) > _LIMIT:
