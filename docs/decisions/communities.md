@@ -44,7 +44,14 @@
 - [首页](https://discuss.ai.google.dev/)列出的 12 个分类与[公开分类数据](https://discuss.ai.google.dev/categories.json)逐项相符。原清单里的 Google Antigravity、Gemini API 和 Google AI Studio 是周主题数排在前面的分区，依次为 955、237、201。Gemma 和 Stitch 也各有新主题。
 - [站点统计](https://discuss.ai.google.dev/about)近 7 天为 1487 个主题，分类的周主题数相加为 1423。两者差异原因没能核实。清单用站点统计表示全站规模，分类数据只比较分区。
 
+## 2026-12-12 按发帖时间和分数试查 Hacker News
+
+- 查看 [HN Search 公开说明](https://hn.algolia.com/api)，用 [2026-12-11 全天的查询](https://hn.algolia.com/api/v1/search_by_date?tags=story&numericFilters=created_at_i%3E%3D1796947200%2Ccreated_at_i%3C1797033600%2Cpoints%3E%3D50&hitsPerPage=60)限定 UTC 零点起、次日零点前的主帖和至少 50 分。返回 51 个不同的 ID，逐条检查时间和分数均符合条件。这是全站数量，未筛 AI 相关性。
+- 当天较早打开的首页只包含其中 20 个 ID。再次打开 [Crush v1.0](https://news.ycombinator.com/item?id=50856699)，发帖时间和评论数不变，分数从 213 变成 214，与这次搜索结果一致。按发帖日期搜索得到的是查询时的分数，没能核实帖子在当天结束时是否已过线。
+
 ## 待定
+
+- 按分数查主帖可每天只查前一天，也可回查相邻日期、按帖子 ID 去重。建议保留回查，分数会变，过线可能晚于发布时间。只看首页还会漏掉本次搜索中的大部分帖子。
 
 - 论坛公告可以全收，也可区分正式公告和发布讨论。建议按网页分类区分，后者只作社区线索。两类都出现在同一订阅里，单按订阅地址无法区分。
 
