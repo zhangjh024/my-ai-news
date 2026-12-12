@@ -53,7 +53,7 @@
 | Guillermo Rauch | https://x.com/rauchg | Vercel CEO |
 | Harrison Chase | https://x.com/hwchase17 | LangChain 开源项目发起人、公司联合创始人 |
 | Ryo Lu | <https://x.com/ryolu_> | Grok Build（原 Cursor）的设计师 |
-| Simon Willison | https://x.com/simonw | Datasette 作者、Django 共同作者，按开源项目作者算 |
+| Simon Willison | https://x.com/simonw | LLM 命令行工具和 Datasette 作者、Django 共同作者，按开源项目作者算 |
 | Aaron Levie | https://x.com/levie | Box CEO |
 
 ## 三级：媒体和个人

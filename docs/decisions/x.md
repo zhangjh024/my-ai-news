@@ -91,6 +91,12 @@
 - [LangChain 公司介绍](https://www.langchain.com/about)区分了 Harrison Chase 个人发起的开源项目和后来与 Ankush Gola 一起创办的公司。[公司活动页](https://www.langchain.com/blog/join-langchain-at-google-cloud-next-2026)也列他为联合创始人兼 CEO。清单已区分项目发起与公司创办。两页的社交链接都是团队账号，没能核实其个人账号。
 - Box 的讲者资料返回 HTTP 403，已停止，没能核实 Aaron Levie 的账号及现任职务。未进入 X 或 Twitter。
 
+## 2026-12-12 核对项目作者并汇总二级账号入口
+
+- [Simon Willison 的个人介绍](https://simonwillison.net/about/)给出 @simonw，确认他是 Datasette 和 [LLM 命令行工具](https://llm.datasette.io/)的作者，也是 Django 的共同作者。清单补上了与 AI 工具直接相关的作者身份。
+- Ryo Lu 个人页触发验证或登录提示，已停。另从官网试跑库找到 [Cursor 设计模式文章](https://cursor.com/blog/design-mode)和[早期团队介绍](https://cursor.com/blog/team)，两处都能确认他和 Cursor 的关系。没能核实更名后的职务与当前账号。
+- **合计**：把二级清单的 23 个账号与本次打开的个人页、机构页上的实际链接逐一对照。忽略大小写，只有路径直接对应账号或关注按钮明确带有该账号才计入。11 个一致，另有 2 个仅有媒体记录，余下 10 个没能核实账号入口。没访问 X，不能据此推断是否活跃。
+
 ## 待定
 
 - Grok 照新说明跑，搜索能不能按赞数筛。做不到的话，全站搜索要不要改用浏览器加小号，见 [how-to-collect-x.md](../sources/x/how-to-collect-x.md) 第 4 节。
