@@ -49,6 +49,27 @@ class TestDigest(TestCase):
         self.assertNotIn("[new]", text)
         self.assertEqual(text.count("[corrected]"), 1)
 
+    def test_same_original_once_in_initial_preview_and_revisions(self):
+        for source in self.sources:
+            run(self.db, feed("common"), source)
+        first = render(self.db, self.sources, TODAY)
+        self.assertEqual(first.count("[common]"), 1)
+        self.assertIn("Lab · News · Lab · Blog", first)
+        for source in self.sources:
+            run(self.db, feed("common").replace(b">common<", b">revised<"), source)
+        text = render(self.db, self.sources, TODAY)
+        self.assertEqual(text.count("[revised]"), 1)
+        self.assertIn("修订 **1**", text)
+        self.assertNotIn("首次接入预览", text)
+        self.assertIn("Lab · News · Lab · Blog", text)
+
+    def test_partial_dates_preserve_source_order(self):
+        data = feed("top", "next", "old")
+        for key, day in [(b"top", b"November 2"), (b"next", b"September 8"), (b"old", b"2025-04-01")]:
+            data = data.replace(key + b"</title>", key + b"</title><date>" + day + b"</date>")
+        run(self.db, data)
+        self.assertIn("[top]", render(self.db, self.sources, TODAY))
+
     def test_never_advance_on_write_error(self):
         run(self.db, feed("a"))
         run(self.db, feed("b", "a"))

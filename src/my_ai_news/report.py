@@ -31,6 +31,32 @@ def _story(item: dict, labels: list[str], previous: dict | None = None) -> list[
     return lines
 
 
+def _baseline_preview(db, baseline, labels, stories):
+    previews, empty = {}, []
+    for sid in baseline:
+        rows = db.execute("""
+            SELECT link, item, json_extract(item,'$.published') AS published
+            FROM entries WHERE source=? ORDER BY rowid
+        """, (sid,)).fetchall()
+        if not rows:
+            empty.append(f"- {_safe(labels.get(sid, sid))} · 筛选后没有条目")
+            continue
+        candidates = [row for row in rows if row["link"] not in stories]
+        if not candidates:
+            continue
+        # A partial date like "November 19" cannot be sorted against a prior year.
+        if all(not r["published"] or re.match(r"^\d{4}\b", r["published"]) for r in candidates):
+            row = max(candidates, key=lambda r: r["published"])
+        else:
+            row = candidates[0]
+        _, bylines = previews.setdefault(row["link"], (row["item"], []))
+        bylines.append(labels.get(sid, sid))
+    lines = []
+    for item, bylines in previews.values():
+        lines.extend(_story(json.loads(item), bylines))
+    return lines + empty
+
+
 def render(db: sqlite3.Connection, sources: list[Source], now: datetime) -> str:
     last = db.execute("SELECT * FROM reports ORDER BY day DESC LIMIT 1").fetchone()
     after = last["through_run"] if last else 0
@@ -52,8 +78,12 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime) -> str:
         key = (row["source"], row["key"])
         first = events.get(key, (row, row))[0]
         events[key] = first, row
-    groups = defaultdict(list)
+    # The same article can appear (and be edited) on several listings at once.
+    stories = {}
     for first, row in events.values():
+        stories.setdefault(row["link"], (first, row))
+    groups = defaultdict(list)
+    for first, row in stories.values():
         others = db.execute("SELECT source FROM entries WHERE link=? ORDER BY source", (row["link"],))
         bylines = list(dict.fromkeys([row["source"], *(r[0] for r in others)]))
         item = json.loads(row["item"])
@@ -86,21 +116,11 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime) -> str:
         for sid, item, bylines, old in sorted(groups[kind], key=lambda x: x[0]):
             lines.extend(_story(item, [labels.get(s, s) for s in bylines], old))
 
-    if baseline:
+    preview = _baseline_preview(db, baseline, labels, stories)
+    if preview:
         lines.extend(["", "## 首次接入预览", "",
                       "以下是首次接入来源的样本，只作对照，不计入新增。", ""])
-        for sid in baseline:
-            row = db.execute("""SELECT item FROM entries e WHERE source=?
-                              AND NOT EXISTS (
-                                  SELECT 1 FROM changes c WHERE c.source=e.source
-                                  AND c.key=e.key AND c.kind IN ('new', 'review')
-                              )
-                              ORDER BY json_extract(item,'$.published') DESC, rowid LIMIT 1""",
-                             (sid,)).fetchone()
-            if row:
-                lines.extend(_story(json.loads(row[0]), [labels.get(sid, sid)]))
-            else:
-                lines.append(f"- {_safe(labels.get(sid, sid))} · 筛选后没有条目")
+        lines.extend(preview)
     if pending:
         lines.extend(["", "<details>", "<summary>尚未接入的来源</summary>", "",
                       *("- " + _safe(name) for name in pending), "", "</details>"])
