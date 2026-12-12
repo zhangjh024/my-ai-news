@@ -1,0 +1,392 @@
+# 官网清单和采集规则。没有 rule 的条目会显示为未接入。
+
+[[source]]
+id = "openai-news"
+company = "OpenAI"
+name = "新闻总页（主发布渠道）"
+url = "https://openai.com/news/"
+feed = "https://openai.com/news/rss.xml"
+notes = "只收带分类标签的条目，并去掉 Startup 标签。没有标签的条目基本是客户案例"
+
+[[source]]
+id = "openai-safety"
+company = "OpenAI"
+name = "安全与对齐"
+url = "https://openai.com/safety-alignment/"
+notes = "有只在这里发的对齐研究"
+
+[[source]]
+id = "openai-deployment"
+company = "OpenAI"
+name = "部署安全中心"
+url = "https://deploymentsafety.openai.com/"
+feed = "https://deploymentsafety.openai.com/rss.xml"
+notes = "各模型的 System Card"
+
+[[source]]
+id = "openai-changelog"
+company = "OpenAI"
+name = "ChatGPT 与 Codex changelog"
+url = "https://learn.chatgpt.com/docs/changelog"
+feed = "https://learn.chatgpt.com/docs/changelog/rss.xml"
+
+[[source]]
+id = "chatgpt-releases"
+company = "OpenAI"
+name = "ChatGPT 版本说明"
+url = "https://help.openai.com/en/articles/6825453-chatgpt-release-notes"
+
+[[source]]
+id = "openai-api"
+company = "OpenAI"
+name = "API changelog"
+url = "https://developers.openai.com/api/docs/changelog"
+
+[[source]]
+id = "openai-community"
+company = "OpenAI"
+name = "开发者社区公告"
+url = "https://community.openai.com/c/announcements/6"
+feed = "https://community.openai.com/c/announcements/6.rss"
+
+[[source]]
+id = "openai-signals"
+company = "OpenAI"
+name = "Signals"
+url = "https://openai.com/signals/"
+notes = "经济研究，有只在这里发的报告"
+
+[[source]]
+id = "openai-prompt"
+company = "OpenAI"
+name = "The Prompt"
+url = "https://openaiglobalaffairs.substack.com/"
+feed = "https://openaiglobalaffairs.substack.com/feed"
+notes = "全球事务团队的 newsletter"
+
+[[source]]
+id = "anthropic-news"
+company = "Anthropic"
+name = "Newsroom（主发布渠道）"
+url = "https://www.anthropic.com/news"
+notes = "分类：Product、Models、Safeguards、Security、Features、Announcements、Partnerships、Policy"
+
+[[source]]
+id = "anthropic-research"
+company = "Anthropic"
+name = "Research"
+url = "https://www.anthropic.com/research"
+notes = "按分类拆：Societal Impacts、Alignment、Engineering、Economics、Frontier Red Team、Interpretability、Science。Engineering 和 Science 的独立页面不单独收"
+
+[[source]]
+id = "anthropic-institute"
+company = "Anthropic"
+name = "The Anthropic Institute"
+url = "https://www.anthropic.com/institute"
+notes = "网络安全和经济类研究，很多只在这里发"
+
+[[source]]
+id = "anthropic-events"
+company = "Anthropic"
+name = "Events"
+url = "https://www.anthropic.com/events"
+notes = "发布会、展会等官方活动"
+
+[[source]]
+id = "anthropic-rsp"
+company = "Anthropic"
+name = "Responsible Scaling Policy"
+url = "https://www.anthropic.com/responsible-scaling-policy"
+notes = "按版本修订，页面上有版本记录"
+
+[[source]]
+id = "claude-articles"
+company = "Anthropic"
+name = "Articles"
+url = "https://claude.com/resources/articles"
+feed = "https://claude.com/resources/articles/rss.xml"
+notes = "有 7 种语言，收英文"
+
+[[source]]
+id = "claude-changelog"
+company = "Anthropic"
+name = "Changelog"
+url = "https://claude.com/changelog"
+notes = "Claude 应用的更新记录"
+
+[[source]]
+id = "claude-dev"
+company = "Anthropic"
+name = "claude.dev Blog"
+url = "https://claude.dev/"
+feed = "https://claude.dev/rss.xml"
+notes = "开发者博客"
+
+[[source]]
+id = "claude-platform"
+company = "Anthropic"
+name = "Claude Platform release notes"
+url = "https://platform.claude.com/docs/en/release-notes/overview"
+feed = "https://platform.claude.com/docs/en/release-notes/feed.xml"
+notes = "API、SDK、Console 的更新"
+
+[[source]]
+id = "claude-prompts"
+company = "Anthropic"
+name = "System prompts"
+url = "https://platform.claude.com/docs/en/release-notes/system-prompts/overview"
+notes = "Claude 应用的 system prompt 更新记录，按模型分页"
+
+[[source]]
+id = "claude-code"
+company = "Anthropic"
+name = "Claude Code changelog"
+url = "https://code.claude.com/docs/en/changelog"
+feed = "https://code.claude.com/docs/en/changelog/rss.xml"
+notes = "按版本记录"
+
+[[source]]
+id = "transformer-circuits"
+company = "Anthropic"
+name = "Transformer Circuits Thread"
+url = "https://transformer-circuits.pub/"
+feed = "https://transformer-circuits.pub/feed.xml"
+notes = "可解释性研究"
+
+[[source]]
+id = "alignment-science"
+company = "Anthropic"
+name = "Alignment Science Blog"
+url = "https://alignment.anthropic.com/"
+notes = "对齐研究"
+
+[[source]]
+id = "google-innovation"
+company = "Google"
+name = "Google 博客 · Innovation & AI（主发布渠道）"
+url = "https://blog.google/innovation-and-ai/"
+notes = "汇总 AI 板块的各个栏目：Google DeepMind、Google Research、Google Labs、Gemini models、Gemini app、Gemini Notebook、Developer tools、Safety & Security、Health、Google Cloud 等。板块的 RSS 不全（缺模型发布），以页面为准。Quantum computing 栏目不属于 AI，可以排除"
+
+[[source]]
+id = "google-ai"
+company = "Google"
+name = "Google 博客 · AI 栏目"
+url = "https://blog.google/innovation-and-ai/technology/ai/"
+feed = "https://blog.google/innovation-and-ai/technology/ai/rss/"
+notes = "收 Search、Maps、Android 等产品栏目里带 AI 标签的文章，和上面那个不重合"
+
+[[source]]
+id = "deepmind-news"
+company = "Google"
+name = "Google DeepMind News（主发布渠道）"
+url = "https://deepmind.google/blog/"
+feed = "https://deepmind.google/blog/rss.xml"
+notes = "模型发布和研究"
+
+[[source]]
+id = "deepmind-publications"
+company = "Google"
+name = "Google DeepMind Publications"
+url = "https://deepmind.google/research/publications/"
+notes = "论文列表"
+
+[[source]]
+id = "deepmind-institute"
+company = "Google"
+name = "DeepMind Institute"
+url = "https://institute.deepmind.com/"
+notes = "关于 AGI 的长文"
+
+[[source]]
+id = "google-research"
+company = "Google"
+name = "Google Research Blog"
+url = "https://research.google/blog/"
+feed = "https://research.google/blog/rss/"
+
+[[source]]
+id = "google-publications"
+company = "Google"
+name = "Google Research Publications"
+url = "https://research.google/pubs/"
+notes = "论文库，量大（2026 年 698 篇）"
+
+[[source]]
+id = "google-events"
+company = "Google"
+name = "Google Research Conferences & Events"
+url = "https://research.google/conferences-and-events/"
+notes = "会议和活动"
+
+[[source]]
+id = "google-developers"
+company = "Google"
+name = "Google for Developers Blog"
+url = "https://developers.googleblog.com/"
+feed = "https://developers.googleblog.com/rss/"
+
+[[source]]
+id = "gemini-api"
+company = "Google"
+name = "Gemini API Release notes"
+url = "https://aistudio.google.com/docs/changelog"
+notes = "旧地址 ai.google.dev/gemini-api/docs/changelog"
+
+[[source]]
+id = "gemma-releases"
+company = "Google"
+name = "Gemma releases"
+url = "https://gemma.ai/models/releases/"
+notes = "旧地址 ai.google.dev/gemma/docs/releases"
+
+[[source]]
+id = "google-enterprise"
+company = "Google"
+name = "Gemini Enterprise Agent Platform release notes"
+url = "https://docs.cloud.google.com/gemini-enterprise-agent-platform/release-notes"
+feed = "https://docs.cloud.google.com/static/feeds/gemini-enterprise-agent-platform-release-notes.xml"
+notes = "原 Vertex AI 的生成式 AI 更新记录"
+
+[[source]]
+id = "google-cloud-ai"
+company = "Google"
+name = "Google Cloud Blog · AI & Machine Learning"
+url = "https://cloud.google.com/blog/products/ai-machine-learning"
+feed = "https://cloudblog.withgoogle.com/products/ai-machine-learning/rss/"
+notes = "去掉 Customers、Developers & Practitioners 等标签的客户案例和教程"
+
+[[source]]
+id = "gemini-apps"
+company = "Google"
+name = "Gemini Apps release notes"
+url = "https://gemini.google/release-notes/"
+notes = "有多个国家和语言版本，收国际版"
+
+[[source]]
+id = "antigravity-blog"
+company = "Google"
+name = "Google Antigravity Blog"
+url = "https://antigravity.google/blog"
+feed = "https://antigravity.google/blog/rss.xml"
+
+[[source]]
+id = "antigravity-changelog"
+company = "Google"
+name = "Google Antigravity Changelog"
+url = "https://antigravity.google/docs/changelog"
+
+[[source]]
+id = "google-workspace"
+company = "Google"
+name = "Google Workspace Updates"
+url = "https://workspaceupdates.googleblog.com/"
+feed = "https://workspaceupdates.googleblog.com/feeds/posts/default"
+notes = "只收带 Gemini、Gemini App、Gemini Notebook 标签的条目"
+
+[[source]]
+id = "deepseek-news"
+company = "DeepSeek"
+name = "API 文档 · News（主发布渠道）"
+url = "https://api-docs.deepseek.com/news/news261113/"
+notes = "没有单独的列表页，每篇新闻的侧边栏都列出全部新闻和日期，这里填的是最新一篇。官网 www.deepseek.com/news/ 上的动态是这里的子集，不单独收。有中文版 /zh-cn/，条目一致"
+
+[[source]]
+id = "deepseek-changelog"
+company = "DeepSeek"
+name = "API 文档 · Change Log"
+url = "https://api-docs.deepseek.com/updates/"
+notes = "模型和 API 的具体变更。有中文版 /zh-cn/updates/，条目一致"
+
+[[source]]
+id = "meta-research"
+company = "Meta"
+name = "AI Research（主发布渠道）"
+url = "https://research.meta.ai/"
+notes = "Muse 系列模型的发布、研究和安全文章。2026 年 8 月起模型发布都在这里，ai.meta.com/blog 7 月之后没再更新。个别条目链接到 muse.ai 和 ai.meta.com 上的原文"
+
+[[source]]
+id = "meta-news"
+company = "Meta"
+name = "Newsroom（主发布渠道）"
+url = "https://about.fb.com/news/"
+feed = "https://about.fb.com/feed/"
+notes = "只收带 AI 标签的条目，标签页是 /news/tag/ai/（RSS：/news/tag/ai/feed/）。各地区 Newsroom 发的 Muse 上线新闻有时不带 AI 标签"
+
+[[source]]
+id = "meta-developers"
+company = "Meta"
+name = "AI Developer blog"
+url = "https://dev.meta.ai/resources/blog"
+notes = "模型上线 API、Muse Code 新功能、开发者活动。列表页不显示日期，日期在文章页里"
+
+[[source]]
+id = "muse-code"
+company = "Meta"
+name = "Muse Code Changelog"
+url = "https://dev.meta.ai/docs/muse-code/changelog"
+notes = "Muse Code 是 Meta 的编程 agent。按版本记录，页面上没有日期。也有 Markdown 版 /docs/muse-code/changelog.md"
+
+[[source]]
+id = "muse-blog"
+company = "Meta"
+name = "Muse blog"
+url = "https://muse.ai/blog"
+notes = "Muse（Meta 的个人 AI agent）的产品博客"
+
+[[source]]
+id = "meta-publications"
+company = "Meta"
+name = "Meta AI Publications"
+url = "https://ai.meta.com/results/?content_types%5B0%5D=publication"
+access = "浏览器"
+notes = "论文库，可按研究方向、标签、年份过滤"
+
+[[source]]
+id = "meta-engineering"
+company = "Meta"
+name = "Engineering at Meta"
+url = "https://engineering.fb.com/"
+feed = "https://engineering.fb.com/feed/"
+notes = "AI 相关的文章主要在 ML Applications、AI Research 分类"
+
+[[source]]
+id = "spacexsi-news"
+company = "xAI"
+name = "SpaceXSI News（主发布渠道）"
+url = "https://spacexsi.com/news"
+notes = "xAI 现在叫 SpaceX Super Intelligence，旧地址 x.ai/news 跳到这里。Grok 模型发布和公司新闻，分类：Product、Company、API"
+
+[[source]]
+id = "grok-news"
+company = "xAI"
+name = "Grok News（主发布渠道）"
+url = "https://grok.com/news"
+notes = "Grok 各产品的发布：Grok、Grok Bot、Grok Build、Voice、Image & Video、API，可按产品筛选。有一部分是公司内部用 Grok Bot 的案例"
+
+[[source]]
+id = "grok-releases"
+company = "xAI"
+name = "Grok Release notes"
+url = "https://grok.com/product/changelog"
+notes = "Grok、Grok Bot、Grok Build、Grok API 的版本更新，条目带产品标签，页面只显示最近 24 条。Grok Build 几乎每天发小版本，多是细节改动。总页没有 RSS，分产品页有：/product/grok/changelog/rss.xml，bot、build、api 同理"
+
+[[source]]
+id = "grok-api"
+company = "xAI"
+name = "Grok API Release notes"
+url = "https://docs.grok.com/developers/release-notes"
+notes = "API 的新模型、新功能和下线通知，按月记录。docs.x.ai 已跳到 docs.grok.com"
+
+[[source]]
+id = "cursor-blog"
+company = "xAI"
+name = "Cursor Blog"
+url = "https://cursor.com/blog"
+notes = "价值主要在研究和工程文章，产品文章和 Cursor Changelog 多有重复。去掉 Customers 分类（客户案例）。Cursor 被 SpaceX 收购，11-30 改名 Grok Build，之后的发布多发在 Grok News"
+
+[[source]]
+id = "cursor-changelog"
+company = "xAI"
+name = "Cursor Changelog"
+url = "https://cursor.com/changelog"
+notes = "原 Cursor 编辑器（现在的 Grok Build 桌面端）的功能更新"
