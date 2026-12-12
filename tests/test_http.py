@@ -1,0 +1,62 @@
+from io import BytesIO
+from unittest import TestCase
+from unittest.mock import Mock, patch
+from urllib.error import HTTPError, URLError
+
+from my_ai_news.http import Client, CollectionError, Restricted
+
+URL = "https://example.org/news"
+
+
+def error(status, body=b"", **headers):
+    return HTTPError(URL, status, "Error", headers, BytesIO(body))
+
+
+class TestClient(TestCase):
+    def setUp(self):
+        self.client = Client(pause=0)
+        self.client._open = Mock()
+
+    def test_stop_immediately_and_skip_same_host_after_gate(self):
+        for result in [error(401), error(403), error(429), error(503, b"<title>Just a moment..."),
+                       error(302, Location="/login"), BytesIO(b'<input type="password">')]:
+            with self.subTest(result=result):
+                client = Client(pause=0)
+                client._open = Mock(side_effect=[result, BytesIO(b"other")])
+                with self.assertRaises(Restricted):
+                    client.get(URL)
+                with self.assertRaises(Restricted):
+                    client.get(URL + "/feed")
+                self.assertEqual(client._open.call_count, 1)
+                self.assertEqual(client.get("https://other.example.org/"), b"other")
+
+    def test_only_same_host_https_redirects(self):
+        for location in ("https://other.example.org/", "http://example.org/", "//example.org:8000/"):
+            self.client._open.side_effect = [error(302, Location=location)]
+            with self.assertRaises(CollectionError):
+                self.client.get(URL)
+        self.client._open.side_effect = [error(301, Location="/latest"), BytesIO(b"ok")]
+        self.assertEqual(self.client.get(URL), b"ok")
+        req = self.client._open.call_args.args[0]
+        self.assertEqual(req.full_url, "https://example.org/latest")
+        self.assertEqual(req.get_method(), "GET")
+        self.assertNotIn("Cookie", req.headers)
+
+    @patch("my_ai_news.http.time.sleep")
+    def test_retry_once_for_transient_errors_only(self, sleep):
+        self.client._open.side_effect = [URLError(TimeoutError()), BytesIO(b"ok")]
+        self.assertEqual(self.client.get(URL), b"ok")
+        self.client._open.side_effect = [error(502), error(503)]
+        with self.assertRaisesRegex(CollectionError, "503"):
+            self.client.get(URL)
+        self.assertEqual(self.client._open.call_count, 4)
+        self.client._open.side_effect = [error(404)]
+        with self.assertRaisesRegex(CollectionError, "404"):
+            self.client.get(URL)
+
+    @patch("my_ai_news.http._LIMIT", 10)
+    def test_no_partial_or_empty_documents(self):
+        self.client._open.side_effect = [BytesIO(b" " * 3), BytesIO(b"a" * 11)]
+        for _ in range(2):
+            with self.assertRaises(CollectionError):
+                self.client.get(URL)
