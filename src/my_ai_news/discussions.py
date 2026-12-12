@@ -1,4 +1,4 @@
-"""Read public Hacker News story metadata and match links to an existing local archive."""
+"""Read public discussion pages and match Hacker News links to a local archive."""
 
 from dataclasses import dataclass
 from datetime import date, datetime, time, timezone
@@ -88,19 +88,45 @@ def lookup(client: Client, day: date) -> list[Discussion]:
     raise CollectionError("查询超过本次分页上限，没能核实全部主帖")
 
 
-def _repository(link: str) -> tuple[str, str] | None:
+def _repository(link: str, *, context: bool = False) -> tuple[str, str] | None:
     parts = urlsplit(link)
     if parts.scheme != "https" or parts.netloc.lower() != "github.com":
         return None
     match = re.fullmatch(r"/([a-zA-Z0-9-]+/[\w.-]+)(/.*)?", parts.path, re.ASCII)
     if not match or any(part in (".", "..") for part in unquote(parts.path).split("/")):
         return None
-    for pattern, label in (("", "项目"), (r"/issues/[1-9][0-9]*", "issue"),
-                           (r"/pull/[1-9][0-9]*", "PR"), (r"/releases/tag/.+", "发布"),
-                           (r"/blob/[^/]+/.+", "文件")):
+    types = (("", "项目"), (r"/issues/[1-9][0-9]*", "issue"),
+             (r"/pull/[1-9][0-9]*", "PR"), (r"/releases/tag/.+", "发布"),
+             (r"/blob/[^/]+/.+", "文件"))
+    if context:
+        types += (("/issues", "问题列表"), (r"/milestone/[1-9][0-9]*", "里程碑"),
+                  ("/releases/latest", "最新版本入口"))
+    for pattern, label in types:
         if re.fullmatch(pattern, match[2] or ""):
             return match[1].lower(), label
     return None
+
+
+def _collect_link(groups: dict, address: str, location: str, *, context: bool = False):
+    try:
+        link = canonical(address)
+    except (ValueError, CollectionError):
+        return
+    target = _repository(link, context=context)
+    if target:
+        repo, kind = target
+        locations = groups.setdefault(repo, {}).setdefault((kind, address), [])
+        if location not in locations:
+            locations.append(location)
+
+
+def _render_links(lines: list[str], groups: dict) -> str:
+    for repo, targets in groups.items():
+        lines.extend(["", f"## `{repo}`", ""])
+        for (kind, address), locations in targets.items():
+            link = quote(address, safe=":/#?&=%+,;@~-._")
+            lines.append(f"- [{kind}]({link}) · " + "、".join(locations))
+    return "\n".join(lines) + "\n"
 
 
 def thread_links(client: Client, story_id: int) -> str:
@@ -135,21 +161,9 @@ def thread_links(client: Client, story_id: int) -> str:
 
     groups = {}
 
-    def inspect(address: str, location: str):
-        try:
-            link = canonical(address)
-        except (ValueError, CollectionError):
-            return
-        target = _repository(link)
-        if target:
-            repo, kind = target
-            locations = groups.setdefault(repo, {}).setdefault((kind, address), [])
-            if location not in locations:
-                locations.append(location)
-
-    inspect(headline.get("href"), "主帖外链")
+    _collect_link(groups, headline.get("href"), "主帖外链")
     for address in top.xpath('.//*[@class="toptext"]//a/@href'):
-        inspect(address, "主帖正文")
+        _collect_link(groups, address, "主帖正文")
     visible = set()
     for row in page.xpath('//tr[contains(concat(" ", @class, " "), " comtr ")]'):
         texts = row.xpath('.//*[contains(concat(" ", @class, " "), " commtext ")]')
@@ -161,7 +175,7 @@ def thread_links(client: Client, story_id: int) -> str:
             raise CollectionError("评论编号重复或无法核实出处")
         visible.add(cid)
         for address in texts[0].xpath(".//a/@href"):
-            inspect(address, f"[评论 {cid}]({base}{cid})")
+            _collect_link(groups, address, f"[评论 {cid}]({base}{cid})")
 
     count = sum(map(len, groups.values()))
     total_label = f"标注 {total} 条评论" if total is not None else "评论总数没能核实"
@@ -173,12 +187,73 @@ def thread_links(client: Client, story_id: int) -> str:
         lines.extend(["", "**评论只核对了当前页，没能核实是否完整。**"])
     lines.extend(["", "主帖热度只计一次。评论分数没能核实，不据此判断高赞。"
                   "仅提取页面中的链接，尚需逐一打开确认仓库、事件内容和 AI 相关性。"])
-    for repo, targets in groups.items():
-        lines.extend(["", f"## `{repo}`", ""])
-        for (kind, address), locations in targets.items():
-            link = quote(address, safe=":/#?&=%+,;@~-._")
-            lines.append(f"- [{kind}]({link}) · " + "、".join(locations))
-    return "\n".join(lines) + "\n"
+    return _render_links(lines, groups)
+
+
+def v2ex_links(client: Client, story_id: int) -> str:
+    """Read one public topic page, without fetching other pages or external links."""
+    from lxml import etree, html
+
+    if story_id < 1:
+        raise CollectionError("请指定正整数主题编号")
+    url = f"https://www.v2ex.com/t/{story_id}"
+    data = client.get(url)
+    observed = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    try:
+        page = html.fromstring(data.decode("utf-8"))
+        address, = page.xpath('//link[@rel="canonical"]/@href')
+        entries = map(json.loads, page.xpath('//script[@type="application/ld+json"]/text()'))
+        post, = (x for x in entries if isinstance(x, dict) and x.get("@type") == "DiscussionForumPosting")
+        main, = page.xpath('//*[@id="Main"]')
+        headline, = main.xpath(".//h1")
+        title = clean(headline.text_content())
+        stamp, = main.xpath('.//div[@class="header"]//span[@title]/@title')
+        visible_time = datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S %z")
+        created = datetime.fromisoformat(post["datePublished"])
+        total = post["commentCount"]
+        body, = main.xpath('.//div[@class="cell"]/div[@class="topic_content"]')
+        if (address != url or post["url"] != url or not title or not isinstance(post["headline"], str)
+                or clean(post["headline"]) != title
+                or visible_time != created or type(total) is not int or total < 0):
+            raise CollectionError("V2EX 主题、发帖时间或回复数不一致")
+    except (KeyError, TypeError, ValueError, etree.LxmlError) as exc:
+        raise CollectionError("未能核实 V2EX 主题、发帖时间或回复数") from exc
+
+    groups = {}
+
+    def inspect(node, location):
+        for link in node.xpath(".//a/@href"):
+            _collect_link(groups, link, location, context=True)
+
+    inspect(body, "主帖正文")
+    notes = main.xpath('.//div[@class="subtle"]/div[@class="topic_content"]')
+    for i, note in enumerate(notes, 1):
+        inspect(note, f"附言 {i}")
+    seen, floors = set(), set()
+    for reply in main.xpath('.//div[@class="reply_content"]'):
+        rows = reply.xpath('ancestor::div[starts-with(@id,"r_")][1]')
+        if not rows:
+            raise CollectionError("未能确定 V2EX 回复出处")
+        rid = rows[0].get("id")
+        nums = rows[0].xpath('.//span[@class="no"]')
+        floor = clean(nums[0].text_content()) if len(nums) == 1 else ""
+        if (not re.fullmatch("r_[1-9][0-9]*", rid) or rid in seen
+                or not re.fullmatch("[1-9][0-9]*", floor) or floor in floors):
+            raise CollectionError("V2EX 回复编号或楼层重复、缺失")
+        seen.add(rid)
+        floors.add(floor)
+        inspect(reply, f"第 {floor} 楼")
+
+    count = sum(map(len, groups.values()))
+    lines = ["# V2EX 单帖中的 GitHub 线索", "",
+             f"[{_safe(title)}]({url}) · 发帖时间 {created.astimezone(timezone.utc).isoformat()}",
+             "", f"截至 {observed}，网页标注 {total} 条回复。本页读到 {len(notes)} 条附言、"
+             f"{len(seen)} 条回复正文，找到 {len(groups)} 个仓库名、{count} 个不同的 GitHub 链接。"]
+    if len(seen) != total or main.xpath('.//a[contains(@class,"page_normal")]'):
+        lines.extend(["", "**回复只核对了当前页，没能核实是否完整。**"])
+    lines.extend(["", "只列出页面中的链接。仓库可能用于反馈或举例，需核实与主帖的关系。"
+                  "里程碑不能证明版本已发布。"])
+    return _render_links(lines, groups)
 
 
 def repository_evidence(db: sqlite3.Connection) -> dict[str, list[str]]:

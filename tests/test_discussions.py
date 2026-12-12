@@ -6,7 +6,9 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 from urllib.parse import urlencode
 
-from my_ai_news.discussions import _params, _repository, lookup, repository_evidence, thread_links
+from my_ai_news.discussions import (
+    _params, _repository, lookup, repository_evidence, thread_links, v2ex_links,
+)
 from my_ai_news.http import CollectionError, Restricted
 
 DAY = date(2026, 2, 1)
@@ -68,6 +70,73 @@ class TestThread(TestCase):
             client.get.return_value = thread_page().replace(old, new)
             with self.assertRaises(CollectionError):
                 thread_links(client, 7)
+
+
+def v2_page():
+    return b"""<link rel="canonical" href="https://www.v2ex.com/t/7">
+    <script type="application/ld+json">
+    {"@type":"DiscussionForumPosting","url":"https://www.v2ex.com/t/7",
+     "datePublished":"2026-02-01T16:00:00Z","headline":"[tool]","commentCount":2}
+    </script>
+    <div id="Main"><div class="header"><h1>[tool]</h1>
+    <span title="2026-02-02 00:00:00 +08:00"></span></div>
+    <div class="cell"><div class="topic_content">
+    <a href="https://github.com/org/app">A</a></div></div>
+    <div class="subtle"><div class="topic_content">
+    <a href="https://github.com/org/app/releases/latest">new</a>
+    <a href="https://github.com/org/app">A</a></div></div>
+    <a href="https://github.com/org/sidebar">sidebar</a>
+    <div id="r_81"><span class="no">1</span><div class="reply_content">
+    <a href="https://github.com/org/forum/issues">list</a>
+    <a href="https://github.com/org/forum/milestone/9">goal</a>
+    <a href="https://github.com/org/forum/issues/2">bug</a>
+    <a href="https://github.com/org/forum/issues/2">bug again</a></div></div>
+    <div id="r_83"><span class="no">2</span><div class="reply_content">
+    <a href="https://github.com/org/forum/issues/2">bug</a>
+    <a href="https://github.com.evil/org/fake">no</a></div></div></div>"""
+
+
+class V2ThreadTests(TestCase):
+    def test_topic_appendix_and_replies_have_distinct_attribution(self):
+        client = Mock()
+        client.get.return_value = v2_page()
+        result = v2ex_links(client, 7)
+        client.get.assert_called_once_with("https://www.v2ex.com/t/7")
+        self.assertIn("2026-02-01T16:00:00+00:00", result)
+        self.assertIn("2 个仓库名、5 个不同", result)
+        self.assertIn("主帖正文、附言 1", result)
+        self.assertIn("第 1 楼、第 2 楼", result)
+        self.assertEqual(result.count("/issues/2"), 1)
+        for label in ("问题列表", "里程碑", "最新版本入口", "issue"):
+            self.assertIn(f"[{label}]", result)
+        for text in ("[发布]", "sidebar", "evil", "没能核实是否完整"):
+            self.assertNotIn(text, result)
+        for path in ("issues", "milestone/9", "releases/latest"):
+            self.assertIsNone(_repository(f"https://github.com/org/forum/{path}"))
+
+    def test_partial_page_and_inconsistent_metadata(self):
+        client = Mock()
+        client.get.return_value = v2_page().replace(b'"commentCount":2', b'"commentCount":12')
+        self.assertIn("没能核实是否完整", v2ex_links(client, 7))
+        for old, new in ((b'/t/7', b'/t/9'), (b"<h1>[tool]", b"<h1>another"),
+                         (b"+08:00", b"+07:00"), (b"16:00:00Z", b"16:00:00"),
+                         (b'"commentCount":2', b'"commentCount":true'),
+                         (b'r_83', b'r_81'), (b'>2</span>', b'>1</span>'),
+                         (b'r_81', b'hidden')):
+            with self.subTest(old=old):
+                client.get.return_value = v2_page().replace(old, new)
+                with self.assertRaises(CollectionError):
+                    v2ex_links(client, 7)
+
+    def test_no_request_for_nonpositive_id_or_retry_on_restriction(self):
+        client = Mock()
+        with self.assertRaises(CollectionError):
+            v2ex_links(client, 0)
+        client.get.assert_not_called()
+        client.get.side_effect = Restricted("stop")
+        with self.assertRaises(Restricted):
+            v2ex_links(client, 7)
+        client.get.assert_called_once()
 
 
 def story(n, link="https://example.org/old", points=50, hour=10):

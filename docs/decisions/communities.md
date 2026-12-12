@@ -106,6 +106,12 @@
 - **归属**：[反馈仓库](https://github.com/beyond-translate/feedback)根目录只列出 `.github`，下层只见反馈模板目录。回复中的[问题列表](https://github.com/beyond-translate/feedback/issues)、[里程碑](https://github.com/beyond-translate/feedback/milestone/1)、[字幕翻译问题](https://github.com/beyond-translate/feedback/issues/2)和[文本翻译问题](https://github.com/beyond-translate/feedback/issues/5)都指向这里。另一个[词典仓库](https://github.com/crimx/ext-saladict)是回复者举的交互示例。没有依据把这两个仓库当成主帖产品的源码。
 - **漏项**：用现有仓库链接识别规则试读这批地址，认出了仓库首页和两条具体问题，没认出问题列表和里程碑。里程碑页标题是 0.1.7，仅凭它不能确认版本发布。
 
+## 2026-12-12 从 V2EX 单页保留线索出处
+
+- **试跑**：用 `./news thread --site v2ex --id 1263595` 只读指定主题页。用网页标题、发帖时间和规范地址核对结构化数据。39 条回复与页面标注一致，5 个 GitHub 链接的楼层与手工检查相符。没有自动打开外链。
+- **离线核对**：用已读的 5 份主题页回放，包括无回复、附言和有回复的页面。主帖、附言和回复分开标注，回复数不符或另有分页时提示覆盖范围。发现一条[最新版本入口](https://github.com/khalil-wei/ClipShelf/releases/latest)，另行打开后指向 ClipShelf 0.6.0。地址没有固定版本号，按动态入口显示。
+- **边界**：仅在这个单页命令中试列问题列表、里程碑和最新版本入口，未改动其他平台的匹配范围，不写入日报。
+
 ## 待定
 
 - **讨论里没有具体 issue 编号的链接**：可略过问题列表和里程碑，或保留成独立类型用于回查。建议保留原始地址及所在回复，不把列表当成一条 issue，也不把里程碑当成发布页。聚合时区分反馈、举例和主帖项目。
