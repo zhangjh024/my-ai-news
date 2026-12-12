@@ -58,6 +58,7 @@ class Item:
     uid: str = ""
     review: bool = False
     updated: str = ""
+    content_hash: str = ""
 
     @property
     def date_label(self) -> str:
@@ -74,7 +75,16 @@ class Item:
         return "id:" + self.uid if self.uid else "url:" + self.link
 
     @property
+    def story_id(self) -> str:
+        # A day without its own deep link still has to survive cross-feed deduplication.
+        if self.uid.startswith("day:"):
+            return f"{self.uid}|{self.link}"
+        return self.link
+
+    @property
     def fingerprint(self) -> str:
+        if self.content_hash:
+            return self.content_hash
         # Date-only corrections and tag reordering should not generate news.
         fields = [self.title, self.summary, sorted(set(self.tags))]
         return sha256(json.dumps(fields, ensure_ascii=False).encode()).hexdigest()

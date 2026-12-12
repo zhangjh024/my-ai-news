@@ -2,6 +2,8 @@
 
 import json
 import re
+from datetime import date
+from hashlib import sha256
 from urllib.parse import urljoin
 
 from lxml import etree, html
@@ -69,6 +71,8 @@ def read_page(source: Source, data: bytes) -> Page:
         return _anthropic(source, data)
     if source.rule == "html":
         return _listing(source, data)
+    if source.rule == "daily":
+        return _daily(source, data)
     raise CollectionError("未接入")
 
 
@@ -174,3 +178,33 @@ def _listing(source: Source, data: bytes) -> Page:
     if source.review_only:
         note = "；".join(filter(None, (note, "无法确认发布时间，首次出现的条目只列为待核对")))
     return Page(items, next_url, note)
+
+
+def _daily(source: Source, data: bytes) -> Page:
+    """Group by day only where the publisher provides no permanent section URLs."""
+    selectors = source.selectors
+    document = html.fromstring(data.decode("utf-8"))
+    days = {}
+    for row in document.xpath(selectors.rows):
+        raw = row.xpath(selectors.date)
+        value = clean(raw) if isinstance(raw, str) else text(raw[0])
+        day = date.fromisoformat(listing_date(value.replace(".", "-"))).isoformat()
+        headings = [text(el) for el in row.xpath(selectors.title)]
+        body = text(row).removeprefix(value).strip()
+        headings = [h for h in headings if h]
+        if not headings or not body:
+            raise CollectionError("日志缺少小节标题或内容")
+        days.setdefault(day, []).append((headings, body))
+
+    items = []
+    for day, blocks in days.items():
+        titles = [title for headings, _ in blocks for title in headings]
+        # Treat reordering as a no-op. Hash complete text, store only a short excerpt.
+        digest = sha256("\n".join(sorted(body for _, body in blocks)).encode()).hexdigest()
+        title = " · ".join(titles)
+        summary = " ".join(body for _, body in blocks).removeprefix(titles[0]).strip()
+        if len(title) > 160:
+            title = title[:157].rsplit(" ", 1)[0] + "…"
+        items.append(Item(title, source.url, day, summary[:280],
+                          uid="day:" + day, content_hash=digest))
+    return Page(items, note="页面没有独立条目链接，按天合并，同日追加内容列为修订")

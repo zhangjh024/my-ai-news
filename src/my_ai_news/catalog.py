@@ -15,7 +15,7 @@ LIST = ROOT / "docs/sources/official-sites/official-sites.md"
 class Selectors:
     rows: str
     title: str
-    href: str
+    href: str = ""
     date: str = ""
     summary: str = ""
     tags: str = ""
@@ -80,9 +80,13 @@ def load(path: Path = CONFIG) -> list[Source]:
             raise ValueError(f"分类或标识配置无效：{source.id}")
         if source.rule and source.deferred:
             raise ValueError(f"不能同时启用和暂缓：{source.id}")
-        if (source.rule == "html") != bool(source.selectors):
+        if (source.rule in ("html", "daily")) != bool(source.selectors):
             raise ValueError(f"HTML 规则需要选择器：{source.id}")
-        if source.rule not in ("", "feed", "anthropic", "html") or (source.rule == "feed" and not source.feed):
+        if source.rule == "html" and not source.selectors.href:
+            raise ValueError(f"HTML 规则缺少文章链接：{source.id}")
+        if source.rule == "daily" and not source.selectors.date:
+            raise ValueError(f"更新日志缺少分组日期：{source.id}")
+        if source.rule not in ("", "feed", "anthropic", "html", "daily") or (source.rule == "feed" and not source.feed):
             raise ValueError(f"采集规则或订阅地址无效：{source.id}")
         if not re.fullmatch(r"[a-z0-9-]+", source.id) or source.id in seen:
             raise ValueError(f"信源 ID 无效或重复：{source.id}")

@@ -78,3 +78,25 @@ class TestState(TestCase):
         with database(self.path):
             with self.assertRaises(OSError), database(self.path):
                 pass
+
+    def test_shared_changelog_url_retains_new_days_and_late_edits(self):
+        from my_ai_news.catalog import Selectors
+        source = Source("log", "Lab", "Log", "https://example.org/releases", rule="daily",
+                        selectors=Selectors(rows="//section", title="h2", date="h1"))
+
+        def day(number, heading, body=""):
+            return f"<section><h1>May {number}, 2026</h1><h2>{heading}</h2><p>{body}</p></section>".encode()
+
+        original = day(1, "First", "a" * 600)
+        yesterday = day(2, "Yesterday")
+        with database(self.path) as db:
+            run(db, yesterday + original, source)
+            added = day(3, "New") + day(3, "Another")
+            result = run(db, added + yesterday + original, source)
+            self.assertEqual((result.new, result.revised), (1, 0))
+            flip = day(3, "Another") + day(3, "New")
+            self.assertEqual(run(db, flip + yesterday + original, source).revised, 0)
+            updated = flip + day(3, "Extra") + yesterday + day(1, "First", "a" * 601)
+            self.assertEqual(run(db, updated, source).revised, 2)
+            self.assertEqual(db.execute("SELECT count(*) FROM entries").fetchone()[0], 3)
+            self.assertEqual(run(db, day(33, "Bad date"), source).status, "error")

@@ -102,17 +102,17 @@ def _save(db: sqlite3.Connection, run: int, source: str, now: str,
                 kind = "review"
             # A later listing of the same original is another attribution, not another story.
             known = not old and db.execute("SELECT 1 FROM entries WHERE link=? LIMIT 1",
-                                           (item.link,)).fetchone()
+                                           (item.story_id,)).fetchone()
             if not known:
                 db.execute("INSERT INTO changes VALUES (?, ?, ?, ?, ?, ?, ?)",
-                           (run, source, item.key, kind, item.link, payload, old["item"] if old else None))
+                           (run, source, item.key, kind, item.story_id, payload, old["item"] if old else None))
                 counts[kind] += 1
         db.execute("""
             INSERT INTO entries VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(source, key) DO UPDATE SET
               link=excluded.link, fingerprint=excluded.fingerprint,
               last_seen=excluded.last_seen, item=excluded.item
-        """, (source, item.key, item.link, item.fingerprint, payload, now, now))
+        """, (source, item.key, item.story_id, item.fingerprint, payload, now, now))
     db.execute("""
         UPDATE runs SET status=?, note=?, anchors=?, scanned=?, filtered=?, duplicates=?, accepted=?
         WHERE id=?

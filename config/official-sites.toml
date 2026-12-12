@@ -47,12 +47,22 @@ id = "chatgpt-releases"
 company = "OpenAI"
 name = "ChatGPT 版本说明"
 url = "https://help.openai.com/en/articles/6825453-chatgpt-release-notes"
+rule = "daily"
+[source.selectors]
+rows = "//div[contains(@class,\"article-content\")]/*[h1]"
+date = "h1"
+title = "h2 | h3[not(../h2)] | *[not(self::h1) and not(../h2 or ../h3)][1]"
 
 [[source]]
 id = "openai-api"
 company = "OpenAI"
 name = "API changelog"
 url = "https://developers.openai.com/api/docs/changelog"
+rule = "daily"
+[source.selectors]
+rows = "//main//h3/../div[@class=\"mt-5\"]"
+date = "concat(.//*[@data-variant=\"outline\"],\", \",substring-after(preceding-sibling::h3[1],\", \"))"
+title = ".//div[contains(@class,\"_ChangelogMarkdown_\")]"
 
 [[source]]
 id = "openai-community"
@@ -374,6 +384,11 @@ company = "Google"
 name = "Gemini Apps release notes"
 url = "https://gemini.google/release-notes/"
 notes = "有多个国家和语言版本，收国际版"
+rule = "daily"
+[source.selectors]
+rows = "//div[contains(@class,\"_releaseNoteCard_\") and h2]"
+date = "h2"
+title = ".//h3"
 
 [[source]]
 id = "antigravity-blog"
