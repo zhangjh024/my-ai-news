@@ -46,15 +46,15 @@
 | 得物技术 | https://wechat2rss.xlab.app/feed/f3a42bd249ec6e8834ae761d8d0f85a949950944.xml | Wechat2RSS、BestBlogs | |
 | 携程技术 | https://wechat2rss.bestblogs.dev/feed/b5d5237d609fe96d74ae9d0241ffa8daad2f147b.xml | BestBlogs | |
 | 爱奇艺技术产品团队 | https://wechat2rss.xlab.app/feed/16a4ec12a83a52e1f6e941bce030a4d64ee26c47.xml | Wechat2RSS、BestBlogs | |
-| Qunar 技术沙龙 | https://wechat2rss.bestblogs.dev/feed/84c072f8d34d1690f2783d7dda6013cf6d892b7f.xml | BestBlogs | AI 内容约占一半 |
+| Qunar 技术沙龙 | https://wechat2rss.bestblogs.dev/feed/84c072f8d34d1690f2783d7dda6013cf6d892b7f.xml | BestBlogs | 2026-12-12 订阅抽样 10 条，4 条明确涉及 AI，另 3 条没能核实主题 |
 | 奇舞精选 | https://wechat2rss.bestblogs.dev/feed/156a64fe3e95eebe4b85bf981d6ebb85441897bf.xml | BestBlogs | 360 奇舞团 |
 | 思特沃克洞见 | https://wechat2rss.bestblogs.dev/feed/6c6865b59e528f6f86d80b9a2071052416ef561f.xml | BestBlogs | Thoughtworks |
 | HelloSREAgent | https://wechat2rss.bestblogs.dev/feed/e0e96fb81b9b94067a27f8027462bea49cde20c3.xml | BestBlogs | 贝联珠贯 |
 | 阿里研究院 | https://wechat2rss.bestblogs.dev/feed/e2f1190c120f7f3d74b630bfcfe9e58296bd535c.xml | BestBlogs | |
 | 腾讯研究院 | https://wechat2rss.xlab.app/feed/cab007f687d50714b1bd6387d8b2a0824b46b0a6.xml | Wechat2RSS、BestBlogs | |
-| 红杉汇 | https://wechat2rss.bestblogs.dev/feed/fb9c7a3ba3666dc1b0956b0dac916cd5c56ecf9f.xml | BestBlogs | AI 内容约占一半 |
+| 红杉汇 | https://wechat2rss.bestblogs.dev/feed/fb9c7a3ba3666dc1b0956b0dac916cd5c56ecf9f.xml | BestBlogs | 2026-12-12 订阅抽样 10 条，3 条明确涉及 AI，另 2 条没能核实主题 |
 | 真格基金 | https://wechat2rss.bestblogs.dev/feed/47798a14d51da72e68fae4f7a259f096750cf03e.xml | BestBlogs | |
-| 经纬创投 | https://wechat2rss.bestblogs.dev/feed/05efb1c4cf91e5a37443cc323150ea38a838e9fd.xml | BestBlogs | AI 内容约占一半 |
+| 经纬创投 | https://wechat2rss.bestblogs.dev/feed/05efb1c4cf91e5a37443cc323150ea38a838e9fd.xml | BestBlogs | 2026-12-12 订阅抽样 10 条，4 条明确涉及 AI，另 3 条没能核实主题 |
 | Datawhale | https://wechat2rss.xlab.app/feed/4d620d988cb21cfeefd2263207221f0dc70df9ff.xml | Wechat2RSS、BestBlogs | |
 | 通往 AGI 之路 | https://wechat2rss.bestblogs.dev/feed/ddc8d4d93c8ab3faa82675c2797aed5069cbc6f0.xml | BestBlogs | |
 
@@ -82,7 +82,7 @@
 | 非凡产研 | https://wechat2rss.bestblogs.dev/feed/fb99bd76d9b9a99155d2f9e03868d29eb43ea3fb.xml | BestBlogs | |
 | 模安局 | https://wechat2rss.xlab.app/feed/a592a43d56b39c09b5d7a773b012e815e4118e7b.xml | Wechat2RSS | 大模型和智能体安全 |
 | 夕小瑶科技说 | https://wechat2rss.xlab.app/feed/a1cd365aa14ed7d64cabfc8aa086da40ecaba34d.xml | Wechat2RSS、BestBlogs | |
-| 晚点 LatePost | https://wechat2rss.xlab.app/feed/3d7f5ebe30525635fd8b0aacb4d9e860d1b1e4e4.xml | Wechat2RSS、BestBlogs | AI 内容约占一半 |
+| 晚点 LatePost | https://wechat2rss.xlab.app/feed/3d7f5ebe30525635fd8b0aacb4d9e860d1b1e4e4.xml | Wechat2RSS、BestBlogs | 2026-12-12 订阅抽样 10 条，7 条明确涉及 AI，另 2 条没能核实主题 |
 | 晚点再听 LaterCast | https://wechat2rss.bestblogs.dev/feed/1193affe8f8ed7a64281054cb022a7176054fa38.xml | BestBlogs | 晚点旗下 |
 | Founder Park | https://wechat2rss.xlab.app/feed/e95ec80ad542565f0eeaf02a42c6d021a7ae51bc.xml | Wechat2RSS、BestBlogs | 极客公园旗下 |
 | 海外独角兽 | https://wechat2rss.bestblogs.dev/feed/7200d3a5e976d231deb1e40ad33745c0e649b029.xml | BestBlogs | |
@@ -105,7 +105,7 @@
 | 麻省理工科技评论 APP | https://wechat2rss.bestblogs.dev/feed/b776c2d89a99c852e9eb17d0d46f7f6d79febde4.xml | BestBlogs | |
 | 哈佛商业评论 | https://wechat2rss.bestblogs.dev/feed/205f074dd6b962e0f4de876e9ebfe70a33bd8f66.xml | BestBlogs | |
 | 脑极体 | https://wechat2rss.bestblogs.dev/feed/5044161439fe8773e9d906a04d6df8f711e770ea.xml | BestBlogs | |
-| 窄播 | https://wechat2rss.bestblogs.dev/feed/61bdf2799e5208df45c8bbbd96ba81dd088d2483.xml | BestBlogs | AI 内容约占一半 |
+| 窄播 | https://wechat2rss.bestblogs.dev/feed/61bdf2799e5208df45c8bbbd96ba81dd088d2483.xml | BestBlogs | 2026-12-12 订阅抽样 10 条，3 条明确涉及 AI，另 2 条没能核实主题 |
 | 硅谷科技评论 | https://wechat2rss.bestblogs.dev/feed/4515ee058133ff68570ad586abdd81f54f2b6ee3.xml | BestBlogs | |
 | AI能见未来 | https://wechat2rss.xlab.app/feed/637d90c86fd6e675818697a749a8e1271c1530ab.xml | Wechat2RSS | 电力行业的 AI 应用 |
 | InfoQ | https://wechat2rss.xlab.app/feed/8182d531e8406dbb86a70a004affb708816769e0.xml | Wechat2RSS、BestBlogs | 两家订阅都叫 InfoQ，首篇可能不同 |
@@ -113,7 +113,7 @@
 | 51CTO 技术栈 | https://wechat2rss.bestblogs.dev/feed/d1fabe6c569ffc44979075dde2f57c65e07c3045.xml | BestBlogs | |
 | 稀土掘金技术社区 | https://wechat2rss.bestblogs.dev/feed/33ecd2122ae788ea02dfcf1df857a54b9ae1338d.xml | BestBlogs | |
 | dbaplus 社群 | https://wechat2rss.xlab.app/feed/3b9cc8887fccb80d3f083cd6eb8c344628d101b6.xml | Wechat2RSS、BestBlogs | |
-| 前端早读课 | https://wechat2rss.bestblogs.dev/feed/ce2456e157156d42259c1198f05a33e27b1ed959.xml | BestBlogs | AI 内容约占一半 |
+| 前端早读课 | https://wechat2rss.bestblogs.dev/feed/ce2456e157156d42259c1198f05a33e27b1ed959.xml | BestBlogs | 2026-12-12 订阅抽样 10 条，5 条明确涉及 AI |
 | GitHubDaily | https://wechat2rss.bestblogs.dev/feed/5b195b2d021f8151ac4f81ceae54cd48f08b0632.xml | BestBlogs | |
 | 人人都是产品经理 | https://wechat2rss.bestblogs.dev/feed/2d790e38f8af54c5af77fa5fed687a7c66d34c22.xml | BestBlogs | |
 | 优设 | https://wechat2rss.bestblogs.dev/feed/8fee9d33e883a769a59a5a3e27d249cf8567b55a.xml | BestBlogs | |
@@ -129,7 +129,7 @@
 | 花叔 | https://wechat2rss.bestblogs.dev/feed/ed3e181242a4622709081439d802523ecf7b78f2.xml | BestBlogs | |
 | 向阳乔木推荐看 | https://wechat2rss.bestblogs.dev/feed/3e50f11753a7c5ed689565fbf5abf96cb4541c57.xml | BestBlogs | |
 | AI 产品黄叔 | https://wechat2rss.bestblogs.dev/feed/1f1030491e15e5349aae42367513d6b3f70a8f8b.xml | BestBlogs | |
-| 浮之静 | https://wechat2rss.bestblogs.dev/feed/abb0de0c0cb8f684a1606a4b20121b245547adce.xml | BestBlogs | AI 内容约占一半 |
+| 浮之静 | https://wechat2rss.bestblogs.dev/feed/abb0de0c0cb8f684a1606a4b20121b245547adce.xml | BestBlogs | 2026-12-12 订阅抽样 10 条，5 条明确涉及 AI，另 2 条没能核实主题 |
 | 阿真 Irene | https://wechat2rss.bestblogs.dev/feed/d5ead392b0cf117d0ba4070e2261111fdde49711.xml | BestBlogs | |
 | AGENT 橘 | https://wechat2rss.bestblogs.dev/feed/6cef434b771dd75a91864b2e699a622cb4e3eb33.xml | BestBlogs | 订阅标题为橘AI |
 | Draco 正在 VibeCoding | https://wechat2rss.bestblogs.dev/feed/54dd1b1511fd066dfea2b4acde3e62787e8a687b.xml | BestBlogs | |
@@ -152,15 +152,15 @@
 | zartbot | https://wechat2rss.xlab.app/feed/32b37f27d7c0f26ca82b88a74f38765434fb4710.xml | Wechat2RSS、BestBlogs | |
 | AINLP | https://wechat2rss.bestblogs.dev/feed/875df1d1a991bf9250ba9813e3148f58ef2240d4.xml | BestBlogs | |
 | PaperAgent | https://wechat2rss.bestblogs.dev/feed/54001ca616dbc4b55d2b25d79d68a70191a0ddf4.xml | BestBlogs | |
-| 阿虚同学 | https://wechat2rss.xlab.app/feed/808d3625c2b1915142f09e2d4bb2acd636aa956d.xml | Wechat2RSS、BestBlogs | AI 内容约占一半 |
+| 阿虚同学 | https://wechat2rss.xlab.app/feed/808d3625c2b1915142f09e2d4bb2acd636aa956d.xml | Wechat2RSS、BestBlogs | 2026-12-12 订阅抽样 10 条，6 条明确涉及 AI，另 2 条没能核实主题 |
 | 傅盛 | https://wechat2rss.xlab.app/feed/71257003d43d39b91ff9d38b6f3330c883dc8e0c.xml | Wechat2RSS | |
 | MacTalk | https://wechat2rss.bestblogs.dev/feed/a657b0a3a865418b8ed7c619214cd4b8c7a28218.xml | BestBlogs | |
-| 阑夕 | https://wechat2rss.bestblogs.dev/feed/fe0fc82458663820d6e91f6331dea05f3db223d4.xml | BestBlogs | AI 内容约占一半 |
+| 阑夕 | https://wechat2rss.bestblogs.dev/feed/fe0fc82458663820d6e91f6331dea05f3db223d4.xml | BestBlogs | 2026-12-12 订阅抽样 10 条，5 条明确涉及 AI |
 | 快刀青衣 | https://wechat2rss.bestblogs.dev/feed/b528adeff7b27026e7a69163ad77f262d99b33a4.xml | BestBlogs | |
 | SaaS 白夜行 | https://wechat2rss.bestblogs.dev/feed/a0f20f6277c356668a2567632a67e15b0413f395.xml | BestBlogs | 订阅标题为企业AI白夜行 |
 | 喔家 ArchiSelf | https://wechat2rss.bestblogs.dev/feed/a68a06d7c803848f0b6fb9604fd68b3ba65e148f.xml | BestBlogs | |
 | Web3 天空之城 | https://wechat2rss.bestblogs.dev/feed/6aac3cc6d4c6df6fb3f77dea4ea4ba4a2053d6e7.xml | BestBlogs | |
-| Clip 设计夹 | https://wechat2rss.bestblogs.dev/feed/ebd5f5bd705dd531066eeca5ee500a1e6a269e17.xml | BestBlogs | AI 内容约占一半 |
+| Clip 设计夹 | https://wechat2rss.bestblogs.dev/feed/ebd5f5bd705dd531066eeca5ee500a1e6a269e17.xml | BestBlogs | 2026-12-12 订阅抽样 10 条，6 条明确涉及 AI，另 2 条没能核实主题 |
 | Memm 设计知识分享 | https://wechat2rss.bestblogs.dev/feed/c0bcc1f9b617d41b978d5d49c1452b3395fec216.xml | BestBlogs | |
 | GitHubStore | https://wechat2rss.bestblogs.dev/feed/bbc6b268b1723fa06b2d2ac382c484cb71ea90fa.xml | BestBlogs | |
 | phodal | https://wechat2rss.bestblogs.dev/feed/1ee069bd83f544b3973ed86e75b3c3126ddeb173.xml | BestBlogs | |
