@@ -31,29 +31,52 @@ def _story(item: dict, labels: list[str], previous: dict | None = None) -> list[
     return lines
 
 
-def _baseline_preview(db, baseline, labels, stories):
+def _publication_dates(db):
+    """A second listing is evidence only for an identical title and original."""
+    rows = db.execute("""
+        SELECT u.link, json_extract(u.item,'$.title') AS title, min(d.source) AS origin,
+               min(json_extract(d.item,'$.published')) AS published
+        FROM entries u JOIN entries d ON u.link=d.link AND u.source != d.source
+        WHERE json_extract(u.item,'$.published')='' AND json_extract(d.item,'$.published')!=''
+          AND json_extract(u.item,'$.title')=json_extract(d.item,'$.title')
+        GROUP BY u.link, json_extract(u.item,'$.title')
+        HAVING count(DISTINCT json_extract(d.item,'$.published'))=1
+    """)
+    return {(r["link"], r["title"]): (r["published"], r["origin"]) for r in rows}
+
+
+def _display_item(row, dates):
+    item = json.loads(row["item"])
+    if not item["published"] and not item.get("review"):
+        item["published"], item["date_source"] = dates.get((row["link"], item["title"]), ("", ""))
+    return item
+
+
+def _baseline_preview(db, baseline, labels, stories, dates):
     previews, empty = {}, []
     for sid in baseline:
         rows = db.execute("""
-            SELECT link, item, json_extract(item,'$.published') AS published
+            SELECT link, item
             FROM entries WHERE source=? ORDER BY rowid
         """, (sid,)).fetchall()
         if not rows:
             empty.append(f"- {_safe(labels.get(sid, sid))} · 筛选后没有条目")
             continue
-        candidates = [row for row in rows if row["link"] not in stories]
+        candidates = [(_display_item(row, dates), row["link"]) for row in rows if row["link"] not in stories]
         if not candidates:
             continue
         # A partial date like "November 19" cannot be sorted against a prior year.
-        if all(not r["published"] or re.match(r"^\d{4}\b", r["published"]) for r in candidates):
-            row = max(candidates, key=lambda r: r["published"])
+        if all(not i["published"] or re.match(r"^\d{4}\b", i["published"]) for i, _ in candidates):
+            item, link = max(candidates, key=lambda pair: pair[0]["published"])
         else:
-            row = candidates[0]
-        _, bylines = previews.setdefault(row["link"], (row["item"], []))
+            item, link = candidates[0]
+        _, bylines = previews.setdefault(link, (item, []))
         bylines.append(labels.get(sid, sid))
     lines = []
     for item, bylines in previews.values():
-        lines.extend(_story(json.loads(item), bylines))
+        if origin := item.get("date_source"):
+            bylines.append(labels.get(origin, origin))
+        lines.extend(_story(item, list(dict.fromkeys(bylines))))
     return lines + empty
 
 
@@ -83,10 +106,11 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime) -> str:
     for first, row in events.values():
         stories.setdefault(row["link"], (first, row))
     groups = defaultdict(list)
+    dates = _publication_dates(db) if stories or baseline else {}
     for first, row in stories.values():
         others = db.execute("SELECT source FROM entries WHERE link=? ORDER BY source", (row["link"],))
         bylines = list(dict.fromkeys([row["source"], *(r[0] for r in others)]))
-        item = json.loads(row["item"])
+        item = _display_item(row, dates)
         old = json.loads(first["previous"]) if first["previous"] else None
         groups[first["kind"]].append((row["source"], item, bylines, old))
 
@@ -116,7 +140,7 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime) -> str:
         for sid, item, bylines, old in sorted(groups[kind], key=lambda x: x[0]):
             lines.extend(_story(item, [labels.get(s, s) for s in bylines], old))
 
-    preview = _baseline_preview(db, baseline, labels, stories)
+    preview = _baseline_preview(db, baseline, labels, stories, dates)
     if preview:
         lines.extend(["", "## 首次接入预览", "",
                       "以下是首次接入来源的样本，只作对照，不计入新增。", ""])

@@ -70,6 +70,26 @@ class TestDigest(TestCase):
         run(self.db, data)
         self.assertIn("[top]", render(self.db, self.sources, TODAY))
 
+    def test_borrow_dates_only_for_matching_titles_and_consistent_dates(self):
+        from dataclasses import replace
+        from my_ai_news.report import _publication_dates
+        base = feed("base")
+        run(self.db, base)
+        run(self.db, base, OTHER)
+        run(self.db, feed("latest", "base"))
+        dated = feed("latest", "base").replace(b"</title>", b"</title><date>2026-01-30</date>", 1)
+        run(self.db, dated, OTHER)
+        self.assertIn("Blog · 2026-01-30", render(self.db, self.sources, TODAY))
+        # Only the display is enriched.
+        stored = self.db.execute("""SELECT json_extract(item, '$.published') FROM entries
+                                  WHERE source=? AND link LIKE '%/latest'""", (SOURCE.id,)).fetchone()
+        self.assertEqual(stored[0], "")
+        run(self.db, dated.replace(b">latest<", b">other<"), OTHER)
+        self.assertFalse(_publication_dates(self.db))
+        run(self.db, dated, OTHER)
+        run(self.db, dated.replace(b"01-30", b"01-29"), replace(OTHER, id="c"))
+        self.assertFalse(_publication_dates(self.db))
+
     def test_never_advance_on_write_error(self):
         run(self.db, feed("a"))
         run(self.db, feed("b", "a"))
