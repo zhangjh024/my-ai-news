@@ -34,6 +34,41 @@ class TestCLI(TestCase):
         self.client.get.assert_not_called()
         self.assertFalse(list(Path(self.directory).iterdir()))
 
+    @patch("my_ai_news.__main__.datetime")
+    def test_trending_is_daily_and_independent_of_the_official_digest(self, clock):
+        from test_trending import daily
+        from my_ai_news.trending import URL
+
+        clock.now.return_value = datetime(2026, 12, 1, 23, 50, tzinfo=timezone.utc)
+        self.client.get.side_effect = [daily(("team/test", 440, 40)),
+                                       daily(("org/new", 600, 70), ("Team/Test", 460, 17))]
+        first = self.call("trending")
+        self.assertEqual(first[0], 0)
+        self.assertIn("2026-12-01", first[1])
+        self.assertIn("https://github.com/team/test", first[1])
+        self.assertEqual(self.call("trending"), first)
+        self.client.get.assert_called_once_with(URL)
+        clock.now.return_value += timedelta(minutes=20)
+        second = self.call("trending")
+        self.assertIn("2026-12-02", second[1])
+        self.assertIn("460 | 17 | 2 |", second[1])
+        self.assertEqual(self.call("trending", "--on", "2026-12-01"), first)
+        self.assertEqual(self.call("trending", "--on", "2026-12-03")[0], 1)
+        self.assertEqual(self.client.get.call_count, 2)
+        self.assertNotIn("team/test", self.call("report")[1])
+        self.assertEqual(self.call("report", "--save")[0], 2)
+
+    def test_failed_trending_reads_do_not_save_a_partial_snapshot(self):
+        from test_trending import daily
+        self.client.get.side_effect = [Restricted("验证页"), daily(),
+                                       daily(("team/demo", 60, 3), ("lab/a", "2k", 17)),
+                                       daily(("team/demo", 62, 3))]
+        for _ in range(3):
+            code, out, error = self.call("trending")
+            self.assertEqual((code, out), (1, ""))
+            self.assertTrue(error)
+        self.assertIn("62 | 3 | 1 |", self.call("trending")[1])
+
     def test_status_does_not_initialize_an_empty_or_mistyped_directory(self):
         path = Path(self.directory) / "unknown"
         code, _, err = self.call("status", "--data-dir", str(path))

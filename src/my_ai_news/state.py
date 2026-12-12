@@ -55,6 +55,16 @@ CREATE TABLE IF NOT EXISTS reports (
     through_run INTEGER NOT NULL,
     path TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS github_trending (
+    day TEXT NOT NULL,
+    observed TEXT NOT NULL,
+    rank INTEGER NOT NULL,
+    repo TEXT NOT NULL COLLATE NOCASE,
+    stars INTEGER NOT NULL,
+    today INTEGER NOT NULL,
+    PRIMARY KEY(day, rank),
+    UNIQUE(repo, day)
+);
 """
 
 

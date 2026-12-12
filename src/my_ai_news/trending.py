@@ -1,11 +1,13 @@
 """GitHub's public daily directory. Rankings are observations, not endorsements."""
 
 from dataclasses import dataclass
+from datetime import date, datetime, timezone
 import re
+import sqlite3
 
 from lxml import etree, html
 
-from .http import CollectionError
+from .http import Client, CollectionError
 from .readers import text
 
 URL = "https://github.com/trending"
@@ -58,3 +60,41 @@ def parse_daily(data: bytes) -> list[Repository]:
             raise CollectionError("无法核对当天新增的 star 数")
         repos.append(Repository(name, _count(text(total[0])), _count(change[1])))
     return repos
+
+
+def capture(db: sqlite3.Connection, client: Client, now: datetime) -> date:
+    """Store one complete observation per UTC day, never append to a partial list."""
+    observed = now.astimezone(timezone.utc)
+    day = observed.date()
+    if not db.execute("SELECT 1 FROM github_trending WHERE day=?", (day.isoformat(),)).fetchone():
+        repos = parse_daily(client.get(URL))
+        with db:
+            db.executemany("""
+                INSERT INTO github_trending(day, observed, rank, repo, stars, today)
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, [(day.isoformat(), observed.isoformat(timespec="seconds"), rank,
+                   r.name, r.stars, r.today) for rank, r in enumerate(repos, 1)])
+    return day
+
+
+def render_daily(db: sqlite3.Connection, day: date) -> str:
+    exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='github_trending'")
+    rows = db.execute("""
+        SELECT current.*,
+               (SELECT count(*) FROM github_trending history
+                WHERE history.repo=current.repo AND history.day<=current.day) AS appearances
+        FROM github_trending current WHERE current.day=? ORDER BY current.rank
+    """, (day.isoformat(),)).fetchall() if exists.fetchone() else []
+    if not rows:
+        raise CollectionError(f"{day} 没有 GitHub 日榜快照")
+    lines = [f"# GitHub Trending 日榜 · {day}", "",
+             f"[公开榜单]({URL}) · 观察时间 {rows[0]['observed']} · 共 {len(rows)} 个仓库。",
+             "", "观察日按 UTC 记录。当日新增取自榜单，上榜天数只统计截至当天已有的本地快照。",
+             "这些是待筛选线索，尚未核实 AI 相关性、项目质量和 star 真实性。",
+             "", "| 名次 | 仓库 | 总 star | 当日新增 | 已观察到的上榜天数 |",
+             "|---:|---|---:|---:|---:|"]
+    for row in rows:
+        repo = row["repo"]
+        lines.append(f"| {row['rank']} | [`{repo}`](https://github.com/{repo}) | "
+                     f"{row['stars']} | {row['today']} | {row['appearances']} |")
+    return "\n".join(lines) + "\n"

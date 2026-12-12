@@ -5,6 +5,7 @@ import sqlite3
 import sys
 
 from . import catalog
+from .http import CollectionError
 
 
 def run_collection(entries, args, parser):
@@ -14,6 +15,13 @@ def run_collection(entries, args, parser):
     from .state import DEFAULT_DIR, database, read_database, update
 
     directory = args.data_dir or DEFAULT_DIR
+    if args.command == "trending":
+        from .trending import capture, render_daily
+        connection = read_database if args.on else database
+        with connection(directory) as db:
+            day = args.on or capture(db, Client(), datetime.now(timezone.utc))
+            print(render_daily(db, day), end="")
+        return 0
     if args.command == "status":
         with read_database(directory) as db:
             print(status(db, entries), end="")
@@ -75,6 +83,10 @@ def main() -> int:
     actions.add_argument("--check", action="store_true", help="检查清单与配置一致")
     status = commands.add_parser("status", help="只读查看各来源最近采集结果与发布日期覆盖")
     status.add_argument("--data-dir", type=Path, help="与采集命令使用同一个目录")
+    trending = commands.add_parser("trending", help="保存或查看独立的 GitHub 日榜快照")
+    trending.add_argument("--data-dir", type=Path, help="本地状态目录")
+    trending.add_argument("--on", type=date.fromisoformat, metavar="YYYY-MM-DD",
+                          help="只读查看指定 UTC 观察日的已有快照")
     collect = commands.add_parser("collect", help="采集并保存增量，首次只建基线")
     collect.add_argument("--source", action="append", default=[], help="限制到指定信源 ID，可重复")
     collect.add_argument("--data-dir", type=Path, help="本地状态目录，试跑请用临时目录")
@@ -96,7 +108,7 @@ def main() -> int:
     args = parser.parse_args()
     try:
         entries = catalog.load()
-        if args.command in ("collect", "report", "run", "status"):
+        if args.command in ("collect", "report", "run", "status", "trending"):
             return run_collection(entries, args, parser)
         if args.check:
             if catalog.LIST.read_text(encoding="utf-8") != catalog.markdown(entries):
@@ -112,7 +124,7 @@ def main() -> int:
             raise
         print("缺少 lxml，请在虚拟环境中安装 requirements.txt", file=sys.stderr)
         return 1
-    except (OSError, ValueError, sqlite3.Error) as exc:
+    except (CollectionError, OSError, ValueError, sqlite3.Error) as exc:
         print(exc, file=sys.stderr)
         return 1
     return 0

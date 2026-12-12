@@ -1,6 +1,6 @@
 # my-ai-news
 
-从公开官网收集 AI 生态动态，在本机生成 Markdown 日报。当前程序覆盖[官网清单](docs/sources/official-sites/official-sites.md)，其他平台仍在单独试跑。运行 `./news sources` 可查看逐项接入状态。
+从公开官网收集 AI 生态动态，在本机生成 Markdown 日报。当前日报覆盖[官网清单](docs/sources/official-sites/official-sites.md)，运行 `./news sources` 可查看逐项接入状态。GitHub 日榜可单独保存，其他平台仍在试跑。
 
 ## 先试一个来源
 
@@ -43,6 +43,17 @@ trial="$(mktemp -d)"
 `run` 每次检查一次到期任务就退出。默认每隔 6 小时收集，按本机时间当天 08:00 起生成一次日报。漏跑后下次调用时补查，短列表可能已有缺口。仅在当天尚未出报时保存。
 
 持续运行需要由本机 launchd 或 cron 定期调用项目中 `news` 的绝对路径。仓库没有安装定时任务，也不会发送通知。
+
+## 单独试跑 GitHub 日榜
+
+```sh
+./news trending
+./news trending --on 2026-12-12
+```
+
+首次调用 `trending` 时读取公开的全语言日榜，按 UTC 观察日存入本地库，再输出 Markdown。当天重复调用沿用首次保存的快照。`--on` 只查询已有记录。两种命令都支持 `--data-dir`，回看时将示例日期换成实际采集日。
+
+快照按网页顺序列出所有候选，保留总 star、网页标的当日新增和在本地快照中出现的天数。还需按[新项目发现方法](docs/sources/github-huggingface/discover-new-projects.md)核对项目用途和可信度。`run` 不会自动读取日榜，候选也不会进入官网日报。
 
 ## 可选的 Chrome 读取
 

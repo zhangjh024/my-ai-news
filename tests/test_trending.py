@@ -1,7 +1,13 @@
+from datetime import datetime, timezone
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import Mock
 
 from my_ai_news.http import CollectionError
-from my_ai_news.trending import parse_daily
+from my_ai_news.state import database
+from my_ai_news.trending import capture, parse_daily
 
 
 def daily(*repos):
@@ -17,6 +23,20 @@ def daily(*repos):
 
 
 class TestDaily(TestCase):
+    def test_failed_write_does_not_leave_a_short_day(self):
+        client = Mock()
+        client.get.return_value = daily(("team/first", 105, 18), ("lab/next", 200, 100))
+        now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        with TemporaryDirectory() as tmp, database(Path(tmp)) as db:
+            db.execute("""CREATE TRIGGER stop_at_second BEFORE INSERT ON github_trending
+                        WHEN NEW.rank=2 BEGIN SELECT RAISE(ABORT, 'stop'); END""")
+            with self.assertRaises(sqlite3.IntegrityError):
+                capture(db, client, now)
+            self.assertEqual(db.execute("SELECT count(*) FROM github_trending").fetchone()[0], 0)
+            db.execute("DROP TRIGGER stop_at_second")
+            capture(db, client, now)
+            self.assertEqual(db.execute("SELECT count(*) FROM github_trending").fetchone()[0], 2)
+
     def test_order_is_not_the_order_of_star_counts(self):
         items = parse_daily(daily(("team/demo", "2,101", "81"), ("lab/agent", "3,234", "1,528")))
         self.assertEqual([(r.name, r.stars, r.today) for r in items],
