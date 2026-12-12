@@ -739,6 +739,13 @@
 - **复现**：在检查 Claude 系统提示词时只读预览。摘要显示已检查 52 / 54，失败 0，本期未查 0，未接入 1，合计少 1 个。数据库里有 1 个尚未完成的来源，原先只在下方逐项提示。
 - **调整和复核**：在摘要单列尚未完成的数量，不计入成功、失败或未查。用当时留存的数据库副本复测，52 个完成、1 个尚未完成、1 个未接入。对照采集完成后的库，预览和已出报文件与调整前逐字节一致。两份数据库的校验值都没变。
 
+## 2026-12-12 复核早晨论文目录中的期刊和待刊记录
+
+- [子图近似算法论文](https://research.google/pubs/a-note-on-approximability-of-densest-at-least-k-subgraph/)的 Download 给出 DOI。[Crossref 登记](https://api.crossref.org/works/10.1016/j.tcs.2026.116209)的题名忽略大小写后一致，作者相同但顺序不同。纸质出版只标到 2026 年 10 月，没能核实上线日。
+- [模拟专家组论文](https://research.google/pubs/ai-simulated-expert-panels-for-socio-technical-scenarios-and-decision-guidance/)标为待刊。[arXiv 记录](https://arxiv.org/abs/2603.29470)的题名相同，作者中间名缩写有差异，摘要忽略大小写、空白和标点后一致。预印本提交于 2026-03-31，正式出版时间没能核实。
+- [激光雷达分类论文](https://research.google/pubs/cloud-fields-and-aerosol-classification-with-lidar-using-advanced-ai-approach/)链接的[期刊原文](https://amt.copernicus.org/articles/19/4415/2026/)标明 2026-07-03 发表。Google 的引用信息列 5 位作者，期刊原文列 7 位，不能直接当作完整署名。
+- **结果**：抽查的 3 条都能找到早于本次首屏变化的记录。没有据此修改采集时间、推断进入目录的日期或把待核对改成新增。
+
 ## 待定
 
 - **Google Cloud 的开发者实践文章怎么筛**：可维持排除、取消排除，或只把含明确发布用语的条目列入复核。建议先单列复核。Looker 插件的正式发布夹在实践文章中，直接取消排除也会带回教程。仅验证过本次样本，暂不把关键词命中算作新增。
