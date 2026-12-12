@@ -117,6 +117,21 @@ class TestFeed(TestCase):
 
 
 class TestPublicLists(TestCase):
+    def test_cursor_release_follows_the_article_body_without_the_date_or_navigation(self):
+        from my_ai_news.catalog import load
+        source = next(s for s in load() if s.id == "cursor-changelog")
+        data = b"""<article><p><a href="/log/a"><time datetime="2026-05-12">Today</time></a></p>
+            <h1>Version</h1><div class="prose prose--block"><p>Intro</p><p>Detail</p></div>
+            <div class="prose-nav">Other</div></article>"""
+        first, = read_page(source, data).items
+        edit, = read_page(source, data.replace(b"Detail", b"Correction")).items
+        ui, = read_page(source, data.replace(b"Other", b"Older").replace(b"Today", b"Yesterday")).items
+        self.assertEqual(first.summary, "Intro")
+        self.assertNotEqual(first.fingerprint, edit.fingerprint)
+        self.assertEqual(first.fingerprint, ui.fingerprint)
+        with self.assertRaises(CollectionError):
+            read_page(source, data.replace(b"prose prose--block", b"article-body"))
+
     def test_policy_revision_includes_nested_subheadings_only_until_next_update(self):
         from my_ai_news.catalog import load
         source = next(s for s in load() if s.id == "anthropic-rsp")
