@@ -10,6 +10,7 @@ from . import catalog
 def run_collection(entries, args, parser):
     from .http import Client
     from .report import render, save
+    from .schedule import due
     from .state import DEFAULT_DIR, database, update
 
     directory = args.data_dir or DEFAULT_DIR
@@ -31,10 +32,14 @@ def run_collection(entries, args, parser):
     selected = [s for s in active if not args.source or s.id in args.source]
     if not selected:
         parser.error("没有可采集的来源")
-    print(f"本轮 {len(selected)} 个来源，清单共 {len(entries)} 个，尚未接入 {len(entries) - len(active)} 个")
     client = Client()
     failed = False
     with database(directory) as db:
+        write_report = False
+        if args.command == "run":
+            selected, write_report = due(db, selected, datetime.now().astimezone(),
+                                         args.hour, args.interval)
+        print(f"本轮 {len(selected)} 个来源，清单共 {len(entries)} 个，尚未接入 {len(entries) - len(active)} 个")
         for source in selected:
             now = datetime.now(timezone.utc).isoformat(timespec="seconds")
             result = update(db, source, client, now)
@@ -47,6 +52,8 @@ def run_collection(entries, args, parser):
                   f"修订 {result.revised}，待核对 {result.review}。{result.note}", flush=True)
             for item in result.preview:
                 print(f"  {item.published or '日期未知'}  {item.title}  {item.url}", flush=True)
+        if write_report:
+            print(save(db, entries, directory, datetime.now().astimezone()))
     return int(failed)
 
 
@@ -60,13 +67,19 @@ def main() -> int:
     collect = commands.add_parser("collect", help="采集并保存增量，首次只建基线")
     collect.add_argument("--source", action="append", default=[], help="限制到指定信源 ID，可重复")
     collect.add_argument("--data-dir", type=Path, help="本地状态目录，试跑请用临时目录")
+    run = commands.add_parser("run", help="检查本地时段，只做本次到期的采集和出报")
+    run.add_argument("--data-dir", type=Path, help="本地状态目录")
+    run.add_argument("--hour", type=int, choices=range(24), default=8, help="本地出报小时，默认 8")
+    run.add_argument("--interval", type=int, choices=(1, 2, 3, 4, 6, 8, 12, 24), default=6,
+                     help="采集间隔小时数，默认 6")
+    run.set_defaults(source=[])
     report = commands.add_parser("report", help="预览尚未出报的消息")
     report.add_argument("--data-dir", type=Path, help="与采集命令使用同一个目录")
     report.add_argument("--save", action="store_true", help="保存并登记当天日报，同一天只出一次")
     args = parser.parse_args()
     try:
         entries = catalog.load()
-        if args.command in ("collect", "report"):
+        if args.command in ("collect", "report", "run"):
             return run_collection(entries, args, parser)
         if args.check:
             if catalog.LIST.read_text(encoding="utf-8") != catalog.markdown(entries):
