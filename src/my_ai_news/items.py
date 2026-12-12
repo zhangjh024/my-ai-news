@@ -8,7 +8,7 @@ import json
 import re
 from urllib.parse import unquote_plus, urlsplit, urlunsplit
 
-from .catalog import Source
+from .catalog import Source, is_changelog
 from .http import CollectionError
 
 
@@ -177,6 +177,8 @@ class Batch:
 
 
 def exclusion_reason(source: Source, item: Item) -> str:
+    if is_changelog(item.title, item.url, item.tags):
+        return "更新日志或版本说明"
     tags = {tag.casefold() for tag in item.tags}
     if source.require_tags and not tags:
         return "缺少分类"

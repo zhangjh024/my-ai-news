@@ -24,6 +24,20 @@ def listing(*slugs, nxt="", more=False, omit=False):
 
 
 class TestContinuity(TestCase):
+    def test_no_fetch_of_retired_ids_or_log_pagination_targets(self):
+        from dataclasses import replace
+        from my_ai_news.catalog import RETIRED_LOGS
+
+        client = Mock()
+        for sid in RETIRED_LOGS:
+            with self.subTest(sid=sid), self.assertRaisesRegex(CollectionError, "更新日志"):
+                collect(replace(SOURCE, id=sid), client)
+        client.get.assert_not_called()
+        client.get.return_value = listing("one", "two", nxt="/changelog/page/2")
+        with self.assertRaisesRegex(CollectionError, "更新日志"):
+            collect(SOURCE, client, ("old",))
+        client.get.assert_called_once_with(SOURCE.url)
+
     def test_numbered_event_pages_only_fetch_until_the_previous_listing(self):
         from my_ai_news.catalog import load
         from my_ai_news.readers import read_page

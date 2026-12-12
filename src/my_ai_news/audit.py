@@ -3,7 +3,7 @@
 import re
 from urllib.parse import quote
 
-from .catalog import Source
+from .catalog import Source, is_changelog
 from .http import Client, CollectionError
 from .items import Item, clean, exclusion_reason, select
 from .readers import feed_page
@@ -20,8 +20,13 @@ def check(client: Client, source: Source, phrase: str, *, whole_word: bool = Fal
     # Chinese text often adjoins an English product name without spaces.
     pattern = re.compile(r"(?<!\w)" + term + r"(?!\w)" if whole_word else term, re.ASCII)
     matches = []
+    logs = 0
 
     def inspect_entry(item: Item, description: str, body: str) -> None:
+        nonlocal logs
+        if is_changelog(item.title, item.url, item.tags):
+            logs += 1
+            return
         reason = exclusion_reason(source, item)
         if not reason:
             return
@@ -37,7 +42,7 @@ def check(client: Client, source: Source, phrase: str, *, whole_word: bool = Fal
     batch = select(source, page.items)
     mode = "按完整英文词匹配。" if whole_word else ""
     lines = [f"# {_safe(source.label)} 分类筛选复核", "",
-             f"当前订阅页共 {batch.scanned} 条，按分类筛掉 {batch.filtered} 条，"
+             f"范围内的订阅条目共 {batch.scanned - logs} 条，按分类筛掉 {batch.filtered - logs} 条，"
              f"其中 {len(matches)} 条提到「{_safe(phrase)}」。",
              mode + "仅检查订阅自带的文字，按标题、摘录、其余文字的顺序标记首个匹配位置。"
              "相关性需看原文确认，结果不进入日报。", "", *matches]

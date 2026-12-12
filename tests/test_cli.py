@@ -34,6 +34,7 @@ class TestCLI(TestCase):
         self.client.get.return_value = b"""<feed>
             <link rel="next" href="/page2"/>
             <entry><title>Kept Gemini</title><link href="/ok"/><category term="ai"/></entry>
+            <entry><title>Gemini Release Notes</title><link href="/omitted"/></entry>
             <entry><title>Gemini &amp; [News]</title><link href="/a(1)"/>
               <category term="AI"/><category term="promo"/><summary>Gemini</summary></entry>
             <entry><title>Missing</title><link href="/b"/><summary>gemini</summary></entry>
@@ -53,8 +54,27 @@ class TestCLI(TestCase):
         self.assertIn("命中排除分类 · AI、promo · 标题", output)
         self.assertIn("缺少分类 · 无分类 · 摘录", output)
         self.assertIn("未命中指定分类 · Web · 订阅其余文字", output)
-        for text in ["Kept", "private", "Ignore"]:
+        for text in ["Kept", "private", "Ignore", "omitted"]:
             self.assertNotIn(text, output)
+
+    def test_news_feed_skips_release_notes_but_keeps_standalone_launch_articles(self):
+        self.client.get.return_value = """<feed>
+            <entry><title>Introducing Tool 2.0</title><link href="/blog/tool-2"/></entry>
+            <entry><title>Tool Release Notes</title><link href="/blog/v2"/></entry>
+            <entry><title>Major launch</title><link href="/changelog/launch"/></entry>
+            <entry><title>Extra</title><link href="/more"/><category term="Change Log"/></entry>
+            <entry><title>更新日志</title><link href="/notice"/></entry>
+            <entry><title>Model releases</title><link href="/models/releases/"/></entry>
+            </feed>""".encode()
+        code, output, error = self.call("collect", "--source", SOURCE.id)
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("保留 2", output)
+        self.client.get.assert_called_once_with(SOURCE.feed)
+        for text in (output, self.call("report")[1]):
+            self.assertIn("Introducing Tool 2.0", text)
+            for excluded in ("Release Notes", "Major launch", "Extra", "更新日志"):
+                self.assertNotIn(excluded, text)
+        self.assertIn("Model releases", output)
 
     def test_thread_reads_a_single_page_without_a_database_or_submitted_urls(self):
         from test_discussions import thread_page

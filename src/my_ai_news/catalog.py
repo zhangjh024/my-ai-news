@@ -22,9 +22,9 @@ _LOG_NAME = re.compile(r"(?<![a-z])(?:change[\s_-]*logs?|release[\s_-]+notes?)(?
                        r"|更新日志|变更日志|版本说明|发布说明", re.I)
 
 
-def is_changelog(title: str, url: str) -> bool:
+def is_changelog(title: str, url: str, tags=()) -> bool:
     """Explicit labels and log routes only. A version number is not a log."""
-    if _LOG_NAME.search(title):
+    if _LOG_NAME.search(title) or any(_LOG_NAME.fullmatch(tag.strip()) for tag in tags):
         return True
     parts = urlsplit(url)
     path = unquote(parts.path).casefold().strip("/")
@@ -33,8 +33,9 @@ def is_changelog(title: str, url: str) -> bool:
         return False
     if parts.hostname == "api-docs.deepseek.com" and path in ("updates", "zh-cn/updates"):
         return True
-    return any(_LOG_NAME.fullmatch(segment) for segment in path.split("/")) or bool(
-        _LOG_NAME.search(path.split("/")[-1]))
+    segments = path.split("/")
+    return any(_LOG_NAME.fullmatch(segment) for segment in segments) or bool(
+        _LOG_NAME.search(segments[-1]))
 
 
 @dataclass(frozen=True)

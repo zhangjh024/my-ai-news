@@ -5,7 +5,7 @@ from urllib.parse import urljoin, urlsplit
 
 from lxml import etree
 
-from .catalog import Source
+from .catalog import RETIRED_LOGS, Source, is_changelog
 from .http import Client, CollectionError, Restricted
 from .items import Batch, canonical, select
 from .readers import expanded_articles, mintlify_versions, prompt_dates, prompt_models, read_page
@@ -31,6 +31,8 @@ def _older_keys(items, previous) -> frozenset[str]:
 
 def collect(source: Source, client: Client, previous: tuple[str, ...] = (),
             *, max_pages: int = 5) -> Snapshot:
+    if source.id in RETIRED_LOGS or is_changelog(source.name, source.url):
+        raise CollectionError("官网不收更新日志和版本说明")
     if source.channels:
         return _channels(source, client, previous, max_pages)
     if source.rule == "prompts":
@@ -49,6 +51,8 @@ def collect(source: Source, client: Client, previous: tuple[str, ...] = (),
     for number in range(1, max_pages + 1):
         if urlsplit(url).netloc != origin or urlsplit(url).scheme != "https":
             raise CollectionError("下一页超出原站范围，已停止")
+        if is_changelog("", url):
+            raise CollectionError("请求地址指向更新日志或版本说明，已停止")
         if canonical(url) in visited:
             raise CollectionError("翻页循环，未确认连续性")
         visited.add(canonical(url))
