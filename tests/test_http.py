@@ -2,7 +2,7 @@ import gzip
 from io import BytesIO
 import ssl
 from unittest import TestCase
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 from urllib.error import HTTPError, URLError
 
 from my_ai_news.http import Client, CollectionError, Restricted
@@ -12,6 +12,66 @@ URL = "https://example.org/news"
 
 def error(status, body=b"", **headers):
     return HTTPError(URL, status, "Error", headers, BytesIO(body))
+
+
+class TestBrowserAccess(TestCase):
+    def setUp(self):
+        api = MagicMock(Error=TimeoutError)
+        self.enterContext(patch.dict("sys.modules", {"playwright.sync_api": api}))
+        pw = api.sync_playwright.return_value.__enter__.return_value
+        self.browser = pw.chromium.launch.return_value
+        page = self.page = self.browser.new_page.return_value
+        page.url = URL
+        page.goto.return_value = Mock(ok=True, status=200, headers={})
+        page.content.return_value = "<main>Public</main>"
+        page.locator.return_value.count.return_value = 0
+        self.wait = page.locator.return_value.first.wait_for
+        self.client = Client(browser=True, pause=0)
+        self.client._open = Mock(side_effect=AssertionError)
+
+    def test_delayed_access_stop_blocks_later_requests_even_with_rows_present(self):
+        for status, headers in ((429, {}), (401, {}), (200, {"Retry-After": "60"})):
+            with self.subTest(status=status):
+                def receive(**kwargs):
+                    response = Mock(status=status, url=URL, headers=headers)
+                    response.request.resource_type = "fetch"
+                    self.page.on.call_args.args[1](response)
+                    other = Mock()
+                    other.request.method = "GET"
+                    self.page.route.call_args.args[1](other)
+                    other.abort.assert_called_once()
+
+                self.wait.side_effect = receive
+                client = Client(browser=True)
+                with self.assertRaises(Restricted):
+                    client.get(URL, wait_for="table")
+                with self.assertRaisesRegex(Restricted, "同域名"):
+                    client.get(URL + "/next")
+        self.assertEqual(self.browser.close.call_count, 3)
+
+    def test_delayed_prompt_is_not_a_transient_timeout(self):
+        def late_prompt(**kwargs):
+            self.page.content.return_value = "<title>Sign in</title>"
+            raise TimeoutError
+
+        self.page.locator.return_value.scroll_into_view_if_needed.side_effect = late_prompt
+        with self.assertRaises(Restricted):
+            self.client.get(URL, section="latest")
+        with self.assertRaisesRegex(Restricted, "同域名"):
+            self.client.get(URL + "/next")
+
+    def test_external_or_image_errors_do_not_block_public_rows(self):
+        def load(**kwargs):
+            for kind, address in (("xhr", "https://other.example.org/"), ("image", URL + "/pic")):
+                response = Mock(status=403, url=address, headers={})
+                response.request.resource_type = kind
+                self.page.on.call_args.args[1](response)
+
+        self.wait.side_effect = load
+        self.assertIn(b"Public", self.client.get(URL, wait_for="table"))
+        self.wait.side_effect = TimeoutError
+        with self.assertRaisesRegex(CollectionError, "超时"):
+            self.client.get(URL, wait_for="table")
 
 
 class TestClient(TestCase):

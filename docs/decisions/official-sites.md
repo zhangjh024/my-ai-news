@@ -832,6 +832,12 @@
 - [AI 眼镜的电池续航](https://engineering.fb.com/2026/12/09/production-engineering/battery-life-engineering-for-ai-glasses/)讨论眼镜如何从软件侧省电，属于已排除的 Meta Tech Podcast。另 3 篇在标题之外提到 AI。[OHTTP](https://engineering.fb.com/2026/12/10/security/oblivious-http-ohttp-raising-the-bar-for-privacy-at-meta/)讲隐私保护，提到 AI 交互的资源开销。[Velox](https://engineering.fb.com/2026/12/07/open-source/meta-is-contributing-velox-to-the-linux-foundation/)讲把执行引擎交给 Linux 基金会，提到开发者使用 AI agent。[Cuttlefish](https://engineering.fb.com/2026/11/13/android/cuttlefish-on-mac/)讲在 Apple 芯片上运行 Android 虚拟设备，AI 眼镜是开发测试场景。
 - 这次样本中，按完整英文词查正文仍会带回背景提及，没能证明按关键词放宽分类能提高日报质量。保留现有筛选。
 
+## 2026-12-12 动态栏目加载途中遇到登录或限流
+
+- **怎么试的**：用本地响应在独立的 Chrome 里跑了 7 种情况。原来在等待列表时才出现登录页、跳转到登录页或收到限流，可能只报超时。模拟栏目请求返回 HTTP 429 后仍显示卡片，原来会算作成功。
+- **结果**：现在初始验证、延迟登录、登录跳转和两种限流都停止同域请求。正常加载成功，单纯没加载出来仍只报读取失败。用临时库再试限流后显示卡片，上次入库内容没变，也没有产生更新。同域再次采集未发请求，另一个域名照常建立基线。
+- **公开页复查**：用试跑库副本读 Google 科技创新栏目，动态区域显示 6 篇，整页筛选后 14 条，采集位置与上次一致，没有新增或修订。访问限制均为本地模拟。
+
 ## 待定
 
 - **Google Cloud 的开发者实践文章怎么筛**：可维持排除、取消排除，或只把含明确发布用语的条目列入复核。建议先单列复核。Looker 插件的正式发布夹在实践文章中，直接取消排除也会带回教程。仅验证过本次样本，暂不把关键词命中算作新增。

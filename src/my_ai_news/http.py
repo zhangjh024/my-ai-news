@@ -32,6 +32,7 @@ class _NoRedirect(HTTPRedirectHandler):
 
 
 _LIMIT = 12 * 1024 * 1024
+_STOP_STATUSES = (401, 403, 407, 429, 451)
 _GATE = re.compile((
     r"<title[^>]*>\s*(?:just a moment|access denied|attention required|"
     r"sign[ -]?in(?:\s|<)|log[ -]?in(?:\s|<)|security verification|verify you are human|captcha|"
@@ -170,7 +171,7 @@ class Client:
             except HTTPError as exc:
                 with exc:
                     status = exc.code
-                    if status in (401, 403, 407, 429, 451) or _backoff(exc.headers):
+                    if status in _STOP_STATUSES or _backoff(exc.headers):
                         raise Restricted(f"HTTP {status} 访问受限，已停止") from exc
                     if status in (301, 302, 303, 307, 308) and exc.headers.get("Location"):
                         if redirects >= 3:
@@ -200,22 +201,42 @@ def _render(url: str, host: str, section: str, timeout: float,
     except ImportError as exc:
         raise CollectionError("启用 --browser 需要额外安装 playwright 和 Chrome") from exc
 
+    stopped = None
+
     def readonly(route):
+        nonlocal stopped
         req = route.request
-        if req.method not in ("GET", "HEAD"):
+        if stopped or req.method not in ("GET", "HEAD"):
             return route.abort()
-        if req.is_navigation_request():
+        if req.is_navigation_request() or (
+                req.resource_type in ("fetch", "xhr") and urlsplit(req.url).hostname == host):
             try:
                 _check_url(req.url, host)
+            except Restricted as exc:
+                stopped = exc
+                return route.abort()
             except (CollectionError, ValueError):
                 return route.abort()
         return route.continue_()
 
+    def observe(response):
+        nonlocal stopped
+        # A listing can remain visible even when the request for its rows
+        # has been denied. Do not treat unrelated assets as listing requests.
+        if (not stopped and response.request.resource_type in ("document", "fetch", "xhr")
+                and urlsplit(response.url).hostname == host
+                and (response.status in _STOP_STATUSES or _backoff(response.headers))):
+            stopped = Restricted(f"浏览器收到 HTTP {response.status} 访问限制或暂缓提示，已停止")
+
     def check(page):
+        if stopped:
+            raise stopped
         _check_url(page.url, host)
         data = page.content().encode()
         if _GATE.search(data[:131072]) or page.locator("#challenge-form, input[type=password]").count():
             raise Restricted("浏览器遇到验证或登录提示，已停止")
+        if stopped:
+            raise stopped
         if len(data) > _LIMIT:
             raise CollectionError("页面超过读取上限")
         return data
@@ -223,21 +244,19 @@ def _render(url: str, host: str, section: str, timeout: float,
     try:
         with sync_playwright() as pw:
             browser = pw.chromium.launch(channel="chrome", headless=True)
+            page = None
             try:
                 page = browser.new_page(accept_downloads=False, service_workers="block")
                 page.set_default_timeout(timeout * 1000)
                 page.route("**/*", readonly)
+                page.on("response", observe)
                 response = page.goto(url, wait_until="domcontentloaded" if section or wait_for else "load")
                 if not response or not response.ok:
                     raise Restricted("浏览器未能打开公开页面，已停止")
                 _check_response(response.status, response.headers)
                 check(page)
                 if wait_for:
-                    try:
-                        page.locator(wait_for).first.wait_for(state="visible")
-                    except Error:
-                        check(page)
-                        raise
+                    page.locator(wait_for).first.wait_for(state="visible")
                     return check(page)
                 if section:
                     feed = page.locator(section)
@@ -260,13 +279,17 @@ def _render(url: str, host: str, section: str, timeout: float,
                     if more.count() != 1 or not more.is_visible():
                         break
                     before = rows.count()
+                    check(page)
                     more.click()
-                    try:
-                        rows.nth(before).wait_for(state="attached")
-                    except Error:
-                        check(page)
-                        raise
+                    rows.nth(before).wait_for(state="attached")
                 return check(page)
+            except Error:
+                # A login prompt can replace the page while we wait for a row.
+                if stopped:
+                    raise stopped
+                if page is not None and page.url.startswith("https://"):
+                    check(page)
+                raise
             finally:
                 browser.close()
     except Error as exc:
