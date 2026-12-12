@@ -458,13 +458,13 @@ company = "DeepSeek"
 name = "API 文档 · Change Log"
 url = "https://api-docs.deepseek.com/updates/"
 notes = "模型和 API 的具体变更。有中文版 /zh-cn/updates/，条目一致"
-rule = "html"
+rule = "anchored-log"
 [source.selectors]
-rows = "//article//h3[@id]"
+rows = "//article//h3"
 title = "text()"
 href = "a[@class=\"hash-link\"]/@href"
 date = "substring-after(preceding-sibling::h2[1]/@id, \"date-\")"
-summary = "following-sibling::*[1][self::p]"
+summary = "following-sibling::*[1][self::p or self::ul or self::ol]"
 
 [[source]]
 id = "meta-research"

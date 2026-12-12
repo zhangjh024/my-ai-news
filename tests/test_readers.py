@@ -117,6 +117,26 @@ class TestFeed(TestCase):
 
 
 class TestPublicLists(TestCase):
+    def test_log_keeps_sibling_bullets_and_stops_at_the_next_date_or_section(self):
+        from my_ai_news.catalog import load
+        source = next(s for s in load() if s.id == "deepseek-changelog")
+        data = b"""<article><h2 id="date-2026-05-12">Date: 2026-05-12</h2>
+            <h3 id="a">First<a class="hash-link" href="#a"></a></h3>
+            <ul><li>First note</li></ul><p>Extra</p>
+            <h3 id="b">Second<a class="hash-link" href="#b"></a></h3>
+            <p>Other note</p><h2 id="date-2026-05-11">Earlier</h2><p>Other date</p></article>"""
+        first, second = read_page(source, data).items
+        self.assertEqual((first.published, second.published), ("2026-05-12", "2026-05-12"))
+        self.assertEqual(first.summary, "First note")
+        changed, same = read_page(source, data.replace(b"Extra", b"Correction")
+                                          .replace(b"Other date", b"Different date")).items
+        self.assertNotEqual(first.fingerprint, changed.fingerprint)
+        self.assertEqual(second.fingerprint, same.fingerprint)
+        for bad in (data.replace(b"id=\"a\"", b""), data.replace(b"#a", b"#c"),
+                    data.replace(b"<p>Other note</p>", b"")):
+            with self.assertRaises(CollectionError):
+                read_page(source, bad)
+
     def test_grok_anchored_notes_keep_lists_and_stop_before_the_next_heading(self):
         from my_ai_news.catalog import load
         source = next(s for s in load() if s.id == "grok-api")

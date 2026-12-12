@@ -446,8 +446,12 @@ def _listing(source: Source, data: bytes) -> Page:
                 raise CollectionError("更新小节锚点缺失、重复或与标题不一致")
             anchors.add(link)
             blocks = [title]
-            for node in row.getparent().itersiblings():
-                if node.tag == row.tag or node.xpath(".//h3"):
+            # Some sites wrap just the heading in a span. Stop before
+            # the next section or a new date, including wrapped headings.
+            parent = row.getparent()
+            start = parent if parent.tag == "span" and len(parent) == 1 else row
+            for node in start.itersiblings():
+                if node.tag in ("h1", "h2", "h3") or node.xpath(".//h1 | .//h2 | .//h3"):
                     break
                 if isinstance(node.tag, str) and node.tag not in ("script", "style"):
                     if part := text(node):
