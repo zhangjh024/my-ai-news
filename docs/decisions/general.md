@@ -36,4 +36,12 @@
 - **为什么**：讨论时关心的是"某个问题别人怎么做"，按项目的那份要翻好几节才能拼出答案。
 - **没选的**：并进 `similar-projects.md`。
 
+## 2026-12-12 跨平台对照聚合新闻和官网原文
+
+- **怎么试的**：14:50 UTC 读取 [Techmeme](https://www.techmeme.com/) 的 Top News，限于当时的 15 组、24 条标题。把标题和同组相关链接分别与当天的官网试跑库核对。没有跟随报道、登录或社交网站链接。
+- **结果**：标题地址逐字相同的官网原文有 2 篇，按官网程序处理末尾斜杠后有 3 篇，检查同组相关链接后共有 4 篇。用当天读到的官网页面逐一核过规范地址。这是一次页面截面，不能代表全天覆盖率。
+- **分组**：OpenAI 的一组里既有[发布公告](https://openai.com/index/introducing-gpt-6-3-astra/)，也有[系统卡](https://deploymentsafety.openai.com/gpt-6-3-astra)。Anthropic 的一组同时指向[能力加速研究](https://www.anthropic.com/research/acceleration-in-ai-capabilities)和[风险评估更新](https://www.anthropic.com/news/risk-report-updates)。研究文章在两个官网栏目出现，指向同一篇原文。
+
 ## 待定
+
+- 聚合新闻与官网同时出现时，可以每个新闻组只保留一条，也可以先按相同的原文地址去重、另列同组的其他内容。建议后者，避免把产品公告和单独的评估报告合并掉。不同域名或不同路径只凭相似标题不自动合并。
