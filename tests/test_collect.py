@@ -31,8 +31,8 @@ class TestContinuity(TestCase):
             cards = "".join(f"""<article class="release-entry" id="{name}-{v}">
                 <h3 class="rn-headline">{v}</h3><p>Intro</p><ul><li>Changes</li></ul></article>"""
                             for v in versions)
-            return f"""<button role="tab" id="tab-{name}" aria-controls="{name}">{name}</button>
-                <div role="tabpanel" id="{name}" aria-labelledby="tab-{name}">
+            return f"""<button role="tab" id="tab-{name}" aria-controls="panel-{name}">{name}</button>
+                <div role="tabpanel" id="panel-{name}" aria-labelledby="tab-{name}"><h2>{name}</h2>
                 <article class="release-entry" id="{name}-launch" data-release-key="launch">
                 <h3 class="rn-headline">Model</h3><p>Available</p></article>{cards}</div>""".encode()
 
@@ -45,8 +45,13 @@ class TestContinuity(TestCase):
         legacy = tuple(i.key for i in initial.batch.items)
         self.assertEqual(collect(source, client, legacy).anchors, initial.anchors)
         client.get.return_value = panel("two", 8, 7, 6) + one
-        self.assertEqual(len(collect(source, client, initial.anchors).batch.items), 6)
+        updated = collect(source, client, initial.anchors)
+        self.assertEqual(len(updated.batch.items), 6)
+        self.assertEqual([i for i in initial.batch.items if i.uid],
+                         [i for i in updated.batch.items if i.uid])
         for broken in (one, one + panel("two", 8, 7), one + panel("two"), one + panel("two", 9, 8),
+                       one + two.replace(b"Available", b"Changed"),
+                       one + two.replace(b"<p>Available", b"<time>May 1, 2026</time><p>Available"),
                        one + two.replace(b'id="two-7"', b''), one + two.replace(b'two-6', b'two-7'),
                        one + two.replace(b'aria-labelledby="tab-two"', b'aria-labelledby="wrong"')):
             client.get.return_value = broken

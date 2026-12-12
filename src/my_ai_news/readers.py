@@ -453,6 +453,7 @@ def _listing(source: Source, data: bytes) -> Page:
     items = []
     extra = []
     anchors = set()
+    shared = {}
     rows = document.xpath(selectors.rows)
     for row in rows:
         title = first(row, selectors.title)
@@ -470,7 +471,14 @@ def _listing(source: Source, data: bytes) -> Page:
             parts = [text(node) for node in row.xpath(selectors.details)]
             if not summary or not parts or not all(parts):
                 raise CollectionError("更新卡片缺少摘要或变更明细")
-            fields = [title, sorted(set(tags)), summary, parts]
+            labels = sorted(set(tags))
+            if selectors.tabs and uid:
+                # A model announcement has one release ID across different
+                # products. Its text must agree before we combine listings.
+                content = title, summary, parts
+                if shared.setdefault(uid, content) != content:
+                    raise CollectionError("同一发布标识的标题或说明不一致")
+            fields = [title, labels, summary, parts]
             digest = sha256(json.dumps(fields, ensure_ascii=False).encode()).hexdigest()
         if source.rule == "anchored-log":
             if not row.get("id") or link != "#" + row.get("id") or link in anchors:

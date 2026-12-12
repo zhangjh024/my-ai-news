@@ -140,6 +140,11 @@ def select(source: Source, entries: list[Item], note: str = "") -> Batch:
         if (source.require_tags and not tags) or (keep and not keep & tags) or skip & tags:
             filtered += 1
             continue
-        unique.setdefault(item.key, item)
+        prior = unique.setdefault(item.key, item)
+        if prior is not item and item.uid and source.selectors and source.selectors.tabs:
+            if item.published != prior.published:
+                raise CollectionError("同一发布标识的日期不一致")
+            # Use a stable, actually listed card irrespective of tab order.
+            unique[item.key] = min(prior, item, key=lambda i: (i.tags, i.link))
     return Batch(list(unique.values()), len(entries), filtered,
                  len(entries) - filtered - len(unique), note)
