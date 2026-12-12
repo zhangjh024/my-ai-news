@@ -20,7 +20,7 @@ class TestCLI(TestCase):
 
     def call(self, cmd, *args):
         out, err = StringIO(), StringIO()
-        target = [] if cmd in ("audit", "thread") else ["--data-dir", self.directory]
+        target = [] if cmd in ("audit", "thread", "models") else ["--data-dir", self.directory]
         with patch("sys.argv", ["news", cmd, *target, *args]), \
                 redirect_stdout(out), redirect_stderr(err):
             try:
@@ -68,6 +68,18 @@ class TestCLI(TestCase):
         self.assertEqual((code, error), (0, ""))
         self.client.get.assert_called_once_with("https://news.ycombinator.com/item?id=7")
         self.assertIn("本页读到 1 条评论正文", output)
+
+    def test_model_sample_does_not_need_a_catalog_or_database(self):
+        from test_models import home, detail
+        self.client.get.side_effect = [home(), detail("Lab/App"), detail("Lab/Small", "quantized"),
+                                       detail("Lab/Extension", "adapter")]
+        with patch("my_ai_news.catalog.load", side_effect=AssertionError), \
+                patch("my_ai_news.state.database", side_effect=AssertionError):
+            code, output, error = self.call("models")
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("抽查 3 项", output)
+        self.assertEqual(output.count("## "), 2)
+        self.assertEqual(self.client.get.call_count, 4)
 
     def test_audit_rejects_bad_scope_and_broken_feeds(self):
         for key, code in [("typo", 2), (SOURCE.id, 1)]:

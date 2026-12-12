@@ -156,6 +156,8 @@ def main() -> int:
     discussions.add_argument("--data-dir", type=Path, help="已有官网采集库所在目录")
     thread = commands.add_parser("thread", help="只读核对一个 Hacker News 主帖及本页评论中的 GitHub 链接")
     thread.add_argument("--id", required=True, type=int, help="主帖编号")
+    models = commands.add_parser("models", help="只读抽查 Hugging Face 热门模型的量化关系")
+    models.add_argument("--rank", type=int, action="append", help="首页名次，可重复指定，最多三项，默认前三")
     papers = commands.add_parser("papers", help="单独核对 Hugging Face 每日论文榜")
     papers.add_argument("--data-dir", type=Path, help="本地状态目录")
     paper_mode = papers.add_mutually_exclusive_group()
@@ -197,6 +199,11 @@ def main() -> int:
                       help="按标注的发布日期回看本地记录，不登记出报")
     args = parser.parse_args()
     try:
+        if args.command == "models":
+            from .http import Client
+            from .models import check
+            print(check(Client(), args.rank or [1, 2, 3]), end="")
+            return 0
         if args.command == "thread":
             from .discussions import thread_links
             from .http import Client
