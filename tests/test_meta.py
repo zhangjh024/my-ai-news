@@ -59,6 +59,23 @@ class TestMeta(TestCase):
         with self.assertRaises(CollectionError):
             read_page(source, cards(visible, [older]))
 
+    def test_blog_accepts_archive_links_only_when_visible_and_matching(self):
+        source = Source("b", "Lab", "Blog", "https://example.org/", rule="meta-blog")
+        article = {"collection": "blog", "cms_id": "a", "title": "Older note",
+                   "slug": "old", "categories": ["Tools"], "creation_time": 86400}
+        url = "https://ai.meta.com/blog/old/"
+        visible = f'<main><a data-post-card-slot href="{url}"><span>Older note</span></a></main>'
+        page = read_page(source, cards(visible, [article]))
+        item, = page.items
+        self.assertEqual((item.url, item.title), (url, "Older note"))
+        self.assertTrue(item.review)
+        self.assertEqual(item.published, "")
+        self.assertIn("待核对", page.note)
+        for bad in (visible.replace("old/", "wrong/"), visible.replace("Older note", "Other"),
+                    visible.replace("ai.meta.com", "other.example"), visible.replace(url, "")):
+            with self.subTest(bad=bad), self.assertRaises(CollectionError):
+                read_page(source, cards(bad, [article]))
+
     def test_pins_and_topics_can_be_reused_in_expanded_listing(self):
         source = Source("a", "Lab", "News", "https://example.org/", rule="meta-research")
         first = {"id": "one", "title": "Pinned", "cardHref": "/one", "publishedAt": "2026-01-01",

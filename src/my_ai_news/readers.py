@@ -305,18 +305,41 @@ def _meta_blog(source: Source, data: bytes) -> Page:
     document = html.fromstring(data.decode("utf-8"))
     posts = next((group for group in next_data(document, "posts")
                   if isinstance(group, list) and group and group[0].get("collection") == "blog"), [])
+    # Some archive cards point to the older blog. A slug by itself is not a URL.
+    archive = {}
+    for card in document.xpath('//main//a[@data-post-card-slot]'):
+        href = card.get("href", "")
+        if not href:
+            raise CollectionError("开发者博客的文章卡片缺少链接")
+        match = re.fullmatch(r"https://ai\.meta\.com/blog/([\w-]+)/?", href)
+        if match:
+            archive[match[1]] = (href, {text(e) for e in card.xpath(".//span")})
     items = []
-    skipped = 0
+    skipped = reviews = 0
     for post in posts:
-        if not post.get("portal_href"):
+        if post.get("portal_href"):
+            url = urljoin(source.url, post["portal_href"])
+            when = datetime.fromtimestamp(post["creation_time"], timezone.utc).date().isoformat()
+        elif post.get("slug") in archive:
+            url, labels = archive[post["slug"]]
+            if clean(post["title"]) not in labels:
+                raise CollectionError("旧博客卡片与目录标题不一致")
+            when = ""
+            reviews += 1
+        else:
             skipped += 1
             continue
-        when = datetime.fromtimestamp(post["creation_time"], timezone.utc).date().isoformat()
-        items.append(Item(clean(post["title"]), urljoin(source.url, post["portal_href"]), when,
-                          snippet(post.get("description")), tuple(post["categories"]), post["cms_id"]))
-    _check_cards(source, document, items, '//main//a[starts-with(@href,"/resources/blog/")]/@href')
+        items.append(Item(clean(post["title"]), url, when, snippet(post.get("description")),
+                          tuple(post["categories"]), str(post["cms_id"]), review=not when))
+    _check_cards(source, document, items,
+                 '//main//a[@data-post-card-slot or starts-with(@href,"/resources/blog/")]/@href')
     items.sort(key=lambda i: i.published, reverse=True)
-    return Page(items, note=f"列表另有 {skipped} 条未给出原文链接，未采集" if skipped else "")
+    notes = []
+    if skipped:
+        notes.append(f"另有 {skipped} 条在当前页面未找到原文链接，未采集")
+    if reviews:
+        notes.append(f"旧博客卡片 {reviews} 条，首次出现只列为待核对")
+    return Page(items, note="；".join(notes))
 
 
 def _check_cards(source, document, items, selector):
