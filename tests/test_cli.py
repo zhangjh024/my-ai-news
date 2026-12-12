@@ -54,3 +54,25 @@ class TestCLI(TestCase):
         self.assertNotIn("[new]", self.call("report")[1])
         self.assertEqual(self.call("report", "--save")[1], path)
         self.assertEqual(self.client.get.call_count, 4)
+
+    def test_publication_day_is_a_read_only_query(self):
+        base = feed("base")
+        data = feed("both", "month", "edited", "base")
+        for key, when in [(b"both", b"<date>2026-01-03T01:00:00+02:00</date>"),
+                          (b"month", b"<date>2026-01</date>"),
+                          (b"edited", b"<updated>2026-01-02</updated>")]:
+            data = data.replace(key + b"</title>", key + b"</title>" + when)
+        self.client.get.side_effect = [base, base, data, data]
+        self.call("collect")
+        self.call("collect")
+        preview = self.call("report")[1]
+        code, day, _ = self.call("report", "--published-on", "2026-01-02")
+        self.assertEqual(code, 0)
+        self.assertEqual(day.count("[both]"), 1)
+        self.assertIn("News · Blog", day)
+        self.assertNotIn("[month]", day)
+        self.assertNotIn("[edited]", day)
+        self.assertEqual(self.call("report", "--published-on", "2026-02-30")[0], 2)
+        self.assertEqual(self.call("report", "--published-on", "2026-01-02", "--save")[0], 2)
+        self.assertEqual(preview, self.call("report")[1])
+        self.assertFalse((Path(self.directory) / "reports").exists())

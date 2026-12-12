@@ -1,5 +1,5 @@
 import argparse
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 import sqlite3
 import sys
@@ -9,7 +9,7 @@ from . import catalog
 
 def run_collection(entries, args, parser):
     from .http import Client
-    from .report import render, save
+    from .report import published_on, render, save
     from .schedule import due
     from .state import DEFAULT_DIR, database, update
 
@@ -17,7 +17,9 @@ def run_collection(entries, args, parser):
     if args.command == "report":
         with database(directory) as db:
             now = datetime.now().astimezone()
-            if args.save:
+            if args.published_on:
+                print(published_on(db, entries, args.published_on), end="")
+            elif args.save:
                 if not db.execute("SELECT 1 FROM runs LIMIT 1").fetchone():
                     parser.error("尚无采集记录，先运行 ./news collect")
                 print(save(db, entries, directory, now))
@@ -78,7 +80,10 @@ def main() -> int:
                              help="用临时 Chrome 会话加载配置的动态栏目，需要安装 playwright")
     report = commands.add_parser("report", help="预览尚未出报的消息")
     report.add_argument("--data-dir", type=Path, help="与采集命令使用同一个目录")
-    report.add_argument("--save", action="store_true", help="保存并登记当天日报，同一天只出一次")
+    mode = report.add_mutually_exclusive_group()
+    mode.add_argument("--save", action="store_true", help="保存并登记当天日报，同一天只出一次")
+    mode.add_argument("--published-on", type=date.fromisoformat, metavar="YYYY-MM-DD",
+                      help="按标注的发布日期回看本地记录，不登记出报")
     args = parser.parse_args()
     try:
         entries = catalog.load()

@@ -1,7 +1,7 @@
 """Local, atomic digests. A preview never consumes a change."""
 
 from collections import defaultdict
-from datetime import datetime
+from datetime import date, datetime
 from html import escape
 import json
 import os
@@ -29,6 +29,40 @@ def _story(item: dict, labels: list[str], previous: dict | None = None) -> list[
     if item["summary"] and item["summary"] != item["title"]:
         lines.append("  - " + _safe(item["summary"]))
     return lines
+
+
+def published_on(db: sqlite3.Connection, sources: list[Source], day: date) -> str:
+    """Inspect the current archive without creating a delivery checkpoint."""
+    selected = day.isoformat()
+    rows = db.execute("""
+        SELECT link, source, item FROM entries
+        WHERE substr(json_extract(item,'$.published'),1,10)=?
+          AND NOT json_extract(item,'$.review')
+        ORDER BY json_extract(item,'$.published') DESC, source, rowid
+    """, (selected,))
+    catalog = {s.id: s for s in sources}
+    stories = {}
+    for row in rows:
+        _, bylines = stories.setdefault(row["link"], (row["item"], []))
+        bylines.append(row["source"])
+    companies = defaultdict(list)
+    for payload, bylines in stories.values():
+        first = catalog.get(bylines[0])
+        labels = []
+        for sid in dict.fromkeys(bylines):
+            source = catalog.get(sid)
+            if source and first and source.company == first.company:
+                labels.append(source.name)
+            else:
+                labels.append(source.label if source else sid)
+        companies[first.company if first else "其他"].extend(_story(json.loads(payload), labels))
+    lines = [f"# AI 官网发布回看 · {selected}", "",
+             f"本地记录中有 **{len(stories)}** 条标注了这一天的发布日期。"
+             "按当前库回看，不能代表当天实际收到的消息或全部发布。",
+             "", "带时区的发布时间按 UTC 取日。日期不完整、只有更新时间或待核对的内容不计入。"]
+    for company, stories_in_group in companies.items():
+        lines.extend(["", "## " + _safe(company), "", *stories_in_group])
+    return "\n".join(lines) + "\n"
 
 
 def _publication_dates(db):
