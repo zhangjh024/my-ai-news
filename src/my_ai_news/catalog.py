@@ -121,7 +121,7 @@ def load(path: Path = CONFIG) -> list[Source]:
             raise ValueError(f"不能同时启用和暂缓：{source.id}")
         if source.track_details and source.rule != "feed":
             raise ValueError(f"正文比对需要订阅：{source.id}")
-        if source.article_lead and (source.article_lead != "google-research" or
+        if source.article_lead and (source.article_lead not in ("google-research", "claude-articles") or
                                     source.rule != "feed" or
                                     urlsplit(source.feed).netloc != urlsplit(source.url).netloc):
             raise ValueError(f"文章导语需要同站的博客订阅：{source.id}")

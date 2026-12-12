@@ -124,6 +124,30 @@ def research_lead(item: Item, data: bytes) -> str:
     return "" if lead in (item.title, *item.tags) else _excerpt(lead)
 
 
+def claude_leads(source: Source, data: bytes) -> dict[tuple[str, str, str], str]:
+    """A featured article can appear twice. Ignore conflicting or incomplete cards."""
+    doc = html.fromstring(data.decode("utf-8"))
+    cards = {}
+    for link in doc.xpath("//main//a[@href][.//h3]"):
+        titles = link.xpath(".//h3")
+        dates = link.xpath(".//span[contains(@class,'__meta')]")
+        leads = link.xpath(".//p[contains(@class,'__excerpt')]")
+        if len(titles) != 1 or len(dates) != 1 or len(leads) != 1 or link.xpath(".//script|.//style"):
+            continue
+        try:
+            url = canonical(urljoin(source.url, link.get("href")))
+            if not url.startswith(source.url.rstrip("/") + "/"):
+                continue
+            day = date.fromisoformat(listing_date(text(dates[0]))).isoformat()
+        except (ValueError, CollectionError):
+            continue
+        title, lead = text(titles[0]), text(leads[0])
+        if lead and lead != title:
+            cards.setdefault(url, set()).add((title, day, lead))
+    return {(url, title, day): _excerpt(lead) for url, values in cards.items()
+            if len(values) == 1 for title, day, lead in values}
+
+
 def next_payload(document) -> str:
     """Decode public page data as JSON, never as JavaScript."""
     chunks = []

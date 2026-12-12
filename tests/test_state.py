@@ -100,6 +100,49 @@ class TestResearchLead(TestCase):
         self.assertEqual((resumed.status, resumed.new, resumed.revised), ("ok", 0, 0))
         self.client.get.assert_called_once_with(self.source.feed)
 
+    def test_claude_matches_new_articles_against_one_index_without_opening_details(self):
+        from datetime import date
+        from my_ai_news.report import published_on
+
+        def card(slug, lead, title=None, day="1"):
+            return f"""<a href="/blog/{slug}"><span class="resource__meta">Feb {day}, 2026</span>
+                <h3>{title or slug}</h3><p class="card__excerpt body">{lead}</p></a>"""
+
+        self.source = replace(self.source, article_lead="claude-articles")
+        self.read(self.articles())
+        self.client.get.assert_called_once_with(self.source.feed)
+        data = self.articles("one", "two", "other", "date", "ambiguous", "unsafe", "absent")
+        html = ("<main>" + card("two", "Second") + card("one", "First <em>lead</em>") * 2
+                + card("base", "Old") + card("other", "Wrong title", "renamed")
+                + card("date", "Wrong day", day="2") + card("ambiguous", "Conflicting")
+                + card("ambiguous", "Different") + card("unsafe", "Hidden<script>code</script>")
+                + card("elsewhere", "Wrong link", "absent") + "</main>").encode()
+        result = self.read(data, html)
+        self.assertEqual((result.new, result.status), (7, "ok"))
+        self.assertIn("5 篇", result.note)
+        self.assertEqual([c.args[0] for c in self.client.get.call_args_list], [self.source.feed, self.source.url])
+        again = self.read(data)
+        self.client.get.assert_called_once_with(self.source.feed)
+        self.assertEqual((again.new, again.revised), (0, 0))
+        report = published_on(self.db, [self.source], date(2026, 2, 1))
+        self.assertEqual(report.count("First lead"), 1)
+        self.assertIn("Second", report)
+        for text in ("Wrong", "Hidden", "Conflicting", "Different", "Old"):
+            self.assertNotIn(text, report)
+
+    def test_claude_missing_or_restricted_index_keeps_the_feed_and_does_not_retry(self):
+        self.source = replace(self.source, article_lead="claude-articles")
+        self.read(self.articles("previous"))
+        for number, (response, expected) in enumerate([
+            (CollectionError("timeout"), "ok"), (b"<main/>", "ok"),
+            (Restricted("blocked", host="example.org"), "partial"),
+        ]):
+            with self.subTest(expected=expected):
+                result = self.read(self.articles(f"one-{number}", f"two-{number}", "previous"), response)
+                self.assertEqual((result.status, result.new, self.client.get.call_count), (expected, 2, 2))
+                self.assertIn("2 篇", result.note)
+        self.assertEqual(self.db.execute("SELECT host FROM access_stops").fetchone()[0], "example.org")
+
 
 class TestState(TestCase):
     def setUp(self):

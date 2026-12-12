@@ -15,7 +15,7 @@ from .catalog import RETIRED_LOGS, Source, is_changelog
 from .collect import Snapshot, collect
 from .http import Client, CollectionError, Restricted
 from .items import Item
-from .readers import research_lead
+from .readers import claude_leads, research_lead
 
 DEFAULT_DIR = Path.home() / ".local" / "share" / "my-ai-news"
 
@@ -280,6 +280,7 @@ def _article_leads(db: sqlite3.Connection, source: Source, client: Client,
     batch = snapshot.batch
     items = batch.items.copy()
     fetched = missing = 0
+    cards = None
     stopped = None
     route = re.compile(re.escape(source.url.rstrip("/")) + r"/[a-z0-9-]+/?")
     for index, item in enumerate(items):
@@ -296,11 +297,17 @@ def _article_leads(db: sqlite3.Connection, source: Source, client: Client,
         if item.key in snapshot.baseline_keys:
             continue
         lead = ""
-        if (stopped is None and fetched < 3 and route.fullmatch(item.url)
+        if (stopped is None and route.fullmatch(item.url)
                 and re.fullmatch(r"\d{4}-\d{2}-\d{2}", item.published[:10])):
-            fetched += 1
             try:
-                lead = research_lead(item, client.get(item.url))
+                if source.article_lead == "claude-articles":
+                    if cards is None:
+                        cards = {}  # Even a failed index read is attempted only once.
+                        cards = claude_leads(source, client.get(source.url))
+                    lead = cards.get((item.link, item.title, item.published[:10]), "")
+                elif fetched < 3:
+                    fetched += 1
+                    lead = research_lead(item, client.get(item.url))
             except Restricted as exc:
                 stopped = exc
             except (CollectionError, ValueError, etree.LxmlError):

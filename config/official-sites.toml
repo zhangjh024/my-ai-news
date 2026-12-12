@@ -115,6 +115,7 @@ summary = "following-sibling::*[1][self::p or self::ul or self::ol] | following-
 [[source]]
 id = "claude-articles"
 rule = "feed"
+article_lead = "claude-articles"
 company = "Anthropic"
 name = "Articles"
 url = "https://claude.com/resources/articles"
