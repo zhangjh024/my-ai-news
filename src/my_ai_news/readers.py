@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import date, datetime, timezone
 from hashlib import sha256
@@ -50,7 +51,8 @@ def _section_day(source: Source, title: str, url: str) -> str:
         raise CollectionError("日志标题日期无效") from exc
 
 
-def _feed(source: Source, data: bytes) -> Page:
+def feed_page(source: Source, data: bytes, *,
+              inspect_entry: Callable[[Item, str, str], None] | None = None) -> Page:
     parser = etree.XMLParser(resolve_entities=False, load_dtd=False, no_network=True)
     try:
         root = etree.fromstring(data, parser)
@@ -84,7 +86,7 @@ def _feed(source: Source, data: bytes) -> Page:
         description = _plain_text(field("description") or field("summary"))
         summary = _excerpt(description)
         short = body = ""
-        if source.track_details or not summary or summary in title:
+        if inspect_entry or source.track_details or not summary or summary in title:
             body = entry.findtext("{*}encoded") or entry.findtext("{*}content") or ""
             if body.startswith("# "):
                 heading, _, rest = body.partition("\n")
@@ -103,6 +105,8 @@ def _feed(source: Source, data: bytes) -> Page:
             # Hash all visible release text but retain only the short excerpt.
             details = json.dumps([item.fingerprint, description, body], ensure_ascii=False)
             item = replace(item, content_hash=sha256(details.encode()).hexdigest())
+        if inspect_entry:
+            inspect_entry(item, description, body)
         items.append(item)
     nxt = root.find(".//{*}link[@rel='next']")
     note = "按订阅所列小节日期记录，网页另有的小节未计入" if source.dated_sections else ""
@@ -158,7 +162,7 @@ def mintlify_versions(source: Source, data: bytes):
 
 def read_page(source: Source, data: bytes) -> Page:
     if source.rule == "feed":
-        return _feed(source, data)
+        return feed_page(source, data)
     if source.rule == "anthropic":
         return _anthropic(source, data)
     if source.rule in ("html", "openai-signals", "cursor-blog", "anchored-log"):

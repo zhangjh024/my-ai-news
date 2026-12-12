@@ -36,6 +36,14 @@ trial="$(mktemp -d)"
 
 默认目录为 `~/.local/share/my-ai-news/`，包含 `news.sqlite3` 和 `reports/`。指定 `--data-dir` 时，采集和出报要使用同一路径。数据留在仓库外。
 
+## 复核分类筛选
+
+```sh
+./news audit --source google-workspace --contains Gemini
+```
+
+只读一个官网订阅的当前页，在被分类规则筛掉的条目中查找关键词。匹配不区分大小写，范围包括标题和订阅自带的文字。不会打开文章、翻页、写入采集库或改变日报。是否值得收仍需核对原文。
+
 ## 按时段运行
 
 ```sh

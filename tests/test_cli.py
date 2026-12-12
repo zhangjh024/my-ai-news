@@ -1,4 +1,5 @@
 from contextlib import redirect_stdout, redirect_stderr
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from io import StringIO
 from pathlib import Path
@@ -19,13 +20,53 @@ class TestCLI(TestCase):
 
     def call(self, cmd, *args):
         out, err = StringIO(), StringIO()
-        with patch("sys.argv", ["news", cmd, "--data-dir", self.directory, *args]), \
+        target = [] if cmd == "audit" else ["--data-dir", self.directory]
+        with patch("sys.argv", ["news", cmd, *target, *args]), \
                 redirect_stdout(out), redirect_stderr(err):
             try:
                 code = main()
             except SystemExit as exc:
                 code = exc.code
         return code, out.getvalue(), err.getvalue()
+
+    def test_audit_checks_only_filtered_entries_in_the_current_feed(self):
+        source = replace(SOURCE, include=("AI",), exclude=("Promo",), require_tags=True)
+        self.client.get.return_value = b"""<feed>
+            <link rel="next" href="/page2"/>
+            <entry><title>Kept Gemini</title><link href="/ok"/><category term="ai"/></entry>
+            <entry><title>Gemini &amp; [News]</title><link href="/a(1)"/>
+              <category term="AI"/><category term="promo"/><summary>Gemini</summary></entry>
+            <entry><title>Missing</title><link href="/b"/><summary>gemini</summary></entry>
+            <entry><title>Other</title><link href="/c"/><category term="Web"/>
+              <summary>Short</summary><content>private &lt;b&gt;GEMINI&lt;/b&gt;</content></entry>
+            <entry><title>Ignore</title><link href="/d"/>
+              <content>&lt;script&gt;Gemini&lt;/script&gt;</content></entry>
+            </feed>"""
+        with patch("my_ai_news.catalog.load", return_value=[source]), \
+                patch("my_ai_news.state.database") as database:
+            code, output, error = self.call("audit", "--source", source.id, "--contains", "Gemini")
+        self.assertEqual((code, error), (0, ""))
+        self.client.get.assert_called_once_with(source.feed)
+        database.assert_not_called()
+        self.assertIn("共 5 条，按分类筛掉 4 条，其中 3 条", output)
+        self.assertIn(r"Gemini &amp; \[News\]](https://example.org/a%281%29)", output)
+        self.assertIn("命中排除分类 · AI、promo · 标题", output)
+        self.assertIn("缺少分类 · 无分类 · 摘录", output)
+        self.assertIn("未命中指定分类 · Web · 订阅其余文字", output)
+        for text in ["Kept", "private", "Ignore"]:
+            self.assertNotIn(text, output)
+
+    def test_audit_rejects_bad_scope_and_broken_feeds(self):
+        for key, code in [("typo", 2), (SOURCE.id, 1)]:
+            self.assertEqual(self.call("audit", "--source", key, "--contains", "term")[0], code)
+        source = replace(SOURCE, exclude=("Ad",))
+        with patch("my_ai_news.catalog.load", return_value=[source]):
+            self.assertEqual(self.call("audit", "--source", source.id, "--contains", "  ")[0], 1)
+            self.client.get.assert_not_called()
+            self.client.get.return_value = feed("term")
+            code, output, error = self.call("audit", "--source", source.id, "--contains", "term")
+            self.assertEqual((code, output), (1, ""))
+            self.assertIn("全部分类缺失", error)
 
     def test_typo_cannot_trigger_full_collection(self):
         code, _, error = self.call("collect", "--source", SOURCE.id, "--source", "typo")

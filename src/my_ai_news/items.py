@@ -134,20 +134,28 @@ class Batch:
     note: str = ""
 
 
+def exclusion_reason(source: Source, item: Item) -> str:
+    tags = {tag.casefold() for tag in item.tags}
+    if source.require_tags and not tags:
+        return "缺少分类"
+    if any(tag.casefold() in tags for tag in source.exclude):
+        return "命中排除分类"
+    if source.include and not any(tag.casefold() in tags for tag in source.include):
+        return "未命中指定分类"
+    return ""
+
+
 def select(source: Source, entries: list[Item], note: str = "") -> Batch:
     if not entries:
         raise CollectionError("未解析到任何条目，请核对页面结构")
     if (source.require_tags or source.include or source.exclude) and not any(e.tags for e in entries):
         raise CollectionError("全部分类缺失，无法执行筛选")
-    keep = {tag.casefold() for tag in source.include}
-    skip = {tag.casefold() for tag in source.exclude}
     unique = {}
     filtered = 0
     for item in entries:
         if not item.title or not item.link:
             raise CollectionError("条目缺少标题或链接")
-        tags = {tag.casefold() for tag in item.tags}
-        if (source.require_tags and not tags) or (keep and not keep & tags) or skip & tags:
+        if exclusion_reason(source, item):
             filtered += 1
             continue
         prior = unique.setdefault(item.key, item)

@@ -680,6 +680,12 @@
 - **功能更新**：[Meet 实时翻译](https://workspaceupdates.googleblog.com/2026/12/faster-more-accurate-real-time-speech-translation-in-Google-Meet-with-Gemini-4-Live-Translate.html)标题明确写着 Gemini 4 Live Translate，产品标签只有 Google Meet。[Sheets 画布](https://workspaceupdates.googleblog.com/2026/12/sheets-canvas-is-now-available-in-28-additional-languages.html)在正文说明是由 Gemini 驱动的功能。[Meet 自动笔记和转录](https://workspaceupdates.googleblog.com/2026/12/take-notes-for-me-and-meeting-transcripts-in-Google-Meet-expand-to-25-languages.html)在适用条件里提到 Gemini，短摘录读不到。
 - **不能仅凭关键词放行**：[Drive 预览 HTML 文件](https://workspaceupdates.googleblog.com/2026/12/preview-html-files-natively-in-google-drive.html)的正文也提到 Gemini，但只是举例说明文件来源。直接把含有 Gemini 的文章全收会混入这样的条目和重复汇总。
 
+## 2026-12-12 只读复核分类筛选
+
+- **怎么试的**：运行 `./news audit --source google-workspace --contains Gemini`，只请求当前订阅页，把输出和上次逐条打开的原文地址核对。
+- **结果**：共 25 条，按分类筛掉 20 条。其中 7 条命中，原文地址逐条一致。按首次匹配位置分，标题 1 条、摘录 2 条、订阅其余文字 4 条。试跑前后采集库的文件摘要相同。
+- **范围**：复用采集的分类规则，只输出匹配条目的标题、链接和判断依据。没有改分类或把提及关键词的文章自动加入日报。
+
 ## 待定
 
 - Workspace 可以继续只看现有标签，也可以在标签之外单列标题或正文提到 Gemini 的候选。建议先只读核对这些候选，不自动加入日报。原规则会漏掉实际功能更新，出现关键词又不能保证对口。

@@ -144,6 +144,9 @@ def main() -> int:
     actions.add_argument("--check", action="store_true", help="检查清单与配置一致")
     status = commands.add_parser("status", help="只读查看各来源最近采集结果与发布日期覆盖")
     status.add_argument("--data-dir", type=Path, help="与采集命令使用同一个目录")
+    audit = commands.add_parser("audit", help="只读查找官网订阅中被分类规则筛掉的候选")
+    audit.add_argument("--source", required=True, help="一个使用分类筛选的官网订阅 ID")
+    audit.add_argument("--contains", required=True, help="在标题和订阅文字中查找，不区分大小写")
     wechat = commands.add_parser("wechat", help="只读核对一个公众号的公开订阅，不访问微信正文")
     wechat.add_argument("--account", required=True, help="公众号清单里的完整名称")
     discussions = commands.add_parser("discussions", help="核对 Hacker News 主帖引用的本地官网原文")
@@ -201,6 +204,14 @@ def main() -> int:
                        or (args.command == "report" and (args.restore or args.saved))
                        or (args.command == "discussions" and args.repositories))
         entries = [] if independent else catalog.load()
+        if args.command == "audit":
+            from .audit import check
+            from .http import Client
+            source = next((s for s in entries if s.id == args.source), None)
+            if not source:
+                parser.error(f"未知信源 {args.source}")
+            print(check(Client(), source, args.contains), end="")
+            return 0
         if args.command in ("collect", "report", "run", "status", "trending", "github-search", "papers",
                             "discussions"):
             return run_collection(entries, args, parser)
