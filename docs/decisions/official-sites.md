@@ -674,7 +674,15 @@
 - **扩大对照范围**：从安全栏目最早一天起，新闻总页过滤后有 136 条可对照。安全栏目 20 条中有 10 条原文地址相同，另有 1 条仅标题相同。再加上新闻中没有分类的条目，还能对上 1 个原文地址。仅看总页或只比较两边前 20 条都不够。
 - **同名文章**：逐一打开[安全栏目版本](https://openai.com/safety-alignment/how-we-detect-frontier-model-misalignment/)和[新闻版本](https://openai.com/index/how-we-detect-frontier-model-misalignment)，标题和标注日期 2026-10-29 相同，开头 6 个二级标题依次相同，但各自声明不同的规范地址，正文段落也有差别。计算栏目重合时按同名计入，日报没有把两条原文强行合并。
 
+## 2026-12-12 抽查 Google Workspace 被标签筛掉的更新
+
+- **怎么试的**：从已核过的 25 条订阅中按原规则保留 5 条，在剩下的 20 条里核对标题和订阅原文。7 条出现 Gemini，分别打开对应的官网文章，3 条是每周汇总。仅查标题能找到 1 条，连同短摘录也只能找到 3 条。
+- **功能更新**：[Meet 实时翻译](https://workspaceupdates.googleblog.com/2026/12/faster-more-accurate-real-time-speech-translation-in-Google-Meet-with-Gemini-4-Live-Translate.html)标题明确写着 Gemini 4 Live Translate，产品标签只有 Google Meet。[Sheets 画布](https://workspaceupdates.googleblog.com/2026/12/sheets-canvas-is-now-available-in-28-additional-languages.html)在正文说明是由 Gemini 驱动的功能。[Meet 自动笔记和转录](https://workspaceupdates.googleblog.com/2026/12/take-notes-for-me-and-meeting-transcripts-in-Google-Meet-expand-to-25-languages.html)在适用条件里提到 Gemini，短摘录读不到。
+- **不能仅凭关键词放行**：[Drive 预览 HTML 文件](https://workspaceupdates.googleblog.com/2026/12/preview-html-files-natively-in-google-drive.html)的正文也提到 Gemini，但只是举例说明文件来源。直接把含有 Gemini 的文章全收会混入这样的条目和重复汇总。
+
 ## 待定
+
+- Workspace 可以继续只看现有标签，也可以在标签之外单列标题或正文提到 Gemini 的候选。建议先只读核对这些候选，不自动加入日报。原规则会漏掉实际功能更新，出现关键词又不能保证对口。
 
 - 核对同一公司各栏目时，可分别只看最新一批，也可从较慢栏目的最早发布日期起对照另一栏目。建议保留目标栏目的样本量，在本机有记录时按日期补足对照范围。两边更新速度相差较大时，只取相同条数会低估重复程度。
 
