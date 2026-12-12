@@ -278,6 +278,45 @@ class TestState(TestCase):
             self.assertEqual(run(db, feed("c", "b"), OTHER).new, 0)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM entries WHERE link LIKE '%/c'").fetchone()[0], 2)
 
+    def test_later_baseline_does_not_swallow_a_fresh_article(self):
+        from datetime import datetime
+        from my_ai_news.report import render, save
+
+        def response(stamp):
+            return feed("shared", "base").replace(
+                b"</title>", f"</title><pubDate>{stamp}</pubDate>".encode(), 1
+            )
+
+        published = "2026-02-01T01:00:00Z"
+        second = "2026-02-01T02:00:00+00:00"
+        for left, right, reported, count in [
+            (published, "2026-02-01", False, 1), ("", published, False, 1),
+            (published, "2026-01-31T20:00:00-05:00", False, 1),
+            (published, "2026-02-01T01:30:00Z", False, 0), ("", "2026-02-01", False, 0),
+            (published, "2026-01-01", False, 0), (published, "2026-01", False, 0),
+            (NOW, "", False, 0), ("2026-02-01T03:00:00Z", "", False, 0),
+            (published, published, True, 0),
+        ]:
+            with self.subTest(left=left, right=right, reported=reported), TemporaryDirectory() as path, \
+                    database(Path(path)) as db:
+                client = Mock()
+                client.get.return_value = feed("base")
+                update(db, SOURCE, client, NOW)
+                client.get.return_value = response(right)
+                self.assertEqual(update(db, OTHER, client, second).new, 0)
+                if reported:
+                    save(db, [SOURCE, OTHER], Path(path), datetime.fromisoformat(second))
+                client.get.return_value = response(left)
+                self.assertEqual(update(db, SOURCE, client, second).new, count)
+                self.assertEqual(update(db, SOURCE, client, second).new, 0)
+                self.assertEqual(db.execute("SELECT count(*) FROM changes").fetchone()[0], count)
+                if count:
+                    text = render(db, [SOURCE, OTHER], datetime.fromisoformat(second))
+                    self.assertEqual(text.count("[shared]"), 1)
+                    self.assertIn("[shared]", text.split("## 首次接入预览")[0])
+                    self.assertIn(SOURCE.label, text)
+                    self.assertIn(OTHER.label, text)
+
     def test_reordered_papers_are_only_reviewed_the_first_time_they_surface(self):
         source = Source("papers", "Lab", "Papers", "https://example.org/pubs/",
                         rule="html", review_only=True,

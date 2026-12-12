@@ -2,6 +2,7 @@
 
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, replace
+from datetime import datetime
 import fcntl
 import json
 from pathlib import Path
@@ -156,9 +157,55 @@ class Result:
     preview: tuple[Item, ...] = ()
 
 
+def _already_known(db, source, item, last, now):
+    """A new listing's initial import must not mask another listing's actual update."""
+    matches = db.execute("SELECT source, first_seen, item FROM entries WHERE link=?",
+                         (item.story_id,)).fetchall()
+    if not matches:
+        return False
+    if item.review or any(row["source"] == source for row in matches):
+        return True
+    # Only reconsider undelivered baselines that arrived after the last
+    # successful check of this source. Keep history and earlier changes deduped.
+    for row in matches:
+        if not db.execute("""
+            SELECT 1 FROM runs WHERE source=? AND observed=? AND status='baseline'
+              AND id > ? AND id > (SELECT coalesce(max(through_run), 0) FROM reports)
+        """, (row["source"], row["first_seen"], last["id"])).fetchone():
+            return True
+    if db.execute("SELECT 1 FROM changes WHERE run>? AND link=? LIMIT 1",
+                  (last["id"], item.story_id)).fetchone():
+        return True
+    # Require an explicit, consistent publication time. A date without a
+    # timezone, a future announcement or an old article isn't enough.
+    published, dates = set(), set()
+    for entry in [item.published, *(json.loads(r["item"])["published"] for r in matches)]:
+        if not entry:
+            continue
+        if len(entry) in (4, 7, 10):
+            dates.add(entry)
+            continue
+        try:
+            stamp = datetime.fromisoformat(entry)
+        except ValueError:
+            return True
+        if not stamp.tzinfo:
+            return True
+        published.add(stamp)
+    if len(published) != 1:
+        return True
+    stamp, = published
+    start = datetime.fromisoformat(last["observed"])
+    observed = [datetime.fromisoformat(now), *(datetime.fromisoformat(r["first_seen"]) for r in matches)]
+    return not (start.tzinfo and all(t.tzinfo for t in observed)
+                and start < stamp <= min(observed)
+                and all(stamp.date().isoformat().startswith(day) for day in dates))
+
+
 def _save(db: sqlite3.Connection, run: int, config: Source, now: str,
-          snapshot: Snapshot, baseline: bool) -> Result:
+          snapshot: Snapshot, last: sqlite3.Row | None) -> Result:
     source = config.id
+    baseline = last is None
     counts = {"new": 0, "revised": 0, "review": 0}
     batch = snapshot.batch
     status = "partial" if snapshot.partial else "baseline" if baseline else "ok"
@@ -185,9 +232,7 @@ def _save(db: sqlite3.Connection, run: int, config: Source, now: str,
             if item.review:
                 kind = "review"
             # A later listing of the same original is another attribution, not another story.
-            known = not old and db.execute("SELECT 1 FROM entries WHERE link=? LIMIT 1",
-                                           (item.story_id,)).fetchone()
-            if not known:
+            if old or not _already_known(db, source, item, last, now):
                 db.execute("INSERT INTO changes VALUES (?, ?, ?, ?, ?, ?, ?)",
                            (run, source, item.key, kind, item.story_id, payload, old["item"] if old else None))
                 counts[kind] += 1
@@ -208,7 +253,7 @@ def _save(db: sqlite3.Connection, run: int, config: Source, now: str,
 
 def update(db: sqlite3.Connection, source: Source, client: Client, now: str) -> Result:
     last = db.execute("""
-        SELECT anchors FROM runs WHERE source=? AND status IN ('baseline', 'ok', 'partial')
+        SELECT id, observed, anchors FROM runs WHERE source=? AND status IN ('baseline', 'ok', 'partial')
         ORDER BY id DESC LIMIT 1
     """, (source.id,)).fetchone()
     previous = tuple(json.loads(last["anchors"])) if last else ()
@@ -219,7 +264,7 @@ def update(db: sqlite3.Connection, source: Source, client: Client, now: str) -> 
         snapshot = collect(source, client, previous)
         # No partial batch or progress marker survives a failed write.
         with db:
-            return _save(db, run, source, now, snapshot, last is None)
+            return _save(db, run, source, now, snapshot, last)
     except (CollectionError, ValueError, OverflowError) as exc:
         with db:
             db.execute("UPDATE runs SET status='error', note=? WHERE id=?", (str(exc), run))
