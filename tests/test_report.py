@@ -49,6 +49,48 @@ class TestDigest(TestCase):
         self.assertIn("[later]", next_day)
         self.assertNotIn("[new]", next_day)
 
+    def test_same_day_recovery_uses_saved_text_and_keeps_later_news(self):
+        run(self.db, feed("base"))
+        run(self.db, feed("new", "base"))
+        path = save(self.db, self.sources, self.path, TODAY)
+        first = path.read_bytes()
+        marker = tuple(self.db.execute("SELECT * FROM reports").fetchone())
+        run(self.db, feed("later", "new", "base"))
+        path.unlink()
+        path.parent.rmdir()
+        self.assertEqual(save(self.db, [], self.path, TODAY), path)
+        self.assertEqual(path.read_bytes(), first)
+        self.assertEqual(tuple(self.db.execute("SELECT * FROM reports").fetchone()), marker)
+        self.assertIn("[later]", render(self.db, self.sources, TOMORROW))
+        path.write_text("local annotation")
+        save(self.db, self.sources, self.path, TODAY)
+        self.assertEqual(path.read_text(), "local annotation")
+
+    def test_unregistered_file_is_never_overwritten_by_a_different_digest(self):
+        run(self.db, feed("base"))
+        path = self.path / "reports" / "2026-02-01.md"
+        path.parent.mkdir()
+        path.write_text("private")
+        with self.assertRaisesRegex(OSError, "已有"):
+            save(self.db, self.sources, self.path, TODAY)
+        self.assertEqual(path.read_text(), "private")
+        self.assertEqual(self.db.execute("SELECT count(*) FROM reports").fetchone()[0], 0)
+        # After interruption, an identical file can be registered without rewriting it.
+        path.write_text(render(self.db, self.sources, TODAY))
+        inode = path.stat().st_ino
+        self.assertEqual(save(self.db, self.sources, self.path, TODAY).stat().st_ino, inode)
+
+    def test_missing_legacy_digest_cannot_be_reconstructed_from_new_records(self):
+        run(self.db, feed("base"))
+        with self.db:
+            self.db.execute("INSERT INTO reports VALUES (?, ?, ?, ?)",
+                            ("2026-02-01", TODAY.isoformat(), 1, "reports/2026-02-01.md"))
+        run(self.db, feed("later", "base"))
+        with self.assertRaisesRegex(OSError, "没有.*副本"):
+            save(self.db, self.sources, self.path, TODAY)
+        self.assertFalse((self.path / "reports").exists())
+        self.assertIn("[later]", render(self.db, self.sources, TOMORROW))
+
     def test_original_link_once_and_latest_title(self):
         run(self.db, feed("a"))
         run(self.db, feed("b"), OTHER)
@@ -182,10 +224,11 @@ class TestDigest(TestCase):
     def test_never_advance_on_write_error(self):
         run(self.db, feed("a"))
         run(self.db, feed("b", "a"))
-        with patch("my_ai_news.report.os.replace", side_effect=OSError("disk full")):
+        with patch("my_ai_news.report.os.link", side_effect=OSError("disk full")):
             with self.assertRaises(OSError):
                 save(self.db, self.sources, self.path, TODAY)
         self.assertEqual(self.db.execute("SELECT count(*) FROM reports").fetchone()[0], 0)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM report_copies").fetchone()[0], 0)
         self.assertIn("[b]", render(self.db, self.sources, TOMORROW))
         self.assertFalse(list((self.path / "reports").iterdir()))
 

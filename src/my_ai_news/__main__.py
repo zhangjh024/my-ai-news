@@ -10,7 +10,7 @@ from .http import CollectionError
 
 def run_collection(entries, args, parser):
     from .http import Client
-    from .report import published_on, render, save, status
+    from .report import published_on, render, report_path, restore, save, status
     from .schedule import due
     from .state import DEFAULT_DIR, database, read_database, update
 
@@ -27,13 +27,16 @@ def run_collection(entries, args, parser):
             print(status(db, entries), end="")
         return 0
     if args.command == "report":
-        if args.save and not (directory / "news.sqlite3").is_file():
+        writing = args.save or args.restore is not None
+        if writing and not (directory / "news.sqlite3").is_file():
             parser.error(f"没有采集库，请核对数据目录：{directory}")
-        connection = database if args.save else read_database
+        connection = database if writing else read_database
         with connection(directory) as db:
             now = datetime.now().astimezone()
             if args.published_on:
                 print(published_on(db, entries, args.published_on), end="")
+            elif args.restore:
+                print(restore(db, directory, args.restore))
             elif args.save:
                 if not db.execute("SELECT 1 FROM runs LIMIT 1").fetchone():
                     parser.error("尚无采集记录，先运行 ./news collect")
@@ -56,6 +59,8 @@ def run_collection(entries, args, parser):
         if args.command == "run":
             started = datetime.now()
             selected, write_report, failures = due(db, selected, started, args.hour, args.interval)
+            if started.hour >= args.hour and not (directory / report_path(started.date())).is_file():
+                write_report = True
             for sid, note in failures.items():
                 print(f"{sid} 本时段仍有失败，未重试。{note}", file=sys.stderr, flush=True)
             failed = bool(failures)
@@ -106,11 +111,13 @@ def main() -> int:
     report.add_argument("--data-dir", type=Path, help="与采集命令使用同一个目录")
     mode = report.add_mutually_exclusive_group()
     mode.add_argument("--save", action="store_true", help="保存并登记当天日报，同一天只出一次")
+    mode.add_argument("--restore", type=date.fromisoformat, metavar="YYYY-MM-DD",
+                      help="从本机采集库补回丢失的日报文件，不覆盖已有文件")
     mode.add_argument("--published-on", type=date.fromisoformat, metavar="YYYY-MM-DD",
                       help="按标注的发布日期回看本地记录，不登记出报")
     args = parser.parse_args()
     try:
-        entries = catalog.load()
+        entries = [] if args.command == "report" and args.restore else catalog.load()
         if args.command in ("collect", "report", "run", "status", "trending"):
             return run_collection(entries, args, parser)
         if args.check:

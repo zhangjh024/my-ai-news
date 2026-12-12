@@ -55,6 +55,10 @@ CREATE TABLE IF NOT EXISTS reports (
     through_run INTEGER NOT NULL,
     path TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS report_copies (
+    day TEXT PRIMARY KEY REFERENCES reports(day),
+    markdown TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS github_trending (
     day TEXT NOT NULL,
     observed TEXT NOT NULL,

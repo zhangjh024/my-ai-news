@@ -85,6 +85,7 @@ class TestCLI(TestCase):
             self.assertIn("没有采集库", err)
             self.assertFalse(path.exists())
         self.assertEqual(self.call("report", "--data-dir", str(path), "--save")[0], 2)
+        self.assertEqual(self.call("report", "--data-dir", str(path), "--restore", "2026-03-01")[0], 2)
         self.assertFalse(path.exists())
         self.client.get.assert_not_called()
 
@@ -214,6 +215,31 @@ class TestCLI(TestCase):
         self.assertEqual(Path(second[1].splitlines()[-1]).read_text().count("[later]"), 1)
         self.assertEqual(self.client.get.call_count, 6)
         self.assertNotIn("[later]", self.call("report")[1])
+
+    @patch("my_ai_news.__main__.datetime")
+    def test_restoring_a_missing_digest_never_consumes_later_entries(self, clock):
+        clock.now.return_value = datetime(2026, 3, 1, 8, tzinfo=timezone.utc)
+        self.client.get.side_effect = [feed("a"), feed("b"), feed("later", "a")]
+        code, out, _ = self.call("run")
+        path = Path(out.splitlines()[-1])
+        first = path.read_bytes()
+        self.assertEqual(code, 0)
+        self.call("collect", "--source", SOURCE.id)
+        path.unlink()
+        self.assertEqual(self.call("run")[0], 0)
+        self.assertEqual(path.read_bytes(), first)
+        clock.now.return_value += timedelta(days=1)
+        path.unlink()
+        with patch("my_ai_news.catalog.load", side_effect=ValueError("broken config")):
+            self.assertEqual(self.call("report", "--restore", "2026-03-01")[0], 0)
+        self.assertEqual(path.read_bytes(), first)
+        path.write_text("local notes")
+        self.assertEqual(self.call("report", "--restore", "2026-03-01")[0], 0)
+        self.assertEqual(path.read_text(), "local notes")
+        self.assertEqual(self.call("report", "--restore", "2026-03-02")[0], 1)
+        self.assertEqual(self.call("report", "--restore", "2026-03-01", "--save")[0], 2)
+        self.assertIn("[later]", self.call("report")[1])
+        self.assertEqual(self.client.get.call_count, 3)
 
     @patch("my_ai_news.__main__.datetime")
     def test_late_collection_cannot_consume_next_mornings_report(self, clock):

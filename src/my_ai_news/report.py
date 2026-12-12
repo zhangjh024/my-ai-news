@@ -265,25 +265,13 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime) -> str:
     return "\n".join(lines) + "\n"
 
 
-def save(db: sqlite3.Connection, sources: list[Source], directory: Path, now: datetime,
-         *, scheduled: datetime | None = None) -> Path:
-    # A delayed collection can finish after midnight. Keep the original report
-    # day but record the actual completion time for the next interval.
-    scheduled = scheduled or now
-    day = scheduled.date().isoformat()
-    existing = db.execute("SELECT path FROM reports WHERE day=?", (day,)).fetchone()
-    if existing:
-        path = directory / existing[0]
-        if not path.is_file():
-            raise OSError("日报已登记，但文件丢失，请检查本地日报目录")
-        return path
-    rel = Path("reports") / f"{day}.md"
-    path = directory / rel
+def report_path(day: date) -> Path:
+    return Path("reports") / f"{day.isoformat()}.md"
+
+
+def _publish(path: Path, body: str) -> None:
+    """Publish a complete file without replacing any existing user content."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    body = render(db, sources, scheduled)
-    end = db.execute("SELECT COALESCE(MAX(id), 0) FROM runs").fetchone()[0]
-    # Commit the high water mark only after the file is durable. A retry after
-    # a crash before the DB commit simply rewrites the same day's file.
     tmp = None
     try:
         with NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as f:
@@ -291,11 +279,46 @@ def save(db: sqlite3.Connection, sources: list[Source], directory: Path, now: da
             f.write(body)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, path)
+        try:
+            os.link(tmp, path)
+        except FileExistsError:
+            # An interruption between publication and commit can leave an
+            # identical file. It is safe to register only that exact content.
+            if path.is_symlink() or not path.is_file() or path.read_bytes() != body.encode():
+                raise OSError(f"已有同名文件，未覆盖，请检查：{path}") from None
     finally:
         if tmp:
             tmp.unlink(missing_ok=True)
+
+
+def restore(db: sqlite3.Connection, directory: Path, day: date) -> Path:
+    """Recover only the original edition, never rerender against today's state."""
+    key = day.isoformat()
+    if not db.execute("SELECT 1 FROM reports WHERE day=?", (key,)).fetchone():
+        raise ValueError(f"没有这一天的出报记录：{key}")
+    path = directory / report_path(day)
+    if not path.is_file():
+        copy = db.execute("SELECT markdown FROM report_copies WHERE day=?", (key,)).fetchone()
+        if not copy:
+            raise OSError(f"日报文件丢失，旧记录没有保存副本：{key}")
+        _publish(path, copy[0])
+    return path
+
+
+def save(db: sqlite3.Connection, sources: list[Source], directory: Path, now: datetime,
+         *, scheduled: datetime | None = None) -> Path:
+    # Preserve the scheduled date even if a delayed collection ran past midnight.
+    scheduled = scheduled or now
+    day = scheduled.date().isoformat()
+    if db.execute("SELECT 1 FROM reports WHERE day=?", (day,)).fetchone():
+        return restore(db, directory, scheduled.date())
+    rel = report_path(scheduled.date())
+    path = directory / rel
+    body = render(db, sources, scheduled)
+    end = db.execute("SELECT COALESCE(MAX(id), 0) FROM runs").fetchone()[0]
     with db:
         db.execute("INSERT INTO reports VALUES (?, ?, ?, ?)",
                    (day, now.isoformat(timespec="minutes"), end, str(rel)))
+        db.execute("INSERT INTO report_copies VALUES (?, ?)", (day, body))
+        _publish(path, body)
     return path
