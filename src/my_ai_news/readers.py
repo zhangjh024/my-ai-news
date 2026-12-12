@@ -108,6 +108,22 @@ def read_page(source: Source, data: bytes) -> Page:
     raise CollectionError("未接入")
 
 
+def research_lead(item: Item, data: bytes) -> str:
+    """Read only the publisher's lead from a verified Google Research article."""
+    doc = html.fromstring(data.decode("utf-8"))
+    links = doc.xpath("//link[@rel='canonical']/@href")
+    titles = doc.xpath("//main//h1")
+    dates = doc.xpath("//main//div[@class='basic-hero--blog-detail__description']/p[1]")
+    leads = doc.xpath("//main//div[@class='blog-summary__summary']/p")
+    if (len(links) != 1 or canonical(links[0]) != item.link or
+            len(titles) != 1 or text(titles[0]) != item.title or
+            len(dates) != 1 or listing_date(text(dates[0])) != item.published[:10] or
+            len(leads) != 1 or leads[0].xpath(".//script|.//style")):
+        return ""
+    lead = text(leads[0])
+    return "" if lead in (item.title, *item.tags) else _excerpt(lead)
+
+
 def next_payload(document) -> str:
     """Decode public page data as JSON, never as JavaScript."""
     chunks = []

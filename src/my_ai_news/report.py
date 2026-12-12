@@ -153,8 +153,10 @@ def _story(item: dict, labels: list[str], source: Source | None, previous: dict 
             previous["summary"] == item["summary"] and previous["title"] == item["title"] and
             sorted(previous["tags"]) == sorted(item["tags"])):
         lines.append("  - 摘录未变，完整内容有修改，请打开原文核对。")
-    if item["summary"] and item["summary"] != item["title"]:
+    if item["summary"] and item["summary"] not in (item["title"], *item["tags"]):
         lines.append(f"  - {_safe(item['summary'])}")
+    elif item.get("article_lead"):
+        lines.append(f"  - {_safe(item['article_lead'])}")
     return lines
 
 

@@ -227,6 +227,7 @@ summary = ".//div[@class=\"abstract\"]"
 [[source]]
 id = "google-research"
 rule = "feed"
+article_lead = "google-research"
 company = "Google"
 name = "Google Research Blog"
 url = "https://research.google/blog/"

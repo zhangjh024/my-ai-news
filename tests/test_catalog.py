@@ -49,6 +49,8 @@ class TestCatalog(unittest.TestCase):
             for text in ("", entry * 2, entry.replace("https", "file"),
                          entry + 'prefer_https = "yes"',
                          entry + 'track_details = true',
+                         entry + 'article_lead="google-research"\nrule="feed"\nfeed="https://other.org/rss"',
+                         entry + 'article_lead="unknown"\nrule="feed"\nfeed="https://example.org/rss"',
                          entry + 'rule="daily"',
                          entry + 'rule="gemini-log"',
                          entry + 'rule="channels"\nchannels={A="https://example.org/rss"}',

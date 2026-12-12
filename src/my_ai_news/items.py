@@ -60,6 +60,8 @@ class Item:
     updated: str = ""
     content_hash: str = ""
     short_summary: str = ""
+    # An optional excerpt from the linked article is not a change to the feed.
+    article_lead: str = ""
 
     @classmethod
     def from_record(cls, record: dict) -> "Item":

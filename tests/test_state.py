@@ -7,7 +7,7 @@ from unittest import TestCase
 from unittest.mock import Mock
 
 from my_ai_news.catalog import Selectors, Source
-from my_ai_news.http import Restricted
+from my_ai_news.http import CollectionError, Restricted
 from my_ai_news.state import database, update
 
 SOURCE = Source("a", "Lab", "News", "https://example.org", feed="https://example.org/feed", rule="feed")
@@ -27,6 +27,78 @@ def run(db, data, source=SOURCE):
     else:
         client.get.return_value = data
     return update(db, source, client, NOW)
+
+
+class TestResearchLead(TestCase):
+    def setUp(self):
+        directory = self.enterContext(TemporaryDirectory())
+        self.db = self.enterContext(database(Path(directory)))
+        self.source = replace(SOURCE, url="https://example.org/blog/", article_lead="google-research")
+        self.client = Mock()
+
+    def articles(self, *slugs):
+        items = "".join(f"""<item><title>{s}</title><link>/blog/{s}/</link>
+            <pubDate>2026-02-01</pubDate><description>Science</description>
+            <category>Science</category></item>""" for s in (*slugs, "base"))
+        return f"<rss><channel>{items}</channel></rss>".encode()
+
+    def page(self, slug):
+        return f"""<link rel="canonical" href="https://example.org/blog/{slug}/">
+            <main><h1>{slug}</h1><div class="basic-hero--blog-detail__description">
+            <p>February 1, 2026</p><p>Writer</p></div>
+            <div class="blog-summary__summary"><p>Lead for <em>{slug}</em>.</p></div>
+            <p>Not part of the excerpt</p></main>""".encode()
+
+    def read(self, *responses):
+        self.client.get.reset_mock()
+        self.client.get.side_effect = responses
+        return update(self.db, self.source, self.client, NOW)
+
+    def test_new_only_same_article_and_no_reload_or_false_revision(self):
+        from datetime import date
+        from my_ai_news.report import published_on
+
+        self.assertEqual(self.read(self.articles()).status, "baseline")
+        self.client.get.assert_called_once_with(self.source.feed)
+        fresh = self.articles("new")
+        self.assertEqual(self.read(fresh, self.page("new")).new, 1)
+        self.assertEqual(self.client.get.call_args.args[0], "https://example.org/blog/new/")
+        again = self.read(fresh)
+        self.assertEqual((again.new, again.revised, again.note), (0, 0, ""))
+        self.client.get.assert_called_once_with(self.source.feed)
+        text = published_on(self.db, [self.source], date(2026, 2, 1))
+        self.assertIn("Lead for new.", text)
+        self.assertEqual(text.count("Science"), 2)
+        self.assertNotIn("Not part", text)
+        self.assertNotIn("Writer", text)
+        changed = self.read(fresh.replace(b">new<", b">New title<"))
+        self.assertEqual(changed.revised, 1)
+        self.assertNotIn("Lead for new.", published_on(self.db, [self.source], date(2026, 2, 1)))
+
+    def test_missing_lead_does_not_drop_news_or_request_other_hosts(self):
+        self.read(self.articles())
+        fresh = self.articles("summary", "external", "one", "two", "three", "four")
+        fresh = fresh.replace(b"/blog/external/", b"https://other.org/blog/external/")
+        fresh = fresh.replace(b"<description>Science", b"<description>Useful", 1)
+        result = self.read(fresh, self.page("other"), self.page("two").replace(b"February", b"May"),
+                           CollectionError("timeout"))
+        self.assertEqual((result.status, result.new), ("ok", 6))
+        self.assertIn("5 篇", result.note)
+        self.assertEqual([c.args[0] for c in self.client.get.call_args_list],
+                         [self.source.feed, *(self.source.url + slug + "/" for slug in ("one", "two", "three"))])
+        self.assertEqual(self.db.execute(
+            "SELECT count(*) FROM entries WHERE json_extract(item,'$.article_lead')!=''").fetchone()[0], 0)
+
+    def test_restriction_stops_immediately_records_host_and_keeps_public_feed(self):
+        self.read(self.articles())
+        rss = self.articles("one", "two")
+        result = self.read(rss, Restricted("受限", host="example.org"))
+        self.assertEqual((result.status, result.new, self.client.get.call_count), ("partial", 2, 2))
+        self.assertIn("受限", result.note)
+        self.assertEqual(self.db.execute("SELECT host FROM access_stops").fetchone()[0], "example.org")
+        resumed = self.read(rss)
+        self.assertEqual((resumed.status, resumed.new, resumed.revised), ("ok", 0, 0))
+        self.client.get.assert_called_once_with(self.source.feed)
 
 
 class TestState(TestCase):

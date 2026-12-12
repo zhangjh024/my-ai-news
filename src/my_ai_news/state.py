@@ -6,12 +6,16 @@ from datetime import datetime
 import fcntl
 import json
 from pathlib import Path
+import re
 import sqlite3
+
+from lxml import etree
 
 from .catalog import RETIRED_LOGS, Source, is_changelog
 from .collect import Snapshot, collect
 from .http import Client, CollectionError, Restricted
 from .items import Item
+from .readers import research_lead
 
 DEFAULT_DIR = Path.home() / ".local" / "share" / "my-ai-news"
 
@@ -270,6 +274,51 @@ def _save(db: sqlite3.Connection, run: int, config: Source, now: str,
     return Result(status, batch.note, len(batch.items), **counts, preview=preview)
 
 
+def _article_leads(db: sqlite3.Connection, source: Source, client: Client,
+                   snapshot: Snapshot) -> tuple[Snapshot, str]:
+    """No requests for historical entries, including the first run after an upgrade."""
+    batch = snapshot.batch
+    items = batch.items.copy()
+    fetched = missing = 0
+    stopped = None
+    route = re.compile(re.escape(source.url.rstrip("/")) + r"/[a-z0-9-]+/?")
+    for index, item in enumerate(items):
+        if item.summary and item.summary not in (item.title, *item.tags):
+            continue
+        old = db.execute("SELECT item FROM entries WHERE source=? AND key=?",
+                         (source.id, item.key)).fetchone()
+        if old:
+            prior = json.loads(old["item"])
+            if (prior.get("article_lead") and prior["url"] == item.url
+                    and prior["published"] == item.published and prior["title"] == item.title):
+                items[index] = replace(item, article_lead=prior["article_lead"])
+            continue
+        if item.key in snapshot.baseline_keys:
+            continue
+        lead = ""
+        if (stopped is None and fetched < 3 and route.fullmatch(item.url)
+                and re.fullmatch(r"\d{4}-\d{2}-\d{2}", item.published[:10])):
+            fetched += 1
+            try:
+                lead = research_lead(item, client.get(item.url))
+            except Restricted as exc:
+                stopped = exc
+            except (CollectionError, ValueError, etree.LxmlError):
+                pass  # The feed article remains usable without an excerpt.
+        if lead:
+            items[index] = replace(item, article_lead=lead)
+        else:
+            missing += 1
+    note = batch.note
+    if missing:
+        note = "；".join(filter(None, (note, f"{missing} 篇新文章的导语没能核实")))
+    if stopped is not None:
+        note += f"；已停止补读导语：{stopped}"
+    result = replace(snapshot, batch=replace(batch, items=items, note=note),
+                     partial=snapshot.partial or stopped is not None)
+    return result, stopped.host if stopped is not None else ""
+
+
 def update(db: sqlite3.Connection, source: Source, client: Client, now: str) -> Result:
     last = db.execute("""
         SELECT id, observed, anchors FROM runs WHERE source=? AND status IN ('baseline', 'ok', 'partial')
@@ -281,8 +330,13 @@ def update(db: sqlite3.Connection, source: Source, client: Client, now: str) -> 
                          (source.id, now)).lastrowid
     try:
         snapshot = collect(source, client, previous)
+        stopped = ""
+        if source.article_lead and last:
+            snapshot, stopped = _article_leads(db, source, client, snapshot)
         # No partial batch or progress marker survives a failed write.
         with db:
+            if stopped:
+                db.execute("INSERT INTO access_stops VALUES (?, ?)", (run, stopped))
             return _save(db, run, source, now, snapshot, last)
     except (CollectionError, ValueError, OverflowError) as exc:
         with db:
