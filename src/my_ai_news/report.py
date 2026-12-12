@@ -337,11 +337,12 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *, edit
 
     day = (edition or now.date()).isoformat()
     since = f"自上次出报（{last['written']}）以来" if last else "自开始采集以来"
+    in_progress = f"尚未完成 {len(running)} 个，" if running else ""
     lines = [f"# AI 官网日报 · {day}", "",
              f"{since}，新增 **{len(groups['new'])}** 条，修订 **{len(groups['revised'])}** 条，"
              f"待核对 **{len(groups['review'])}** 条。", "",
              f"已检查 {checked} / {len(sources)} 个来源，失败 {len(failures)} 个，"
-             f"本期未查 {len(missed)} 个，尚未接入 {len(pending)} 个。"]
+             f"{in_progress}本期未查 {len(missed)} 个，尚未接入 {len(pending)} 个。"]
     if not checked and any(r["status"] == "partial" for r in failures):
         lines.extend(["", "**本期只有部分页面可核实，仍可能漏收。**"])
     elif not checked:

@@ -343,6 +343,7 @@ class TestCLI(TestCase):
             self.assertEqual(code, 0)
             self.assertIn("尚未完成", text)
             self.assertIn("已检查 0 / 2", text)
+            self.assertIn("失败 0 个，尚未完成 1 个，本期未查 1 个，尚未接入 0 个", text)
             self.assertIn("无法判断", text)
             self.assertEqual(self.call("report", "--published-on", "2026-01-02")[0], 0)
             self.assertEqual(self.call("report", "--save")[0], 1)
