@@ -24,7 +24,7 @@
 | Events | https://www.anthropic.com/events | 直接请求 | 发布会、展会等官方活动 |
 | Responsible Scaling Policy | https://www.anthropic.com/responsible-scaling-policy | 直接请求 | 按版本修订，页面上有版本记录 |
 | Articles | https://claude.com/resources/articles | 直接请求；RSS：https://claude.com/resources/articles/rss.xml | 有 7 种语言，收英文 |
-| Changelog | https://claude.com/changelog | 直接请求 | Claude 应用的更新记录 |
+| Changelog | https://claude.com/changelog | 直接请求；RSS：https://claude.com/changelog/rss.xml | Claude 应用的更新记录。2026-12-12 核对时，官方订阅未覆盖页面首条更新 |
 | claude.dev Blog | https://claude.dev/ | 直接请求；RSS：https://claude.dev/rss.xml | 开发者博客 |
 | Claude Platform release notes | https://platform.claude.com/docs/en/release-notes/overview | 直接请求；RSS：https://platform.claude.com/docs/en/release-notes/feed.xml | API、SDK、Console 的更新 |
 | System prompts | https://platform.claude.com/docs/en/release-notes/system-prompts/overview | 直接请求 | Claude 应用的 system prompt 更新记录，按模型分页 |

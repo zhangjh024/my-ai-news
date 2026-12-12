@@ -67,6 +67,8 @@ def read_page(source: Source, data: bytes) -> Page:
         return _feed(source, data)
     if source.rule == "anthropic":
         return _anthropic(source, data)
+    if source.rule == "html":
+        return _listing(source, data)
     raise CollectionError("未接入")
 
 
@@ -113,3 +115,46 @@ def _anthropic(source: Source, data: bytes) -> Page:
         return Page(items, next_links[0])
     note = "页面有更多文章，但未提供下一页链接，只核对首屏" if page.get("hasNextPage") else ""
     return Page(items, note=note)
+
+
+def text(node) -> str:
+    if isinstance(node, str):
+        return clean(node)
+    return clean(" ".join(node.itertext()))
+
+
+_MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
+
+
+def listing_date(value: str) -> str:
+    match = re.fullmatch(r"([a-zA-Z]{3,})\.?\s+(\d{1,2},?\s+)?(\d{4})", value)
+    if match and match[1][:3].lower() in _MONTHS:
+        month = _MONTHS.index(match[1][:3].lower()) + 1
+        day = int(match[2].split(",")[0]) if match[2] else None
+        return f"{match[3]}-{month:02}" + (f"-{day:02}" if day else "")
+    return date_text(value)
+
+
+def _listing(source: Source, data: bytes) -> Page:
+    selectors = source.selectors
+    document = html.fromstring(data.decode("utf-8"))
+
+    def first(row, path):
+        if not path:
+            return ""
+        result = row.xpath(path)
+        if isinstance(result, str):
+            return clean(result)
+        return text(result[0]) if result else ""
+
+    items = []
+    for row in document.xpath(selectors.rows):
+        title = first(row, selectors.title)
+        link = first(row, selectors.href)
+        if not title or not link:
+            raise CollectionError("列表中有记录缺少标题或链接，请核对选择器")
+        tags = tuple(text(tag) for tag in row.xpath(selectors.tags)) if selectors.tags else ()
+        items.append(Item(selectors.prefix + title, urljoin(source.url, link),
+                          listing_date(first(row, selectors.date)),
+                          first(row, selectors.summary)[:280], tags))
+    return Page(items, first(document, selectors.next))

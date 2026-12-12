@@ -120,10 +120,20 @@ notes = "有 7 种语言，收英文"
 
 [[source]]
 id = "claude-changelog"
+rule = "html"
+feed = "https://claude.com/changelog/rss.xml"
 company = "Anthropic"
 name = "Changelog"
 url = "https://claude.com/changelog"
-notes = "Claude 应用的更新记录"
+notes = "Claude 应用的更新记录。2026-12-12 核对时，官方订阅未覆盖页面首条更新"
+[source.selectors]
+rows = "//article[@data-post]"
+title = ".//h2/a"
+href = ".//h2/a/@href"
+date = ".//span[contains(@class,\"__postDate\")]"
+summary = ".//div[contains(@class,\"__summary\")]"
+tags = ".//a[starts-with(@href,\"/changelog?\")]"
+next = "//a[starts-with(@href,\"/changelog?page=\") and normalize-space(.)=\"View more\"]/@href"
 
 [[source]]
 id = "claude-dev"

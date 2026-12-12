@@ -62,3 +62,35 @@ class TestFeed(TestCase):
         self.assertFalse(select(src, read_page(src, RSS).items).items)
         with self.assertRaisesRegex(CollectionError, "分类"):
             select(src, read_page(src, RSS.replace(b"category", b"other")).items)
+
+
+class TestPublicLists(TestCase):
+    def test_html_rules_and_month_precision(self):
+        from my_ai_news.catalog import Selectors
+        rules = Selectors(rows="//article", title="h2", href="a/@href", date="time",
+                          summary="p", tags="span", next="//a[@rel='next']/@href")
+        src = replace(SOURCE, rule="html", selectors=rules)
+        html = b"""<article><h2>Feature <i>beta</i></h2>
+        <span>Tools</span><time>Dec 5, 2026</time>
+        <a href="/news/feature">More</a><p>Example</p></article>
+        <a href="?page=2" rel="next">Next</a>"""
+        page = read_page(src, html)
+        self.assertEqual(page.next_url, "?page=2")
+        item, = page.items
+        self.assertEqual((item.title, item.tags), ("Feature beta", ("Tools",)))
+        self.assertEqual(item.published, "2026-12-05")
+        self.assertEqual(item.url, "https://example.org/news/feature")
+        month = read_page(src, html.replace(b"Dec 5,", b"December")).items[0]
+        self.assertEqual(month.published, "2026-12")
+        with self.assertRaises(CollectionError):
+            read_page(src, html.replace(b"<h2>", b"<aside>"))
+
+    def test_configured_selectors_are_valid_xpath(self):
+        from my_ai_news.catalog import load
+        from lxml import etree
+        for s in load():
+            if s.selectors:
+                for key, expr in vars(s.selectors).items():
+                    if key != "prefix" and expr:
+                        with self.subTest(source=s.id, key=key):
+                            etree.XPath(expr)
