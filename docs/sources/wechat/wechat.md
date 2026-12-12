@@ -2,10 +2,10 @@
 
 ## 公众号
 
-> 2026-12-09 整理，共 154 个。订阅地址来自 Wechat2RSS 免费公共服务和 BestBlogs 公开的地址，两边都有的用 Wechat2RSS 的。
+> 2026-12-09 整理，共 154 行，153 个不同的订阅地址。订阅地址来自 Wechat2RSS 免费公共服务和 BestBlogs 公开的地址，两边都有的用 Wechat2RSS 的。
 > 这批只按"活跃"和"对口"筛过，"不重复"和"有价值"还没筛，分级以后再定。
 
-### 官方号（48 个）
+### 官方号（48 行，47 个不同的订阅地址）
 
 | 名称 | 订阅地址 | 来源 | 备注 |
 |---|---|---|---|
@@ -17,7 +17,7 @@
 | 腾讯混元 | https://wechat2rss.bestblogs.dev/feed/306ce19a1ca590c9c2df781789e828d1acfa1356.xml | BestBlogs | |
 | 百度文心 | https://wechat2rss.bestblogs.dev/feed/d0767d885e6ba213344fb0c0408c51331e23a994.xml | BestBlogs | |
 | 字节跳动 Seed | https://wechat2rss.bestblogs.dev/feed/6efd40bb335d2037f365d284cb5e00f0843e737e.xml | BestBlogs | |
-| 千问AI平台 | https://wechat2rss.xlab.app/feed/c74ed6db00cfbf16f2a048a165b4453f982681f0.xml | Wechat2RSS | 阿里 |
+| 千问AI平台 | https://wechat2rss.xlab.app/feed/c74ed6db00cfbf16f2a048a165b4453f982681f0.xml | Wechat2RSS、BestBlogs | 阿里，公开目录仍标为阿里云开发者 |
 | 魔搭 ModelScope 社区 | https://wechat2rss.bestblogs.dev/feed/d993a885260f96057b9a4c96212cb2c95bb5054b.xml | BestBlogs | 阿里 |
 | Dify | https://wechat2rss.bestblogs.dev/feed/e46c03a4cb65509e22ab9a8507888a2096319d65.xml | BestBlogs | |
 | 飞书 | https://wechat2rss.bestblogs.dev/feed/acae39126a4fe47d9c99714708d606f5c3ab0169.xml | BestBlogs | |
@@ -27,7 +27,7 @@
 | 腾讯云开发者 | https://wechat2rss.bestblogs.dev/feed/6cec2c211479a5502896375860009782cf10c2ba.xml | BestBlogs | |
 | 腾讯云中间件 | https://wechat2rss.bestblogs.dev/feed/bf602c1e692b10b8f0192f2379d0f64dee58eba0.xml | BestBlogs | |
 | 阿里技术 | https://wechat2rss.xlab.app/feed/6e1f9b775f7a5841ac1a94310f0478b45a02ec01.xml | Wechat2RSS、BestBlogs | |
-| 阿里云开发者 | https://wechat2rss.xlab.app/feed/c74ed6db00cfbf16f2a048a165b4453f982681f0.xml | Wechat2RSS、BestBlogs | |
+| 阿里云开发者 | https://wechat2rss.xlab.app/feed/c74ed6db00cfbf16f2a048a165b4453f982681f0.xml | Wechat2RSS、BestBlogs | 目录旧名，与千问AI平台是同一订阅 |
 | 阿里巴巴中间件 | https://wechat2rss.xlab.app/feed/ede34e7a9aff5e93ad159ebfd27075710a963f54.xml | Wechat2RSS | |
 | 阿里云设计中心 | https://wechat2rss.xlab.app/feed/31e04606d37f684059e23a8fd3e05f1db0186495.xml | Wechat2RSS | |
 | 字节跳动技术团队 | https://wechat2rss.xlab.app/feed/4025ea55575daf8bfd8227e68b28d9638b073267.xml | Wechat2RSS、BestBlogs | |
