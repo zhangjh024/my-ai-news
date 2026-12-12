@@ -686,7 +686,15 @@
 - **结果**：共 25 条，按分类筛掉 20 条。其中 7 条命中，原文地址逐条一致。按首次匹配位置分，标题 1 条、摘录 2 条、订阅其余文字 4 条。试跑前后采集库的文件摘要相同。
 - **范围**：复用采集的分类规则，只输出匹配条目的标题、链接和判断依据。没有改分类或把提及关键词的文章自动加入日报。
 
+## 2026-12-12 Google Cloud 开发者实践里也有插件发布
+
+- **怎么试的**：运行 `./news audit --source google-cloud-ai --contains Antigravity`，再逐篇打开被筛掉的原文查看主题。
+- **结果**：当前 20 条中筛掉 4 条。客户案例、评估方法和 API 密钥使用指南之外，还有 [Looker 插件](https://cloud.google.com/blog/products/business-intelligence/build-and-query-looker-from-antigravity-with-new-plugin/)。它带有 Developers & Practitioners 标签，文中说明插件已在 Antigravity Marketplace 正式可用。订阅时间为 2026-12-10 17:00 UTC，网页显示 2026-12-11，差异原因没能核实。
+- **交叉核对**：采集库的标题、链接和摘录里没找到 Looker。用同份订阅搜索 `now generally available`，被筛掉的条目中只命中这篇，位置在摘录之后。直接请求文章时遇到 TLS 中断，以上网页内容用公开浏览结果核对。
+
 ## 待定
+
+- **Google Cloud 的开发者实践文章怎么筛**：可维持排除、取消排除，或只把含明确发布用语的条目列入复核。建议先单列复核。Looker 插件的正式发布夹在实践文章中，直接取消排除也会带回教程。仅验证过本次样本，暂不把关键词命中算作新增。
 
 - Workspace 可以继续只看现有标签，也可以在标签之外单列标题或正文提到 Gemini 的候选。建议先只读核对这些候选，不自动加入日报。原规则会漏掉实际功能更新，出现关键词又不能保证对口。
 
