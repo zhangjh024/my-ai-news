@@ -122,6 +122,53 @@ class TestCLI(TestCase):
         self.assertIn("回复 4 · 2 赞", output)
         self.client.get.assert_called_once_with("https://community.openai.com/t/7")
 
+    def test_audit_by_publication_day_keeps_undated_and_out_of_scope_rows_separate(self):
+        source = replace(SOURCE, include=("AI",), require_tags=True)
+        self.client.get.return_value = b"""<feed>
+            <entry><title>Kept</title><link href="/ok"/><category term="AI"/>
+              <published>2026-02-01</published></entry>
+            <entry><title>New [tool]</title><link href="/new"/><category term="Web"/>
+              <published>2026-02-02T01:00:00+02:00</published><summary>API</summary></entry>
+            <entry><title>Missing tag</title><link href="/missing"/>
+              <published>2026-02-01</published></entry>
+            <entry><title>Yesterday</title><link href="/prior"/>
+              <published>2026-02-01T01:00:00+02:00</published></entry>
+            <entry><title>Only updated</title><link href="/edit"/><updated>2026-02-01</updated></entry>
+            <entry><title>Bad date</title><link href="/bad"/><published>2026-02-30</published></entry>
+            <entry><title>Hidden</title><link href="/release-notes/v2"/>
+              <published>2026-02-01</published></entry>
+            <entry><title>Old Changelog</title><link href="/hidden"/></entry>
+        </feed>"""
+        base = ("audit", "--source", source.id, "--published-on", "2026-02-01")
+        with patch("my_ai_news.catalog.load", return_value=[source]), \
+                patch("my_ai_news.state.database", side_effect=AssertionError), \
+                patch("my_ai_news.state.read_database", side_effect=AssertionError):
+            code, output, error = self.call(*base)
+            self.assertEqual((code, error), (0, ""))
+            self.client.get.assert_called_once_with(source.feed)
+            self.assertIn("2026-02-01", output)
+            self.assertIn("共 3 条，按分类筛掉 2 条", output)
+            self.assertIn("2 条没能核实发布日期", output)
+            self.assertIn(r"New \[tool\]", output)
+            self.assertIn("Missing tag", output)
+            self.assertIn("23:00:00+00:00", output)
+            for text in ("Kept", "Yesterday", "Only updated", "Bad date", "Hidden", "Changelog"):
+                self.assertNotIn(text, output)
+            subset = self.call(*base, "--contains", "API", "--whole-word")[1]
+            self.assertIn("其中 1 条", subset)
+            self.assertIn("摘录", subset)
+            self.assertNotIn("Missing tag", subset)
+            empty = self.call(*base[:-1], "2025-12-01")[1]
+            self.assertIn("共 0 条", empty)
+            self.assertIn("当前订阅页", empty)
+
+    def test_audit_needs_a_keyword_or_publication_day_before_fetching(self):
+        for options in [(), ("--published-on", "2026-02-30"),
+                        ("--published-on", "2026-02-01", "--whole-word")]:
+            with self.subTest(options=options):
+                self.assertEqual(self.call("audit", "--source", SOURCE.id, *options)[0], 2)
+        self.client.get.assert_not_called()
+
     def test_audit_word_boundaries_check_the_first_real_match(self):
         source = replace(SOURCE, include=("Keep",))
         self.client.get.return_value = """<feed>

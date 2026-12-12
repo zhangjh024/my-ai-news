@@ -170,9 +170,11 @@ def main() -> int:
     actions.add_argument("--check", action="store_true", help="检查清单与配置一致")
     status = commands.add_parser("status", help="只读查看各来源最近采集结果与发布日期覆盖")
     status.add_argument("--data-dir", type=Path, help="与采集命令使用同一个目录")
-    audit = commands.add_parser("audit", help="只读查找官网订阅中被分类规则筛掉的候选")
+    audit = commands.add_parser("audit", help="按日期或关键词只读复核官网订阅中被分类筛掉的条目")
     audit.add_argument("--source", required=True, help="一个使用分类筛选的官网订阅 ID")
-    audit.add_argument("--contains", required=True, help="在标题和订阅文字中查找，不区分大小写")
+    audit.add_argument("--published-on", type=date.fromisoformat, metavar="YYYY-MM-DD",
+                       help="在当前订阅页按发布日期复核，带时区的时间换算到 UTC")
+    audit.add_argument("--contains", help="在标题和订阅文字中查找，不区分大小写")
     audit.add_argument("--whole-word", action="store_true", help="只匹配两侧不紧邻英文字母、数字或下划线的词")
     wechat = commands.add_parser("wechat", help="只读核对一个公众号的公开订阅，不访问微信正文")
     wechat.add_argument("--account", required=True, help="公众号清单里的完整名称")
@@ -275,10 +277,13 @@ def main() -> int:
         if args.command == "audit":
             from .audit import check
             from .http import Client
+            if args.contains is None and (args.published_on is None or args.whole_word):
+                audit.error("请指定 --published-on 或 --contains，--whole-word 需要 --contains")
             source = next((s for s in entries if s.id == args.source), None)
             if not source:
                 parser.error(f"未知信源 {args.source}")
-            print(check(Client(official=True), source, args.contains, whole_word=args.whole_word), end="")
+            print(check(Client(official=True), source, args.contains, whole_word=args.whole_word,
+                        published_on=args.published_on), end="")
             return 0
         if args.command in ("collect", "report", "run", "status", "trending", "github-search", "papers",
                             "discussions"):

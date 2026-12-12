@@ -43,9 +43,12 @@ trial="$(mktemp -d)"
 ```sh
 ./news audit --source google-workspace --contains Gemini
 ./news audit --source meta-engineering --contains AI --whole-word
+./news audit --source openai-news --published-on 2026-12-11
 ```
 
-只读一个官网订阅的当前页，在被分类规则筛掉的条目中查找关键词。匹配不区分大小写，范围包括标题和订阅自带的文字。不会打开文章、翻页、写入采集库或改变日报。是否值得收仍需核对原文。
+只读一个官网订阅的当前页，列出被分类规则筛掉的条目及原因。用 `--published-on` 查某一天，或用 `--contains` 在标题和订阅文字中查关键词。两者可同时使用。不会打开文章、翻页、写入采集库或改变日报。
+
+带时区的发布时间按 UTC 计日。发布日期不明的条目只列数量，不用更新时间补。订阅页可能只保留近期内容，查到零条也不能断定当天没有发文。
 
 查英文缩写时可加 `--whole-word`，要求关键词两边都不紧邻英文字母、数字或下划线。查 `AI` 时能找到“AI 眼镜”和“AI助手”，会略过 `Raising` 和 `OpenAI`。要查包含这些字母的品牌名或复数形式，可以去掉这个选项。
 
