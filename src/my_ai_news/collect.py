@@ -18,6 +18,7 @@ class Snapshot:
     pages: int
     baseline_keys: frozenset[str] = frozenset()
     partial: bool = False
+    partial_tag_keys: frozenset[str] = frozenset()
 
 
 def _older_keys(items, previous) -> frozenset[str]:
@@ -184,7 +185,8 @@ def _catch_up(source, client, previous, first_page, anchors, max_pages):
     older = [item for item in expanded if item.key not in known]
     pages = 1 + (len(older) + len(first_page) - 1) // len(first_page)
     batch = select(source, first_page + older, "首屏不足，已通过公开页面展开并接上旧记录")
-    return Snapshot(batch, anchors, pages, _older_keys(expanded, previous))
+    return Snapshot(batch, anchors, pages, _older_keys(expanded, previous),
+                    partial_tag_keys=frozenset(item.key for item in older))
 
 
 def _channels(source, client, previous, max_pages):

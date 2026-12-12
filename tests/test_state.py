@@ -1,4 +1,5 @@
 from dataclasses import replace
+import json
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
@@ -33,6 +34,36 @@ class TestState(TestCase):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name)
+
+    def test_article_catchup_preserves_full_labels_and_compares_the_same_lead(self):
+        from test_collect import SOURCE as news, listing
+
+        def page(*keys):
+            # The visible label is less specific than the embedded category.
+            lead = b'<a class="news_above-link"><span><span><p>' + b"x" * 310 + b'</p></span></span></a>'
+            label = b'<a class="category_link">science</a>'
+            return listing(*keys, more=True).replace(b"</li>", lead + label + b"</li>")
+
+        client = Mock(browser=True)
+        with database(self.path) as db:
+            first = page("a", "b")
+            client.get.side_effect = [first]
+            baseline = update(db, news, client, NOW)
+            self.assertEqual(baseline.preview[0].summary, "x" * 280 + "…")
+            second = page("e", "f")
+            client.get.side_effect = [second, second + page("c", "d") + first]
+            result = update(db, news, client, NOW)
+            self.assertEqual((result.new, result.revised), (4, 0))
+            stored = {k: json.loads(v) for k, v in db.execute("SELECT key, item FROM entries")}
+            self.assertEqual(stored["id:a"]["tags"], ["Science"])
+            self.assertEqual(stored["id:c"]["summary"], baseline.preview[0].summary)
+            self.assertNotIn("x" * 310, str(stored))
+            third = page("g", "h")
+            corrected = first.replace(b"x</p>", b"y</p>", 1)
+            client.get.side_effect = [third, third + second + corrected]
+            result = update(db, news, client, NOW)
+            self.assertEqual((result.new, result.revised), (2, 1))
+            self.assertEqual(db.execute("SELECT key FROM changes WHERE kind='revised'").fetchone()[0], "id:a")
 
     def test_restart_reorder_title_edit_and_one_new_item(self):
         with database(self.path) as db:

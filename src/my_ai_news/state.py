@@ -1,7 +1,7 @@
 """Durable per-source checkpoints and a change log independent of report delivery."""
 
 from contextlib import closing, contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 import fcntl
 import json
 from pathlib import Path
@@ -164,6 +164,11 @@ def _save(db: sqlite3.Connection, run: int, source: str, now: str,
     for item in batch.items:
         old = db.execute("SELECT fingerprint, item FROM entries WHERE source=? AND key=?",
                          (source, item.key)).fetchone()
+        if old and item.key in snapshot.partial_tag_keys:
+            # The expanded listing may only show the first category.
+            tags = tuple(json.loads(old["item"])["tags"])
+            if {t.casefold() for t in item.tags} <= {t.casefold() for t in tags}:
+                item = replace(item, tags=tags)
         payload = json.dumps(asdict(item), ensure_ascii=False)
         if (not baseline and (old or item.key not in snapshot.baseline_keys)
                 and (not old or not item.matches(old["fingerprint"], old["item"]))):

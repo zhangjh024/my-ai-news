@@ -226,6 +226,13 @@ def _anthropic(source: Source, data: bytes) -> Page:
     expected = {a.uid: (a.link, a.title, a.published) for a in items}
     if cards != expected or len(cards) != len(visible) or len(expected) != len(items):
         raise CollectionError("首屏文章与页面内的列表不一致，未推进进度")
+    # The exposed cards are the only description shared by both views. The
+    # structured first page can have additional categories or an empty lead.
+    by_id = {card.uid: card for card in visible}
+    for index, item in enumerate(items):
+        card = by_id[item.uid]
+        if card.summary or not item.summary:
+            items[index] = replace(item, summary=card.summary, content_hash=card.content_hash)
     next_links = document.xpath('//a[@rel="next"]/@href')
     if next_links:
         return Page(items, next_links[0])
@@ -245,11 +252,12 @@ def _article_rows(source: Source, document) -> list[Item]:
         dates = row.xpath(".//time")
         if len(link) != 1 or not link[0].get("href") or not dates or not row.get("data-listing-row"):
             raise CollectionError("文章行缺少可核实的标题、链接、日期或标识")
-        summary = row.xpath('.//a[contains(@class, "_above-link")]/p | .//p[contains(@class,"_metaDescription")]')
+        summary = row.xpath('.//a[contains(@class, "_above-link")]//p | .//p[contains(@class,"_metaDescription")]')
         tags = tuple(dict.fromkeys(text(a) for a in row.xpath('.//a[contains(@class,"_link")]')))
-        items.append(Item(text(link[0]), urljoin(source.url, link[0].get("href")),
-                          listing_date(text(dates[0])), text(summary[0])[:280] if summary else "",
-                          tags, row.get("data-listing-row")))
+        card = Item(text(link[0]), urljoin(source.url, link[0].get("href")),
+                    listing_date(text(dates[0])), text(summary[0]) if summary else "",
+                    tags, row.get("data-listing-row"))
+        items.append(replace(card, summary=_excerpt(card.summary), content_hash=card.fingerprint))
     return items
 
 
