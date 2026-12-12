@@ -212,6 +212,32 @@ class TestCLI(TestCase):
         self.assertEqual(self.client.get.call_count, 1)
         self.assertEqual(path.read_bytes(), before)
 
+    def test_papers_show_replaced_and_missing_repositories_separately(self):
+        from test_papers import DAY, page, paper
+
+        first = page(paper(repo="org/old", stars=9),
+                     paper("2601.00002", repo="org/unlisted"),
+                     paper("2601.00003", repo="org/stable", stars=0),
+                     paper("2601.00004", repo="org/added"),
+                     paper("2601.00005", repo="org/missing", stars=8))
+        next_page = page(paper(repo="org/other", stars=0),
+                         paper("2601.00002"),
+                         paper("2601.00003", repo="org/stable", stars=12),
+                         paper("2601.00004", repo="org/added", stars=0),
+                         paper("2601.00005", repo="org/missing"))
+        self.client.get.side_effect = [first, next_page]
+        self.assertEqual(self.call("papers")[0], 0)
+        code, report, _ = self.call("papers")
+        self.assertEqual(code, 0)
+        self.assertIn("更换仓库 · [2601.12345]", report)
+        self.assertIn("`org/old` → `org/other`", report)
+        self.assertIn("不再列出仓库 · [2601.00002]", report)
+        self.assertIn("仓库星数变化 1 篇", report)
+        self.assertIn("补充星数 · [2601.00004]", report)
+        self.assertIn("不再列出星数 · [2601.00005]", report)
+        self.assertEqual(self.call("papers", "--on", str(DAY))[1], report)
+        self.assertEqual(self.client.get.call_count, 2)
+
     def test_papers_use_the_listed_day_and_compare_reordered_papers_by_id(self):
         from my_ai_news.papers import URL
         from my_ai_news.state import read_database
@@ -233,6 +259,10 @@ class TestCLI(TestCase):
         code, revised_report, _ = self.call("papers")
         self.assertEqual(code, 0)
         self.assertIn("多出 1 个论文编号，已有论文补充仓库 1 篇", revised_report)
+        self.assertIn("补充仓库 · [2601.00002]", revised_report)
+        self.assertIn("新增编号 · [2601.00003]", revised_report)
+        self.assertIn("位置变化 2 篇，点赞数变化 1 篇", revised_report)
+        self.assertIn("点赞合计从 20 变为 109", revised_report)
         self.assertIn("99 | `demo/research` |  |", revised_report)
         self.assertEqual(self.call("papers")[0], 1)
         self.assertEqual(self.call("papers", "--on", str(DAY))[1], revised_report)

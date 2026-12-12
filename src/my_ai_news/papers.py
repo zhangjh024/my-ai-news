@@ -139,6 +139,48 @@ def capture(db: sqlite3.Connection, client: Client, requested: date | None) -> d
     return listing.day
 
 
+def _changes(initial, rows) -> list[str]:
+    before = {row["paper_id"]: (i, row) for i, row in enumerate(initial)}
+    added = linked = moved = votes = stars = 0
+    details = []
+    for i, row in enumerate(rows):
+        pid, repo = row["paper_id"], row["repo"]
+        ref = f"[{pid}]({URL}/{pid})"
+        if pid not in before:
+            added += 1
+            details.append(f"- 新增编号 · {ref} · {_safe(row['title'])}")
+            continue
+        position, old = before[pid]
+        moved += position != i
+        votes += old["votes"] != row["votes"]
+        prior = old["repo"]
+        if prior.casefold() == repo.casefold():
+            if old["stars"] == row["stars"]:
+                continue
+            if old["stars"] is None:
+                details.append(f"- 补充星数 · {ref} · `{repo}` · {row['stars']}")
+            elif row["stars"] is None:
+                details.append(f"- 不再列出星数 · {ref} · `{repo}`")
+            else:
+                stars += 1
+        elif not prior:
+            linked += 1
+            details.append(f"- 补充仓库 · {ref} · `{repo}`")
+        elif not repo:
+            details.append(f"- 不再列出仓库 · {ref} · `{prior}`")
+        else:
+            details.append(f"- 更换仓库 · {ref} · `{prior}` → `{repo}`")
+    lines = ["", f"与同日首次快照相比，多出 {added} 个论文编号，已有论文补充仓库 {linked} 篇。",
+             f"已有论文中，位置变化 {moved} 篇，点赞数变化 {votes} 篇，同一仓库星数变化 {stars} 篇。"]
+    if votes:
+        prior_total = sum(row["votes"] for row in initial)
+        current_total = sum(row["votes"] for row in rows if row["paper_id"] in before)
+        lines.append(f"首次快照中这批论文的点赞合计从 {prior_total} 变为 {current_total}。")
+    if details:
+        lines.extend(["", *details])
+    return lines
+
+
 def render_papers(db: sqlite3.Connection, day: date) -> str:
     editions = db.execute("""
         SELECT * FROM paper_editions WHERE day=? ORDER BY id
@@ -147,7 +189,6 @@ def render_papers(db: sqlite3.Connection, day: date) -> str:
         raise CollectionError(f"{day} 没有每日论文榜快照")
     latest = editions[-1]
     rows = _rows(db, latest["id"])
-    initial = {row["paper_id"]: row for row in _rows(db, editions[0]["id"])}
     repos = sum(bool(r["repo"]) for r in rows)
     lines = [f"# Hugging Face 每日论文 · {day}", "",
              f"[采集入口]({latest['url']}) · 快照时间 {latest['observed']} · {len(rows)} 篇，"
@@ -155,10 +196,7 @@ def render_papers(db: sqlite3.Connection, day: date) -> str:
              "", "按网页上榜日归档，发表日取论文记录。点赞数和 GitHub 星数分列，空白表示未提供。",
              "仓库名取自榜单，未核实仓库内容、投票真实性或是否与官网重复。"]
     if len(editions) > 1:
-        added = sum(row["paper_id"] not in initial for row in rows)
-        linked = sum(bool(row["repo"]) and not initial[row["paper_id"]]["repo"]
-                     for row in rows if row["paper_id"] in initial)
-        lines.extend(["", f"与同日首次快照相比，多出 {added} 个论文编号，已有论文补充仓库 {linked} 篇。"])
+        lines.extend(_changes(_rows(db, editions[0]["id"]), rows))
     prev = latest["previous_day"]
     if prev and not db.execute("SELECT 1 FROM paper_editions WHERE day=?", (prev,)).fetchone():
         lines.extend(["", f"上一期 {prev} 未保存在本地，可用 `papers --date {prev}` 单独核对。"])
