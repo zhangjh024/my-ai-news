@@ -23,6 +23,27 @@ def _elapsed(now: datetime, observed: str) -> timedelta:
     return now.astimezone(timezone.utc) - datetime.fromisoformat(observed).astimezone(timezone.utc)
 
 
+def _model_coverage(db: sqlite3.Connection, source: Source, now: datetime, *, gaps_only=False) -> str:
+    if source.rule != "prompts":
+        return ""
+    last = db.execute("""
+        SELECT anchors FROM runs WHERE source=? AND status IN ('baseline','ok')
+        ORDER BY id DESC LIMIT 1
+    """, (source.id,)).fetchone()
+    if not last or not last["anchors"]:
+        return ""
+    # The current queue includes unvisited models with pending: or new:
+    # prefixes. They count towards the total, never as completed visits.
+    queue = set(json.loads(last["anchors"]))
+    rows = db.execute("SELECT link, last_seen FROM entries WHERE source=?", (source.id,))
+    recent = {link.partition("#")[0] for link, seen in rows
+              if timedelta(0) <= _elapsed(now, seen) <= timedelta(days=1)}
+    checked = len(queue & recent)
+    if not queue or (gaps_only and checked == len(queue)):
+        return ""
+    return f"近 24 小时核对模型页 {checked} / {len(queue)}"
+
+
 def status(db: sqlite3.Connection, sources: list[Source], now: datetime | None = None) -> str:
     """Summarize source health independently of the delivery checkpoint."""
     now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).replace(microsecond=0)
@@ -79,11 +100,13 @@ def status(db: sqlite3.Connection, sources: list[Source], now: datetime | None =
             state += "（距上次成功超过 24 小时）"
         elif sid in ages and ages[sid] < timedelta(0):
             state += "（成功时间在未来，请核对时钟）"
+        note = source.deferred or (row["note"] if row else "")
+        coverage = _model_coverage(db, source, now)
         cells = [source.label, state if source.rule else "未接入",
                  stamp(row["observed"]) if row else "—", stamp(row["success"]) if row else "—",
                  str(row["accepted"]) if row and row["success"] else "—",
                  latest.get(sid, "—"), f"{dated[sid]}/{totals[sid]}" if totals[sid] else "—",
-                 source.deferred or (row["note"] if row else "")]
+                 "；".join(filter(None, (note, coverage)))]
         lines.append("| " + " | ".join(map(_safe, cells)) + " |")
     return "\n".join(lines) + "\n"
 
@@ -193,7 +216,7 @@ def _baseline_preview(db, baseline, labels, stories, dates, catalog):
     return lines + empty
 
 
-def render(db: sqlite3.Connection, sources: list[Source], now: datetime) -> str:
+def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *, edition: date | None = None) -> str:
     last = db.execute("SELECT * FROM reports ORDER BY through_run DESC, written DESC LIMIT 1").fetchone()
     after = last["through_run"] if last else 0
     catalog = {s.id: s for s in sources}
@@ -209,6 +232,8 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime) -> str:
     missed = [s.label for s in sources if s.rule and s.id not in latest]
     baseline = [r["source"] for r in rows if r["status"] == "baseline"]
     notes = [r for r in latest.values() if r["status"] in ("baseline", "ok") and r["note"]]
+    partial = [(s.label, info) for s in sources
+               if (info := _model_coverage(db, s, now, gaps_only=True))]
     # A failure may have been the final observation in an earlier edition.
     failed = {r["source"] for r in rows if r["status"] == "error"}
     if after:
@@ -248,7 +273,7 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime) -> str:
         old = json.loads(first["previous"]) if first["previous"] else None
         groups[first["kind"]].append((first["source"], item, bylines, old))
 
-    day = now.date().isoformat()
+    day = (edition or now.date()).isoformat()
     since = f"自上次出报（{last['written']}）以来" if last else "自开始采集以来"
     lines = [f"# AI 官网日报 · {day}", "",
              f"{since}，新增 **{len(groups['new'])}** 条，修订 **{len(groups['revised'])}** 条，"
@@ -257,10 +282,12 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime) -> str:
              f"本期未查 {len(missed)} 个，尚未接入 {len(pending)} 个。"]
     if not checked:
         lines.extend(["", "**本期没有成功采集的来源，无法判断是否有更新。**"])
-    if failures or notes or missed or recovered or running or stale:
+    if failures or notes or missed or recovered or running or stale or partial:
         lines.extend(["", "## 覆盖提醒", ""])
         if stale:
             lines.append("- 超过 24 小时未成功采集 · " + _safe("、".join(stale)))
+        for label, info in partial:
+            lines.append(f"- 轮查未覆盖全部模型 · {_safe(label)}。{info}")
         for r in running:
             lines.append(f"- 采集尚未完成 · {_safe(labels.get(r['source'], r['source']))}")
         for r in failures + notes:
@@ -367,7 +394,7 @@ def save(db: sqlite3.Connection, sources: list[Source], directory: Path, now: da
     if db.execute("SELECT 1 FROM reports WHERE day=?", (day,)).fetchone():
         return restore(db, directory, scheduled.date())
     path = directory / report_path(scheduled.date())
-    body = render(db, sources, scheduled)
+    body = render(db, sources, now, edition=scheduled.date())
     end = db.execute("SELECT COALESCE(MAX(id), 0) FROM runs").fetchone()[0]
     written = now.isoformat(timespec="minutes")
     # A draft alone never advances the delivery checkpoint.

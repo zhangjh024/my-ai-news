@@ -27,6 +27,48 @@ def page(*days, variant="hello"):
 
 
 class TestPrompts(TestCase):
+    def test_recent_model_page_coverage_is_separate_from_a_complete_baseline(self):
+        from datetime import datetime, timedelta
+        from my_ai_news.report import render, save, status
+
+        client = Mock()
+        urls = {BASE + f"claude-{i}": page(2, 1) for i in range(8)}
+        urls[SOURCE.url] = index(range(8))
+        client.get.side_effect = urls.__getitem__
+        start = datetime.fromisoformat(NOW)
+        later = start + timedelta(hours=6)
+        with TemporaryDirectory() as tmp, database(Path(tmp)) as db:
+            update(db, SOURCE, client, NOW)
+            self.assertIn("近 24 小时核对模型页 6 / 8", status(db, [SOURCE], start))
+            update(db, SOURCE, client, later.isoformat())
+            limit = start + timedelta(days=1)
+            self.assertIn("近 24 小时核对模型页 8 / 8", status(db, [SOURCE], limit))
+            self.assertNotIn("近 24 小时核对模型页", render(db, [SOURCE], limit))
+            late = limit + timedelta(seconds=1)
+            note = "近 24 小时核对模型页 6 / 8"
+            self.assertIn(note, status(db, [SOURCE], late))
+            self.assertIn(note, render(db, [SOURCE], late))
+            # A directory change must not leave removed models in the denominator.
+            urls[SOURCE.url] = index(range(4))
+            update(db, SOURCE, client, late.isoformat())
+            self.assertIn("近 24 小时核对模型页 4 / 4", status(db, [SOURCE], late))
+            report = save(db, [SOURCE], Path(tmp), late, scheduled=limit).read_text()
+            self.assertNotIn("近 24 小时核对模型页", report)
+
+    def test_failed_model_batch_does_not_refresh_page_coverage(self):
+        from datetime import datetime, timedelta
+        from my_ai_news.report import status
+        client = Mock()
+        listing = index(range(2))
+        client.get.side_effect = [listing, page(1), page(1), listing, Restricted("stop")]
+        with TemporaryDirectory() as tmp, database(Path(tmp)) as db:
+            update(db, SOURCE, client, NOW)
+            later = datetime.fromisoformat(NOW) + timedelta(hours=25)
+            update(db, SOURCE, client, later.isoformat())
+            info = status(db, [SOURCE], later)
+            self.assertIn("stop", info)
+            self.assertIn("近 24 小时核对模型页 0 / 2", info)
+
     def test_new_models_across_batches_only_announce_each_latest_section(self):
         client = Mock()
         urls = {BASE + f"claude-{n}": page(1, 3, 2) for n in range(15)}
