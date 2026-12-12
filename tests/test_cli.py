@@ -69,6 +69,54 @@ class TestCLI(TestCase):
             self.assertTrue(error)
         self.assertIn("62 | 3 | 1 |", self.call("trending")[1])
 
+    @patch("my_ai_news.github_search.datetime")
+    def test_search_snapshots_compare_only_matching_ids_on_adjacent_days(self, clock):
+        from test_github_search import DAY, search
+
+        clock.now.return_value = datetime.combine(DAY, datetime.min.time(), timezone.utc)
+        next_day = DAY + timedelta(days=1)
+        self.client.get.side_effect = [
+            search((1, "team/a", 501), pages=2, total=2),
+            search((2, "org/b", 400), number=2, pages=2, total=2),
+            search((3, "team/a", 602), (1, "team/renamed", 520), (2, "org/b", 398), day=next_day),
+            search((2, "org/b", 412), day=DAY + timedelta(days=3)),
+        ]
+        code, first, _ = self.call("github-search", "--pages", "2")
+        self.assertEqual(code, 0)
+        self.assertIn("已核对末页合计", first)
+        self.assertIn("501 |  | 1", first)
+        self.assertEqual(self.call("github-search")[1], first)
+        clock.now.return_value += timedelta(days=1)
+        code, second, _ = self.call("github-search")
+        self.assertEqual(code, 0)
+        self.assertIn("602 |  | 1", second)
+        self.assertIn("520 | +19 | 1", second)
+        self.assertIn("398 | -2 | 1", second)
+        clock.now.return_value += timedelta(days=2)
+        self.assertIn("412 |  | 1", self.call("github-search")[1])
+        self.assertEqual(self.call("github-search", "--on", str(DAY))[1], first)
+        self.assertEqual(self.call("github-search", "--on", str(next_day))[1], second)
+        self.assertEqual(self.client.get.call_count, 4)
+        self.assertNotIn("team/renamed", self.call("report")[1])
+        self.assertEqual(self.call("report", "--save")[0], 2)
+
+    @patch("my_ai_news.github_search.datetime")
+    def test_partial_search_is_labelled_and_bad_page_limits_do_not_fetch(self, clock):
+        from test_github_search import DAY, search
+
+        self.enterContext(patch("my_ai_news.catalog.load", side_effect=ValueError("官网清单不可用")))
+        clock.now.return_value = datetime.combine(DAY, datetime.min.time(), timezone.utc)
+        self.client.get.return_value = search((1, "team/a", 501), pages=3, total=3)
+        self.assertEqual(self.call("github-search", "--pages", "0")[0], 2)
+        self.assertEqual(self.call("github-search", "--on", str(DAY), "--pages", "2")[0], 2)
+        self.assertFalse(list(Path(self.directory).iterdir()))
+        code, report, _ = self.call("github-search")
+        self.assertEqual(code, 0)
+        self.assertIn("只读了部分结果", report)
+        self.assertIn("候选 1 / 3", report)
+        self.assertEqual(self.call("github-search", "--pages", "2")[1], report)
+        self.assertEqual(self.client.get.call_count, 1)
+
     def test_status_does_not_initialize_an_empty_or_mistyped_directory(self):
         path = Path(self.directory) / "unknown"
         code, _, err = self.call("status", "--data-dir", str(path))

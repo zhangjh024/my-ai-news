@@ -70,6 +70,20 @@ CREATE TABLE IF NOT EXISTS github_trending (
     PRIMARY KEY(day, rank),
     UNIQUE(repo, day)
 );
+CREATE TABLE IF NOT EXISTS github_search (
+    day TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    page INTEGER NOT NULL,
+    observed TEXT NOT NULL,
+    total INTEGER NOT NULL,
+    pages INTEGER NOT NULL,
+    repo_id INTEGER NOT NULL,
+    repo TEXT NOT NULL COLLATE NOCASE,
+    stars INTEGER NOT NULL,
+    PRIMARY KEY(day, position),
+    UNIQUE(day, repo_id),
+    UNIQUE(day, repo)
+);
 """
 
 

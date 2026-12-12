@@ -1,14 +1,15 @@
 """Read the public GitHub repository search, checking both IDs and visible links."""
 
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 import json
 import re
+import sqlite3
 from urllib.parse import urlencode
 
 from lxml import etree, html
 
-from .http import CollectionError
+from .http import Client, CollectionError
 from .readers import text
 
 SITE = "https://github.com"
@@ -87,3 +88,76 @@ def _parse(doc, day, number):
             raise CollectionError("仓库没有按 star 数降序排列")
         rows.append(Candidate(rid, name, count))
     return SearchPage(total, pages, rows)
+
+
+def capture(db: sqlite3.Connection, client: Client, limit: int) -> date:
+    """Keep the first consistent, explicitly bounded sample for each UTC day."""
+    day = datetime.now(timezone.utc).date()
+    if db.execute("SELECT 1 FROM github_search WHERE day=?", (day.isoformat(),)).fetchone():
+        return day
+    if limit < 1:
+        raise ValueError("至少读取一页")
+    records = []
+    ids, names = set(), set()
+    previous = None
+    for number in range(1, limit + 1):
+        data = client.get(search_url(day, number))
+        observed = datetime.now(timezone.utc)
+        if observed.date() != day:
+            raise CollectionError("搜索跨过 UTC 午夜，未保存混合日期的结果")
+        result = parse_page(data, day, number)
+        if number == 1:
+            total, pages, size = result.total, result.pages, len(result.rows)
+        elif (total, pages) != (result.total, result.pages):
+            raise CollectionError("分页期间搜索结果总数变化，未保存")
+        if number < pages and (len(result.rows) != size or len(records) + size >= total):
+            raise CollectionError("搜索结果中间页长度变化，未保存")
+        for row in result.rows:
+            if row.repo_id in ids or row.name.lower() in names:
+                raise CollectionError("搜索结果含重复仓库，未保存")
+            if previous is not None and row.stars > previous:
+                raise CollectionError("搜索结果跨页排序变化，未保存")
+            previous = row.stars
+            ids.add(row.repo_id)
+            names.add(row.name.lower())
+            records.append((day.isoformat(), len(records) + 1, number,
+                            observed.isoformat(timespec="seconds"), total, pages,
+                            row.repo_id, row.name, row.stars))
+        if number == pages:
+            if len(records) != total:
+                raise CollectionError("末页合计与搜索总数不符，未保存")
+            break
+    with db:
+        db.executemany("""
+            INSERT INTO github_search(day, position, page, observed, total, pages, repo_id, repo, stars)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, records)
+    return day
+
+
+def render_search(db: sqlite3.Connection, day: date) -> str:
+    if not db.execute("PRAGMA table_info(github_search)").fetchone():
+        raise CollectionError(f"{day} 没有新仓库搜索快照")
+    rows = db.execute("""
+        SELECT curr.*, curr.stars - prev.stars AS growth
+        FROM github_search curr LEFT JOIN github_search prev
+          ON prev.repo_id=curr.repo_id AND prev.day=date(curr.day,'-1 day')
+        WHERE curr.day=? ORDER BY curr.position
+    """, (day.isoformat(),)).fetchall()
+    if not rows:
+        raise CollectionError(f"{day} 没有新仓库搜索快照")
+    last = rows[-1]
+    coverage = "只读了部分结果" if last["page"] < last["pages"] else "已核对末页合计"
+    lines = [f"# GitHub 新仓库搜索 · {day}", "",
+             f"[查看搜索条件]({search_url(day)}) · 最近 7 天创建，超过 100 星，按总星数降序。",
+             f"{coverage}，收录候选 {len(rows)} / {last['total']}，页数 {last['page']} / {last['pages']}。",
+             "", "按 UTC 记录。变化是同一仓库编号与前一日快照的总星数之差，缺少对照时留空。",
+             "分页时结果可能变化。尚未核实 AI 相关性、项目质量或 star 真实性。", "",
+             "| 顺序 | 仓库 | 总 star | 较前一日 | 页码 | 观察时间（UTC） |",
+             "|---:|---|---:|---:|---:|---|"]
+    for row in rows:
+        growth = "" if row["growth"] is None else f"{row['growth']:+d}"
+        repo = row["repo"]
+        lines.append(f"| {row['position']} | [`{repo}`]({SITE}/{repo}) | {row['stars']} | "
+                     f"{growth} | {row['page']} | {row['observed'][11:19]} |")
+    return "\n".join(lines) + "\n"

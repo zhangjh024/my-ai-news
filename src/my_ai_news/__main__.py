@@ -15,6 +15,15 @@ def run_collection(entries, args, parser):
     from .state import DEFAULT_DIR, database, read_database, update
 
     directory = args.data_dir or DEFAULT_DIR
+    if args.command == "github-search":
+        from .github_search import capture, render_search
+        if args.pages < 1:
+            parser.error("--pages 至少为 1")
+        connection = read_database if args.on else database
+        with connection(directory) as db:
+            day = args.on or capture(db, Client(), args.pages)
+            print(render_search(db, day), end="")
+        return 0
     if args.command == "trending":
         from .trending import capture, render_daily
         connection = read_database if args.on else database
@@ -95,6 +104,12 @@ def main() -> int:
     trending.add_argument("--data-dir", type=Path, help="本地状态目录")
     trending.add_argument("--on", type=date.fromisoformat, metavar="YYYY-MM-DD",
                           help="只读查看指定 UTC 观察日的已有快照")
+    search = commands.add_parser("github-search", help="独立试查近期新建、超过 100 星的公开仓库")
+    search.add_argument("--data-dir", type=Path, help="本地状态目录")
+    search_mode = search.add_mutually_exclusive_group()
+    search_mode.add_argument("--pages", type=int, default=1, help="首次保存的页数上限，默认只查首页")
+    search_mode.add_argument("--on", type=date.fromisoformat, metavar="YYYY-MM-DD",
+                             help="只读查看指定 UTC 观察日的已有搜索快照")
     collect = commands.add_parser("collect", help="采集并保存增量，首次只建基线")
     collect.add_argument("--source", action="append", default=[], help="限制到指定信源 ID，可重复")
     collect.add_argument("--data-dir", type=Path, help="本地状态目录，试跑请用临时目录")
@@ -117,8 +132,9 @@ def main() -> int:
                       help="按标注的发布日期回看本地记录，不登记出报")
     args = parser.parse_args()
     try:
-        entries = [] if args.command == "report" and args.restore else catalog.load()
-        if args.command in ("collect", "report", "run", "status", "trending"):
+        independent = args.command in ("trending", "github-search") or (args.command == "report" and args.restore)
+        entries = [] if independent else catalog.load()
+        if args.command in ("collect", "report", "run", "status", "trending", "github-search"):
             return run_collection(entries, args, parser)
         if args.check:
             if catalog.LIST.read_text(encoding="utf-8") != catalog.markdown(entries):

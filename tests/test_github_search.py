@@ -1,10 +1,14 @@
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from html import escape
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import Mock, patch
 
-from my_ai_news.github_search import parse_page, search_url
-from my_ai_news.http import CollectionError
+from my_ai_news.github_search import capture, parse_page, search_url
+from my_ai_news.http import CollectionError, Restricted
+from my_ai_news.state import database
 
 DAY = date(2026, 1, 3)
 
@@ -57,3 +61,33 @@ class TestSearchPage(TestCase):
                      search((7, "team/a", 500), (8, "team/b", 501))]:
             with self.subTest(data=data[:100]), self.assertRaises(CollectionError):
                 parse_page(data, DAY, 1)
+
+
+class TestSearchCapture(TestCase):
+    @patch("my_ai_news.github_search.datetime")
+    def test_failed_pagination_never_leaves_a_snapshot(self, clock):
+        clock.now.return_value = datetime.combine(DAY, datetime.min.time(), timezone.utc)
+        client = Mock()
+        first = search((1, "a/b", 501), pages=2, total=2)
+        last = search((2, "a/c", 400), number=2, pages=2, total=2)
+        with TemporaryDirectory() as tmp, database(Path(tmp)) as db:
+            for bad in [Restricted("stop"), first,
+                        last.replace(b'"result_count": 2', b'"result_count": 3'),
+                        search((1, "a/new", 400), number=2, pages=2, total=2),
+                        search((2, "A/B", 401), number=2, pages=2, total=2),
+                        search((2, "a/c", 502), number=2, pages=2, total=2)]:
+                client.get.side_effect = [first, bad]
+                with self.assertRaises(CollectionError):
+                    capture(db, client, 2)
+                self.assertFalse(db.execute("SELECT * FROM github_search").fetchall())
+            client.get.side_effect = [first, last]
+            stamp = clock.now.return_value
+            clock.now.side_effect = [stamp, stamp, stamp + timedelta(days=1)]
+            with self.assertRaisesRegex(CollectionError, "午夜"):
+                capture(db, client, 2)
+            self.assertFalse(db.execute("SELECT * FROM github_search").fetchall())
+            clock.now.side_effect = [stamp, stamp, stamp + timedelta(seconds=4)]
+            client.get.side_effect = [first, last]
+            self.assertEqual(capture(db, client, 3), DAY)
+            times = db.execute("SELECT count(DISTINCT observed) FROM github_search")
+            self.assertEqual(times.fetchone()[0], 2)

@@ -1,6 +1,6 @@
 # my-ai-news
 
-从公开官网收集 AI 生态动态，在本机生成 Markdown 日报。当前日报覆盖[官网清单](docs/sources/official-sites/official-sites.md)，运行 `./news sources` 可查看逐项接入状态。GitHub 日榜可单独保存，其他平台仍在试跑。
+从公开官网收集 AI 生态动态，在本机生成 Markdown 日报。当前日报覆盖[官网清单](docs/sources/official-sites/official-sites.md)，运行 `./news sources` 可查看逐项接入状态。GitHub 日榜和新仓库搜索可单独保存，其他平台仍在试跑。
 
 ## 先试一个来源
 
@@ -55,6 +55,17 @@ trial="$(mktemp -d)"
 首次调用 `trending` 时读取公开的全语言日榜，按 UTC 观察日存入本地库，再输出 Markdown。当天重复调用沿用首次保存的快照。`--on` 只查询已有记录。两种命令都支持 `--data-dir`，回看时将示例日期换成实际采集日。
 
 快照按网页顺序列出所有候选，保留总 star、网页标的当日新增和在本地快照中出现的天数。还需按[新项目发现方法](docs/sources/github-huggingface/discover-new-projects.md)核对项目用途和可信度。`run` 不会自动读取日榜，候选也不会进入官网日报。
+
+## 单独试跑 GitHub 新仓库搜索
+
+```sh
+./news github-search --pages 2
+./news github-search --on 2026-12-12
+```
+
+搜索最近 7 天创建、超过 100 星的公开仓库，按总星数降序。默认只读首页。`--pages` 指定首次保存的页数上限。同一个 UTC 观察日沿用首次快照，再次调用不会扩页。换成自己的观察日可用 `--on` 只读回看。两个命令都支持 `--data-dir`。
+
+结果列出实际覆盖页数、搜索总量和每页观察时间。只与前一天出现过的同一仓库编号比较总星数，缺少对照时留空。跨页重复、顺序颠倒、总数变化或访问受限时整次不保存。候选仍需核实用途和热度，未接入 `run` 或官网日报。
 
 ## 可选的 Chrome 读取
 
