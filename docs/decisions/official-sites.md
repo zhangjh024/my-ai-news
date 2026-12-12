@@ -144,6 +144,11 @@
 - [API 更新页](https://docs.grok.com/developers/release-notes)核对到 60 个不同的小节锚点。部分栏目标题只有月份，日期按网页保留月日，只有明确写了年份的部分才合成年月日。
 - 首条说明在版本号中间含有可换行标记，按文本片段加空格会改变版本号。改成只在段落、列表等块之间补空格。对照原文和含换行标记的合成样例，版本号保持完整。
 
+## 2026-12-12 对照 Grok 总更新页和产品分栏
+
+- [总页](https://grok.com/product/changelog)有 24 条，15 条 Build、9 条 Bot。逐一核对产品页面声明的订阅，[Grok](https://grok.com/product/grok/changelog/rss.xml) 有 60 条，[Bot](https://grok.com/product/bot/changelog/rss.xml) 有 93 条，[Build](https://grok.com/product/build/changelog/rss.xml) 有 216 条，[API](https://grok.com/product/api/changelog/rss.xml) 有 31 条。共 400 个不同链接，包含总页全部 24 条。未逐一验证历史锚点能否定位。
+- **处理**：保留同一个清单来源，读取已列明的分产品订阅，分别验证连续性。用合成样例验证一个分栏断档时，其他栏正常也会报错。整组成功才更新进度，代价是某个分栏失效会推迟同组其他栏的更新。
+
 ## 待定
 
 - 是否安装系统定时任务、采用本机通知或其他送达方式。建议先看本地日报，确认内容和漏收提示有用后再开通知。

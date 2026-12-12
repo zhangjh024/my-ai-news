@@ -41,6 +41,7 @@ class Source:
     exclude: tuple[str, ...] = ()
     include: tuple[str, ...] = ()
     selectors: Selectors | None = None
+    channels: dict[str, str] | None = None
 
     @property
     def label(self) -> str:
@@ -73,7 +74,7 @@ def load(path: Path = CONFIG) -> list[Source]:
         except TypeError as exc:
             raise ValueError(f"信源配置字段错误：{exc}") from exc
         if not all(isinstance(v, str) and v.strip() for k, v in row.items()
-                   if k not in ("require_tags", "review_only", "include", "exclude", "selectors")):
+                   if k not in ("require_tags", "review_only", "include", "exclude", "selectors", "channels")):
             raise ValueError(f"字段值无效：{source.id}")
         if (not isinstance(source.require_tags, bool) or not isinstance(source.review_only, bool)
                 or source.identity not in ("version", "auto")):
@@ -86,11 +87,16 @@ def load(path: Path = CONFIG) -> list[Source]:
             raise ValueError(f"HTML 规则缺少文章链接：{source.id}")
         if source.rule == "daily" and not source.selectors.date:
             raise ValueError(f"更新日志缺少分组日期：{source.id}")
-        if source.rule not in ("", "feed", "anthropic", "html", "daily") or (source.rule == "feed" and not source.feed):
+        if (source.channels is not None and not isinstance(source.channels, dict)
+                or (source.rule == "channels") != bool(source.channels)):
+            raise ValueError(f"产品订阅配置无效：{source.id}")
+        if source.rule not in ("", "feed", "channels", "anthropic", "html", "daily") or (source.rule == "feed" and not source.feed):
             raise ValueError(f"采集规则或订阅地址无效：{source.id}")
         if not re.fullmatch(r"[a-z0-9-]+", source.id) or source.id in seen:
             raise ValueError(f"信源 ID 无效或重复：{source.id}")
-        for url in (source.url, source.feed):
+        for url in (source.url, source.feed, *(source.channels or {}).values()):
+            if not isinstance(url, str):
+                raise ValueError(f"缺少订阅地址：{source.id}")
             if url:
                 parts = urlsplit(url)
                 if parts.scheme != "https" or not parts.hostname or parts.username is not None:

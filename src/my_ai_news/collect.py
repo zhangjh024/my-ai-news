@@ -1,6 +1,6 @@
 """Bounded, same-origin pagination. Continuity is checked before filtering."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from urllib.parse import urljoin, urlsplit
 
 from lxml import etree
@@ -20,6 +20,8 @@ class Snapshot:
 
 def collect(source: Source, client: Client, previous: tuple[str, ...] = (),
             *, max_pages: int = 5) -> Snapshot:
+    if source.channels:
+        return _channels(source, client, previous, max_pages)
     url = source.feed if source.rule == "feed" else source.url
     origin = urlsplit(url).netloc
     visited = set()
@@ -55,3 +57,24 @@ def collect(source: Source, client: Client, previous: tuple[str, ...] = (),
             raise CollectionError("与上次成功列表重叠不足，未找到可继续的下一页，可能漏收")
         url = urljoin(url, page.next_url)
     raise CollectionError(f"读取 {max_pages} 页仍未接上上次记录，可能漏收")
+
+
+def _channels(source, client, previous, max_pages):
+    """A busy product must not hide a gap in another product's list."""
+    anchors, items = [], []
+    pages = 0
+    for name, feed in source.channels.items():
+        prefix = name + "|"
+        prior = tuple(k[len(prefix):] for k in previous if k.startswith(prefix))
+        part = replace(source, rule="feed", channels=None, feed=feed)
+        try:
+            result = collect(part, client, prior, max_pages=max_pages)
+        except CollectionError as exc:
+            raise CollectionError(f"{name} 分栏失败，未推进这组进度。{exc}") from exc
+        anchors.extend(prefix + k for k in result.anchors)
+        for item in result.batch.items:
+            items.append(replace(item, tags=(name, *item.tags),
+                                 uid=prefix + item.uid if item.uid else ""))
+        pages += result.pages
+    items.sort(key=lambda i: i.published, reverse=True)
+    return Snapshot(select(source, items), tuple(anchors), pages)

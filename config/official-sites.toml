@@ -523,6 +523,8 @@ notes = "Grok 各产品的发布：Grok、Grok Bot、Grok Build、Voice、Image 
 
 [[source]]
 id = "grok-releases"
+rule = "channels"
+channels = { Grok = "https://grok.com/product/grok/changelog/rss.xml", Bot = "https://grok.com/product/bot/changelog/rss.xml", Build = "https://grok.com/product/build/changelog/rss.xml", API = "https://grok.com/product/api/changelog/rss.xml" }
 company = "xAI"
 name = "Grok Release notes"
 url = "https://grok.com/product/changelog"
