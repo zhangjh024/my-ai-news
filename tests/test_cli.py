@@ -75,6 +75,43 @@ class TestCLI(TestCase):
         self.assertEqual(self.call("report"), before)
         self.assertEqual(db.read_bytes(), content)
 
+    def test_repository_discussions_join_dated_snapshots_without_registering_news(self):
+        from my_ai_news.state import database
+        from test_discussions import DAY, result, story
+        args = ("discussions", "--repositories", "--date", str(DAY))
+        with database(Path(self.directory)) as db:
+            self.assertEqual(self.call(*args)[0], 1)
+            self.client.get.assert_not_called()
+            with db:
+                db.execute("INSERT INTO github_search VALUES ('2026-02-03',1,1,'test',1,1,10,'Lab/Tool',50)")
+                db.execute("INSERT INTO github_trending VALUES ('2026-01-31','test',1,'lab/tool',10,2,10)")
+                db.execute("INSERT INTO paper_editions VALUES (1,'2026-02-02',NULL,'test','test')")
+                db.execute("INSERT INTO daily_papers VALUES (1,1,'2601.12345','Paper','2026-01-30',1,"
+                           "'lab/tool',NULL)")
+        origin = "https://github.com/lab/tool"
+        root = dict(story(1, origin, points=70), title="Read [this]")
+        self.client.get.return_value = result(
+            root, story(2, origin + "/issues/10#issuecomment-1", points=55),
+            story(3, origin + "/releases/tag/v1.0.0", points=67),
+            story(4, origin + "/pull/9"), story(5, origin + "/blob/main/README.md"),
+            story(6, "https://github.com/other/tool"), story(7, "https://other.org/lab/tool"),
+            story(8, origin + "/commits/main"), story(9, origin + "/issues"))
+        path = Path(self.directory) / "news.sqlite3"
+        before = path.read_bytes()
+        code, text, _ = self.call(*args)
+        self.assertEqual(code, 0)
+        self.assertIn("5 篇主帖", text)
+        self.assertIn("1 个仓库名", text)
+        self.assertIn(r"Read \[this\]", text)
+        for marker in ("2026-02-03", "2026-01-31", "2026-02-02", "2601.12345", "2026-01-30",
+                       "issue", "PR", "发布", "文件", "项目", "#issuecomment-1"):
+            self.assertIn(marker, text)
+        self.assertNotIn("id=6)", text)
+        self.assertNotIn("id=8)", text)
+        self.assertLess(text.index("id=3)"), text.index("id=2)"))
+        self.assertEqual(self.client.get.call_count, 1)
+        self.assertEqual(path.read_bytes(), before)
+
     def test_papers_use_the_listed_day_and_compare_reordered_papers_by_id(self):
         from my_ai_news.papers import URL
         from my_ai_news.state import read_database

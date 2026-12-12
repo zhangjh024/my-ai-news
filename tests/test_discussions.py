@@ -1,10 +1,12 @@
+from contextlib import closing
 from datetime import date, datetime, timezone
 import json
+import sqlite3
 from unittest import TestCase
 from unittest.mock import Mock, patch
 from urllib.parse import urlencode
 
-from my_ai_news.discussions import _params, lookup
+from my_ai_news.discussions import _params, _repository, lookup, repository_evidence
 from my_ai_news.http import CollectionError, Restricted
 
 DAY = date(2026, 2, 1)
@@ -27,6 +29,38 @@ def result(*rows, number=0, total=None, **fields):
 
 
 class TestDiscussions(TestCase):
+    def test_repository_links_require_a_recognized_github_target(self):
+        root = "https://github.com/Lab-1/X.Y_2"
+        self.assertEqual(_repository(root + "?tab=readme"), ("lab-1/x.y_2", "项目"))
+        for url in (root + "/issues/0", root + "/pull/5/other", root + "/blob/x/%2e%2e/b",
+                    root + "/tags", root.replace("github.com", "github.com.example.org")):
+            self.assertIsNone(_repository(url))
+
+    def test_archive_reads_legacy_rows_and_flags_reused_names(self):
+        db = self.enterContext(closing(sqlite3.connect(":memory:")))
+        db.executescript("""
+            CREATE TABLE github_trending(day, repo);
+            INSERT INTO github_trending VALUES ('2026-01-30', 'Org/Repo');
+        """)
+        self.assertEqual(repository_evidence(db), {"org/repo": ["日榜首次记录 2026-01-30"]})
+        db.executescript("""
+            CREATE TABLE github_search(day, repo, repo_id);
+            INSERT INTO github_search VALUES ('2026-02-01', 'org/repo', 10),
+                ('2026-02-02', 'org/REPO', 11);
+        """)
+        self.assertIn("没能核实", repository_evidence(db)["org/repo"][0])
+
+    def test_replaced_paper_links_are_ignored_only_for_the_corrected_day(self):
+        db = self.enterContext(closing(sqlite3.connect(":memory:")))
+        db.executescript("""
+            CREATE TABLE paper_editions(id, day);
+            CREATE TABLE daily_papers(edition, position, paper_id, published, repo);
+            INSERT INTO paper_editions VALUES (1,'2026-02-01'), (2,'2026-02-01'), (3,'2026-02-02');
+            INSERT INTO daily_papers VALUES (1,1,'2601.00001','2026-01-30','org/wrong'),
+                (2,1,'2601.00001','2026-01-30','org/right'), (3,1,'2601.00002','2026-01-31','org/next');
+        """)
+        self.assertEqual(set(repository_evidence(db)), {"org/right", "org/next"})
+
     def test_search_matches_one_utc_day_and_only_gets_search_pages(self):
         client = Mock()
         client.get.return_value = result(story(1, "https://example.org/list/?utm_medium=x#v2"),
