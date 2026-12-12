@@ -612,6 +612,14 @@
 - **标题有差异**：[Beyond PII](https://research.google/pubs/beyond-pii-how-users-perceive-and-attempt-to-mitigate-implicit-llm-inference/) 链接的[登记记录](https://api.crossref.org/works/10.1145/3772318.3791762)线上出版为 2026-04-13，副标题有差异。[多任务模型论文](https://research.google/pubs/learned-task-relationships-in-multi-task-models/)链接的[登记记录](https://api.crossref.org/works/10.1145/3773078.3831878)线上出版为 2026-09-27，标题和作者顺序都不同。没有用登记信息覆盖官网标题。
 - **结论**：这 3 个链接指向的论文都早已出版。网页首屏变化、目录收录和论文出版是不同的事，没能核实它们进入 Google 目录的日期。仍按待核对处理。
 
+## 2026-12-12 复核余下的 Google Research 待核对条目
+
+- **预印本**：[联邦计算论文](https://research.google/pubs/hardening-confidential-federated-compute-against-side-channel-attacks/)与 [arXiv 条目](https://arxiv.org/abs/2603.21469)的题名和作者名单对应。首次提交为 2026-03-23，只能证明那时已有预印本。
+- **会议题录**：[编程 agent 论文](https://research.google/pubs/when-correct-is-not-safe-can-we-trust-functionally-correct-patches-generated-by-code-agents-2/)指向的 [ACL Anthology 题录](https://aclanthology.org/2026.acl-long.707/)标为 2026 年 7 月，没有精确到日。
+- **相似页面**：[芯片验证论文](https://research.google/pubs/navigating-the-cutting-edge-strategic-verification-of-ufs-50-in-next-gen-ai-socs/)列 6 位作者，Google 上另一页带 [Full Paper 标记](https://research.google/pubs/full-paper-navigating-the-cutting-edge-strategic-verification-of-ufs-50-in-next-generation-ai-socs/)的题名很接近，列 7 位作者。两页都只写 2026 年，没能核实具体日期和版本关系。
+- **访问受限**：[物联网评论分析](https://research.google/pubs/llm-powered-analysis-of-iot-user-reviews-tracking-and-ranking-security-and-privacy-concerns/)的出版方页面提示拒绝访问，已停止。没能核实完整日期。
+- **合计**：本批 4 条加上前次 3 条，有 5 条能核到更早的公开或出版记录，2 条日期没能核实。没有把预印本、会议月份或年份当成目录的新增日期。
+
 ## 待定
 
 - OpenAI 未标分类的条目可沿用全部略过的做法，也可只列出当天首次出现的标题供复核。建议单列候选，先不混入新增。隐私说明和项目公告也会缺标签，直接放开则会带入客户案例，历史未标分类的记录也不应一次报新。
