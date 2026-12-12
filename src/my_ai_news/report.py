@@ -216,6 +216,24 @@ def _baseline_preview(db, baseline, labels, stories, dates, catalog):
     return lines + empty
 
 
+def _collection_gaps(db: sqlite3.Connection, rows, after: int) -> set[str]:
+    # Sleep and skipped invocations leave no error row. Include the last success
+    # before the report boundary, then inspect every consecutive pair in order.
+    previous = dict(db.execute("""
+        SELECT source, observed FROM runs WHERE id IN (
+            SELECT max(id) FROM runs WHERE id<=? AND status IN ('ok','baseline') GROUP BY source
+        )
+    """, (after,)))
+    gaps = set()
+    for row in rows:
+        if row["status"] in ("ok", "baseline"):
+            sid, observed = row["source"], row["observed"]
+            if sid in previous and _elapsed(datetime.fromisoformat(observed), previous[sid]) > timedelta(days=1):
+                gaps.add(sid)
+            previous[sid] = observed
+    return gaps
+
+
 def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *, edition: date | None = None) -> str:
     last = db.execute("SELECT * FROM reports ORDER BY through_run DESC, written DESC LIMIT 1").fetchone()
     after = last["through_run"] if last else 0
@@ -227,6 +245,7 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *, edit
     running = [r for r in latest.values() if r["status"] == "running"]
     stale = [labels.get(sid, sid) for sid, r in latest.items()
              if r["status"] in ("baseline", "ok") and _elapsed(now, r["observed"]) > timedelta(days=1)]
+    gaps = _collection_gaps(db, rows, after)
     checked = len(latest) - len(failures) - len(running)
     pending = [s.label + (f"（{s.deferred}）" if s.deferred else "") for s in sources if not s.rule]
     missed = [s.label for s in sources if s.rule and s.id not in latest]
@@ -282,10 +301,13 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *, edit
              f"本期未查 {len(missed)} 个，尚未接入 {len(pending)} 个。"]
     if not checked:
         lines.extend(["", "**本期没有成功采集的来源，无法判断是否有更新。**"])
-    if failures or notes or missed or recovered or running or stale or partial:
+    if failures or notes or missed or recovered or running or stale or gaps or partial:
         lines.extend(["", "## 覆盖提醒", ""])
         if stale:
             lines.append("- 超过 24 小时未成功采集 · " + _safe("、".join(stale)))
+        if gaps:
+            names = "、".join(labels.get(sid, sid) for sid in sorted(gaps))
+            lines.append("- 两次成功采集间隔超过 24 小时，短列表可能漏收 · " + _safe(names))
         for label, info in partial:
             lines.append(f"- 轮查未覆盖全部模型 · {_safe(label)}。{info}")
         for r in running:

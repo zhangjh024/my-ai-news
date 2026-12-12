@@ -339,6 +339,26 @@ class TestDigest(TestCase):
         self.assertIn("过去 24 小时内有成功记录 **0 / 2**",
                       status(self.db, self.sources, TOMORROW + timedelta(seconds=1)))
 
+    def test_reconnecting_after_a_gap_warns_once_even_without_errors(self):
+        def observe(source, when):
+            run(self.db, feed(source.id), source)
+            self.db.execute("UPDATE runs SET observed=? WHERE id=(SELECT max(id) FROM runs)",
+                            (when.isoformat(),))
+
+        observe(SOURCE, TODAY.astimezone(timezone(timedelta(hours=-5))))
+        observe(OTHER, TODAY - timedelta(seconds=1))
+        save(self.db, self.sources, self.path, TODAY)
+        observe(SOURCE, TOMORROW)
+        observe(OTHER, TOMORROW)
+        observe(OTHER, TOMORROW + timedelta(hours=1))
+        text = save(self.db, self.sources, self.path, TOMORROW + timedelta(hours=1)).read_text()
+        self.assertIn("已检查 2 / 2", text)
+        warnings = [line for line in text.splitlines() if "间隔超过 24 小时" in line]
+        self.assertEqual(len(warnings), 1)
+        self.assertIn(OTHER.label, warnings[0])
+        self.assertNotIn(SOURCE.label, warnings[0])
+        self.assertNotIn("间隔超过 24 小时", render(self.db, self.sources, TOMORROW + timedelta(days=1)))
+
     def test_recent_success_and_later_error_are_both_visible(self):
         run(self.db, feed("a"))
         run(self.db, Restricted("需要验证"))
