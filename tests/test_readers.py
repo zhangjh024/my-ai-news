@@ -234,11 +234,32 @@ class TestPublicLists(TestCase):
         source = next(s for s in load() if s.id == "antigravity-changelog")
         page = read_page(source, b"""
             <article class="release-entry" id="tab-a" data-release-key="model/one">
+              <p>Model description</p>
               <h3 class="rn-headline model">New model</h3><time>May 4, 2026</time></article>
             <article class="release-entry" id="tab-b" data-release-key="model/one">
+              <p>Model description</p>
               <h3 class="rn-headline model">New model</h3><time>May 4, 2026</time></article>
             <article class="release-entry" id="app-v2">
+              <p>App changes</p><details><ul><li>Fix</li></ul></details>
               <h3 class="rn-headline">New version</h3><time>May 4, 2026</time></article>""")
         batch = select(source, page.items)
         self.assertEqual(len(batch.items), 2)
         self.assertEqual(batch.duplicates, 1)
+
+    def test_release_card_details_are_compared_but_not_stored(self):
+        from my_ai_news.catalog import load
+        source = next(s for s in load() if s.id == "antigravity-changelog")
+        html = b"""<article class="release-entry" id="version">
+          <h3 class="rn-headline">Release</h3><time>May 4, 2026</time>
+          <p>Short description</p><details><ul><li>One</li><li>Two</li></ul></details>
+          </article>"""
+        first, = read_page(source, html).items
+        updated, = read_page(source, html.replace(b"Two", b"Three")).items
+        corrected, = read_page(source, html.replace(b"May 4", b"May 5")).items
+        self.assertEqual(first.summary, updated.summary)
+        self.assertNotIn("Two", repr(first))
+        self.assertNotEqual(first.fingerprint, updated.fingerprint)
+        self.assertEqual(first.fingerprint, corrected.fingerprint)
+        for bad in (html.replace(b"li>", b"em>"), html.replace(b"Two", b""), html.replace(b"p>", b"span>")):
+            with self.assertRaises(CollectionError):
+                read_page(source, bad)

@@ -23,6 +23,7 @@ class Selectors:
     prefix: str = ""
     uid: str = ""
     current_page: str = ""  # When present, next names a page number for ?page=N.
+    details: str = ""  # Full change descriptions for comparison, never stored.
 
 
 @dataclass(frozen=True)
@@ -111,6 +112,9 @@ def load(path: Path = CONFIG) -> list[Source]:
             raise ValueError(f"HTML 规则缺少文章链接：{source.id}")
         if source.selectors and source.selectors.current_page and not source.selectors.next:
             raise ValueError(f"页码规则需要下一页选择器：{source.id}")
+        if source.selectors and source.selectors.details and (
+                source.rule != "html" or source.identity == "version" or not source.selectors.summary):
+            raise ValueError(f"变更明细需要带摘要的网页列表：{source.id}")
         if source.listing_url and (source.rule != "html" or
                                    urlsplit(source.listing_url).netloc != urlsplit(source.url).netloc):
             raise ValueError(f"需要同站的列表页：{source.id}")

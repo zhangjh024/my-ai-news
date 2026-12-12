@@ -426,6 +426,7 @@ date = ".//time"
 summary = ".//p"
 tags = ".//h3[@class=\"rn-version-heading\"] | ancestor::div[starts-with(@id,\"panel-\")]//h2[1]"
 uid = "@data-release-key"
+details = ".//li | self::article[@data-release-key]//p"
 
 [[source]]
 id = "google-workspace"

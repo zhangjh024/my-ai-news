@@ -435,6 +435,12 @@ def _listing(source: Source, data: bytes) -> Page:
         uid = first(row, selectors.uid)
         digest = ""
         summary = first(row, selectors.summary)
+        if selectors.details:
+            parts = [text(node) for node in row.xpath(selectors.details)]
+            if not summary or not parts or not all(parts):
+                raise CollectionError("更新卡片缺少摘要或变更明细")
+            fields = [title, sorted(set(tags)), summary, parts]
+            digest = sha256(json.dumps(fields, ensure_ascii=False).encode()).hexdigest()
         if source.rule == "anchored-log":
             if not row.get("id") or link != "#" + row.get("id") or link in anchors:
                 raise CollectionError("更新小节锚点缺失、重复或与标题不一致")
