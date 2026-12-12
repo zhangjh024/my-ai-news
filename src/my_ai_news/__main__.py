@@ -1,4 +1,5 @@
 import argparse
+from contextlib import nullcontext
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 import sqlite3
@@ -11,7 +12,7 @@ from .http import CollectionError
 def run_collection(entries, args, parser):
     from .http import Client
     from .report import file_differs, published_on, render, report_path, restore, save, saved_copy, status
-    from .schedule import due
+    from .schedule import due, preview
     from .state import DEFAULT_DIR, database, read_database, update
 
     directory = args.data_dir or DEFAULT_DIR
@@ -102,6 +103,13 @@ def run_collection(entries, args, parser):
     selected = [s for s in active if not args.source or s.id in args.source]
     if not selected:
         parser.error("没有可采集的来源")
+    if args.command == "run" and args.dry_run:
+        if (directory.exists() or directory.is_symlink()) and not directory.is_dir():
+            parser.error(f"不是数据目录：{directory}")
+        path = directory / "news.sqlite3"
+        with (read_database(directory) if path.exists() or path.is_symlink() else nullcontext()) as db:
+            print(preview(db, directory, selected, datetime.now(), args.hour, args.interval))
+        return 0
     client = Client(browser=args.browser)
     failed = False
     with database(directory) as db:
@@ -181,6 +189,7 @@ def main() -> int:
     collect.add_argument("--source", action="append", default=[], help="限制到指定信源 ID，可重复")
     collect.add_argument("--data-dir", type=Path, help="本地状态目录，试跑请用临时目录")
     run = commands.add_parser("run", help="检查本地时段，只做本次到期的采集和出报")
+    run.add_argument("--dry-run", action="store_true", help="只读预检当前时段的采集与出报状态，不联网")
     run.add_argument("--data-dir", type=Path, help="本地状态目录")
     run.add_argument("--hour", type=int, choices=range(24), default=8, help="本地出报小时，默认 8")
     run.add_argument("--interval", type=int, choices=(1, 2, 3, 4, 6, 8, 12, 24), default=6,

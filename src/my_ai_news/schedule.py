@@ -1,9 +1,11 @@
 """Compute which work is due on explicit invocation. No background processes."""
 
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 import sqlite3
 
 from .catalog import Source
+from .report import file_differs, report_path, saved_copy
 
 
 def slot_start(now: datetime, hour: int, interval: int) -> datetime:
@@ -16,8 +18,10 @@ def slot_start(now: datetime, hour: int, interval: int) -> datetime:
     return start
 
 
-def due(db: sqlite3.Connection, sources: list[Source], now: datetime,
+def due(db: sqlite3.Connection | None, sources: list[Source], now: datetime,
         hour: int, interval: int) -> tuple[list[Source], bool, dict[str, str]]:
+    if db is None:
+        return sources, now.hour >= hour, {}
     start = slot_start(now, hour, interval)
     # A completed error consumes its slot, but stays visible until recovery.
     # An interrupted attempt has no result and can be resumed.
@@ -31,3 +35,46 @@ def due(db: sqlite3.Connection, sources: list[Source], now: datetime,
                 if s.id in recent and recent[s.id]["status"] in ("error", "partial")}
     reported = db.execute("SELECT 1 FROM reports WHERE day=?", (now.date().isoformat(),)).fetchone()
     return [s for s in sources if s.id not in recent], now.hour >= hour and not reported, failures
+
+
+def preview(db: sqlite3.Connection | None, directory: Path, sources: list[Source],
+            now: datetime, hour: int, interval: int) -> str:
+    pending, write, failures = due(db, sources, now, hour, interval)
+    # Normal execution holds the writer lock and marks interrupted work.
+    # A reader cannot tell a crashed writer from one still fetching a page.
+    running = {r[0] for r in db.execute("SELECT source FROM runs WHERE status='running'")} if db else set()
+    unfinished = [s.id for s in pending if s.id in running]
+    todo = [s.id for s in pending if s.id not in running]
+    completed = len(sources) - len(pending) - len(failures)
+    start = slot_start(now, hour, interval)
+    if now.tzinfo is None:
+        start = start.astimezone()
+    lines = [f"只读预检 · {directory}",
+             f"本时段从 {start:%Y-%m-%d %H:%M %z} 开始，间隔 {interval} 小时，每天 {hour:02d}:00 出报。"]
+    if db is None:
+        lines.append("尚无采集库，首次成功时只建基线。")
+    lines.append(f"已接入 {len(sources)} 个，本时段成功 {completed} 个，失败或部分失败 {len(failures)} 个，"
+                 f"尚未完成 {len(unfinished)} 个，待采集 {len(todo)} 个。")
+    if todo:
+        lines.append("待采集 · " + "、".join(todo))
+    if unfinished:
+        lines.append("尚未完成 · " + "、".join(unfinished) + "。可能正在运行，中断后可续查。")
+    for sid, reason in failures.items():
+        lines.append(f"本时段不重试 · {sid} · {reason}")
+    day = now.date()
+    path = directory / report_path(day)
+    if now.hour < hour:
+        lines.append("未到出报时间，本次不出报。")
+    elif write:
+        if path.exists() or path.is_symlink():
+            lines.append(f"今日未登记出报，但已有同名文件，需核对内容 · {path}")
+        else:
+            lines.append(f"今日待出报 · {path}")
+    elif not path.exists() and not path.is_symlink():
+        state = "文件缺失，待补回" if saved_copy(db, day) is not None else "文件缺失且没有副本"
+        lines.append(f"今日已出报，{state} · {path}")
+    elif file_differs(db, directory, day):
+        lines.append(f"今日已出报，现有文件与出报副本不一致 · {path}")
+    else:
+        lines.append(f"今日已出报 · {path}")
+    return "\n".join(lines)
