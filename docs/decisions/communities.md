@@ -141,7 +141,15 @@
 - **联网**：`./news thread --site grok --id 166868` 读取前面核对过的指南页，卡片中重复的仓库地址只输出 1 次。按页面分别列出主帖时间和主题创建时间。页面没有可核对的回复总数，提示只看到了当前页。本地库校验值不变。
 - **对照**：回放 Grok 论坛的 3 篇指南和 1 篇更名公告、OpenAI 开发者社区的 2 篇公告，正文数和 GitHub 链接一致。Grok 样本里只有楼号没有指向回复的链接，保留楼号，不拼地址。另用合成页检查不同回复中同一仓库的出处都能保留，浏览数不会当成赞数。
 
+## 2026-12-12 在 Google AI 开发者论坛试查 GitHub 线索
+
+- **怎么试的**：打开一篇[远程 MCP 功能建议](https://discuss.ai.google.dev/t/feature-request-support-opt-in-repo-scoped-stdio-mcp-servers-agents-mcp-config-json-in-remote-agents/211149)和一篇[反馈入口问题](https://discuss.ai.google.dev/t/bug-report-lack-of-discoverable-or-functional-bug-reporting-channels-for-antigravity-ide-vs-code-extension-broken-product-json-package-json/191483)，只看当页。在这两篇里查可点击的 GitHub 链接都是 0 条。
+- **纯文字线索**：后一篇的代码片段实际写有 `github.com/google-antigravity/antigravity-sdk-python/issues/205`，对照[公开仓库](https://github.com/google-antigravity/antigravity-sdk-python)和 [issue](https://github.com/google-antigravity/antigravity-sdk-python/issues/205)确认对应同一反馈，issue 已关闭。关闭状态不能说明产品问题已解决。
+- **计数**：后一篇正文区有主帖和 3 条回复，和[主题数据](https://discuss.ai.google.dev/t/bug-report-lack-of-discoverable-or-functional-bug-reporting-channels-for-antigravity-ide-vs-code-extension-broken-product-json-package-json/191483.json)的 4 条发言逐一对应。网页的 `answerCount` 为 2。最后一条只有图片，没有回答标记、分数或回复链接。未读取图片内容，也没能核实这条发言的赞数。
+
 ## 待定
+
+- 讨论里明确写出但不可点击的 GitHub 地址，可忽略，也可按原样单列给人核对。建议先单列，不推测不完整的仓库名，也不将文字引用计入已核实项目数。上面 Google 论坛的 issue 只出现在代码片段里。
 
 - **讨论里没有具体 issue 编号的链接**：可略过问题列表和里程碑，或保留成独立类型用于回查。建议保留原始地址及所在回复，不把列表当成一条 issue，也不把里程碑当成发布页。聚合时区分反馈、举例和主帖项目。
 
