@@ -1,6 +1,6 @@
 """Shared representation of a listing. Preserve original links for the reader."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from hashlib import sha256
@@ -151,6 +151,7 @@ class Page:
     extra: tuple[Item, ...] = ()
     number: int | None = None
     panels: dict[str, list[str]] | None = None
+    announcement_panels: dict[str, set[str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

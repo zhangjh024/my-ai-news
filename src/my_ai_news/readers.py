@@ -488,7 +488,7 @@ def _panels(document, tabs, rows, items) -> Page:
         raise CollectionError("产品分栏和按钮无法一一对应")
     if any(not row.get("id") for row in rows) or len({row.get("id") for row in rows}) != len(rows):
         raise CollectionError("产品分栏中有缺失或重复的卡片锚点")
-    present, groups, annotated = set(), {}, []
+    present, groups, announcements, annotated = set(), {}, {}, []
     for row, item in zip(rows, items):
         path = [el.get("id") for el in row.iterancestors() if el.get("role") == "tabpanel"]
         if not path:
@@ -500,6 +500,7 @@ def _panels(document, tabs, rows, items) -> Page:
         if item.uid:
             if not labels[path[0]]:
                 raise CollectionError("模型公告所在的产品栏目缺少名称")
+            announcements.setdefault(item.key, set()).add(path[0])
             item = replace(item, subsection=labels[path[0]])
         else:
             versions.append(item.key)
@@ -512,7 +513,7 @@ def _panels(document, tabs, rows, items) -> Page:
         annotated.append(item)
     if present != set(controls) or any(not keys or len(keys) != len(set(keys)) for keys in groups.values()):
         raise CollectionError("产品分栏为空、缺少独立版本或有重复")
-    return Page(annotated, panels=groups)
+    return Page(annotated, panels=groups, announcement_panels=announcements)
 
 
 def _listing(source: Source, data: bytes) -> Page:

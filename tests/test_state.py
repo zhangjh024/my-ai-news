@@ -35,6 +35,37 @@ class TestState(TestCase):
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name)
 
+    def test_new_product_tab_keeps_history_without_reporting_a_backlog(self):
+        from my_ai_news.catalog import load
+        source = next(s for s in load() if s.id == "antigravity-changelog")
+
+        def tab(name, *cards):
+            body = ""
+            for title, day in cards:
+                uid = f'data-release-key="{title}"' if title.startswith("model") else ""
+                body += f"""<article class="release-entry" id="{name}-{title}" {uid}>
+                    <h3 class="rn-headline">{title}</h3><time>{day}</time>
+                    <p>Intro</p><ul><li>Details</li></ul></article>"""
+            return f"""<button role="tab" id="tab-{name}" aria-controls="panel-{name}">{name}</button>
+                <div role="tabpanel" id="panel-{name}" aria-labelledby="tab-{name}">
+                <h2>{name}</h2>{body}</div>""".encode()
+
+        old = ("base", "2025-12-01")
+        shared = ("model-shared", "2026-01-01")
+        app = tab("app", old, shared)
+        cli = tab("cli", shared, ("model-old", "2026-01-15"), old, ("today", "2026-02-01"),
+                  ("edge", "2026-01-31"), ("unknown", ""))
+        with database(self.path) as db:
+            self.assertEqual(run(db, tab("app", old), source).status, "baseline")
+            added = run(db, app + cli, source)
+            self.assertEqual((added.status, added.count, added.new, added.revised), ("ok", 7, 4, 0))
+            titles = {row[0] for row in db.execute("SELECT json_extract(item, '$.title') FROM changes")}
+            self.assertEqual(titles, {"model-shared", "today", "edge", "unknown"})
+            self.assertIn("2 条", added.note)
+            self.assertEqual(run(db, app + cli, source).new, 0)
+            edited = cli.replace(b">base<", b">edited<")
+            self.assertEqual(run(db, app + edited, source).revised, 1)
+
     def test_legacy_model_announcement_only_ignores_a_verified_tab_label_change(self):
         from hashlib import sha256
         from my_ai_news.catalog import load

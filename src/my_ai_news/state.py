@@ -2,7 +2,7 @@
 
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, replace
-from datetime import datetime
+from datetime import date, datetime, timedelta, timezone
 import fcntl
 import json
 from pathlib import Path
@@ -202,12 +202,28 @@ def _already_known(db, source, item, last, now):
                 and all(stamp.date().isoformat().startswith(day) for day in dates))
 
 
+def _predates_check(published: str, previous: str, now: str) -> bool:
+    """Only baseline releases that are older even in the last time zone to change day."""
+    try:
+        times = (datetime.fromisoformat(previous), datetime.fromisoformat(now))
+        if not all(stamp.tzinfo for stamp in times):
+            return False
+        boundary = min(times)
+        if len(published) == 10:
+            return date.fromisoformat(published) < boundary.astimezone(timezone(-timedelta(hours=12))).date()
+        stamp = datetime.fromisoformat(published)
+        return stamp.tzinfo is not None and stamp < boundary
+    except (ValueError, OverflowError):
+        return False
+
+
 def _save(db: sqlite3.Connection, run: int, config: Source, now: str,
           snapshot: Snapshot, last: sqlite3.Row | None) -> Result:
     source = config.id
     baseline = last is None
     counts = {"new": 0, "revised": 0, "review": 0}
     batch = snapshot.batch
+    historical = 0
     status = "partial" if snapshot.partial else "baseline" if baseline else "ok"
     for item in batch.items:
         old = db.execute("SELECT fingerprint, item FROM entries WHERE source=? AND key=?",
@@ -226,7 +242,10 @@ def _save(db: sqlite3.Connection, run: int, config: Source, now: str,
             if {t.casefold() for t in item.tags} <= {t.casefold() for t in tags}:
                 item = replace(item, tags=tags)
         payload = json.dumps(asdict(item), ensure_ascii=False)
-        if (not baseline and (old or item.key not in snapshot.baseline_keys)
+        if (last and not old and item.key in snapshot.new_section_keys
+                and _predates_check(item.published, last["observed"], now)):
+            historical += 1
+        elif (not baseline and (old or item.key not in snapshot.baseline_keys)
                 and (not old or not item.matches(fingerprint, old["item"]))):
             kind = "revised" if old else "new"
             if item.review:
@@ -242,6 +261,9 @@ def _save(db: sqlite3.Connection, run: int, config: Source, now: str,
               link=excluded.link, fingerprint=excluded.fingerprint,
               last_seen=excluded.last_seen, item=excluded.item
         """, (source, item.key, item.story_id, item.fingerprint, payload, now, now))
+    if historical:
+        notice = f"新分栏中有 {historical} 条发布早于上次检查，仅建基线"
+        batch = replace(batch, note="；".join(filter(None, (batch.note, notice))))
     db.execute("""
         UPDATE runs SET status=?, note=?, anchors=?, scanned=?, filtered=?, duplicates=?, accepted=?
         WHERE id=?

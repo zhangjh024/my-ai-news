@@ -19,6 +19,7 @@ class Snapshot:
     baseline_keys: frozenset[str] = frozenset()
     partial: bool = False
     partial_tag_keys: frozenset[str] = frozenset()
+    new_section_keys: frozenset[str] = frozenset()
 
 
 def _older_keys(items, previous) -> frozenset[str]:
@@ -135,6 +136,13 @@ def _panel_snapshot(source, page, previous):
         if len(versions.intersection(page.panels.get(panel, []))) < min(2, len(versions)):
             raise CollectionError(f"产品分栏 {panel} 缺失或未接上旧版本，可能漏收")
     anchors = tuple(f"tab:{panel}|{key}" for panel, keys in page.panels.items() for key in keys[:12])
+    # A newly introduced product can bring its entire release history.
+    # Keep announcements also present in an established tab on its normal timeline.
+    introduced = set()
+    if prior:
+        for panel in page.panels.keys() - prior.keys():
+            introduced.update(page.panels[panel])
+        introduced.update(key for key, panels in page.announcement_panels.items() if panels.isdisjoint(prior))
     # Choose the same representative link as before, then show all the
     # product tabs where the publisher actually displayed the announcement.
     locations = {}
@@ -144,7 +152,7 @@ def _panel_snapshot(source, page, previous):
     batch = select(source, page.items)
     items = [replace(item, tags=(), subsection="出现栏目 · " + "、".join(sorted(locations[item.key])))
              if item.uid else item for item in batch.items]
-    return Snapshot(replace(batch, items=items), anchors, 1)
+    return Snapshot(replace(batch, items=items), anchors, 1, new_section_keys=frozenset(introduced))
 
 
 def _version_snapshot(source, client, previous, feed, anchors):
