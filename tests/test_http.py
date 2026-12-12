@@ -91,6 +91,17 @@ class TestClient(TestCase):
             with self.assertRaises(CollectionError):
                 self.client.get(URL)
 
+    def test_http_202_stops_the_host_even_with_a_plausible_listing(self):
+        accepted = BytesIO(b"<article>Pending</article>")
+        accepted.status = 202
+        self.client._open.side_effect = [accepted, BytesIO(b"other")]
+        with self.assertRaisesRegex(Restricted, "202"):
+            self.client.get(URL)
+        with self.assertRaises(Restricted):
+            self.client.get(URL + "/feed")
+        self.assertEqual(self.client._open.call_count, 1)
+        self.assertEqual(self.client.get("https://other.example.org/"), b"other")
+
     def test_cut_off_html_and_content_range_cannot_replace_a_complete_list(self):
         truncated = BytesIO(b"<article>visible")
         truncated.headers = {"Content-Length": "1000"}

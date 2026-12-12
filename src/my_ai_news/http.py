@@ -51,13 +51,19 @@ def _check_url(url: str, host: str) -> None:
         raise Restricted("需要登录或验证，已停止")
 
 
+def _check_response(status, headers) -> None:
+    if _backoff(headers):
+        raise Restricted("收到验证或稍后重试提示，已停止")
+    if status == 202:
+        raise Restricted("HTTP 202 请求尚未完成，本轮停止访问该域名")
+    if status == 206 or any(name.lower() == "content-range" for name in headers):
+        raise CollectionError("仅收到部分页面，已停止")
+
+
 def _body(response) -> bytes:
     """Check wire length before decompression, including on HTTP error pages."""
     headers = getattr(response, "headers", None) or {}
-    if _backoff(headers):
-        raise Restricted("收到验证或稍后重试提示，已停止")
-    if getattr(response, "status", None) == 206 or headers.get("Content-Range"):
-        raise CollectionError("仅收到部分页面，已停止")
+    _check_response(getattr(response, "status", None), headers)
     data = response.read(_LIMIT + 1)
     length = headers.get("Content-Length")
     if length is not None and int(length) != len(data) and len(data) <= _LIMIT:
@@ -175,8 +181,9 @@ def _render(url: str, host: str, section: str, timeout: float,
                 page.set_default_timeout(timeout * 1000)
                 page.route("**/*", readonly)
                 response = page.goto(url, wait_until="domcontentloaded" if section else "load")
-                if not response or not response.ok or _backoff(response.headers):
+                if not response or not response.ok:
                     raise Restricted("浏览器未能打开公开页面，已停止")
+                _check_response(response.status, response.headers)
                 check(page)
                 if section:
                     feed = page.locator(section)
