@@ -53,6 +53,19 @@ class TestState(TestCase):
             self.assertEqual(run(db, feed("a"), OTHER).status, "baseline")
             self.assertEqual(run(db, feed("z", "y", "x")).new, 1)
 
+    def test_improved_excerpts_do_not_report_an_old_version_as_edited(self):
+        base = b"""<rss xmlns:c="urn:test"><channel><item>
+            <title>Release 1.2.3</title><link>/version</link><description>1.2.3</description>
+            </item></channel></rss>"""
+        details = base.replace(b"</item>", b"<c:encoded>New features</c:encoded></item>")
+        with database(self.path) as db:
+            run(db, base)
+            db.execute("UPDATE entries SET item=json_remove(item, '$.short_summary')")
+            self.assertEqual(run(db, details).revised, 0)
+            self.assertEqual(run(db, details.replace(b"features", b"changes")).revised, 1)
+            run(db, base, OTHER)
+            self.assertEqual(run(db, details, OTHER).revised, 1)
+
     def test_new_link_seen_on_two_sites_retains_both_attributions(self):
         with database(self.path) as db:
             run(db, feed("a"))

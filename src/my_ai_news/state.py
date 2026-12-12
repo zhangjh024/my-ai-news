@@ -97,7 +97,7 @@ def _save(db: sqlite3.Connection, run: int, source: str, now: str,
                          (source, item.key)).fetchone()
         payload = json.dumps(asdict(item), ensure_ascii=False)
         if (not baseline and item.key not in snapshot.baseline_keys
-                and (not old or item.fingerprint != old["fingerprint"])):
+                and (not old or not item.matches(old["fingerprint"], old["item"]))):
             kind = "revised" if old else "new"
             if item.review:
                 kind = "review"

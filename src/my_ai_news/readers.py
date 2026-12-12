@@ -59,8 +59,20 @@ def _feed(source: Source, data: bytes) -> Page:
             uid = match.group()
         tags = tuple(filter(None, (clean(e.get("term") or e.text) for e in entry.findall("{*}category"))))
         published = date_text(field("pubDate") or field("published") or field("date"))
-        summary = snippet(field("description") or field("summary") or field("encoded") or field("content"))
-        items.append(Item(title, url, published, summary, tags, uid, updated=date_text(field("updated"))))
+        summary = snippet(field("description") or field("summary"))
+        short = ""
+        if not summary or summary in title:
+            body = entry.findtext("{*}encoded") or entry.findtext("{*}content") or ""
+            if body.startswith("# "):
+                heading, _, rest = body.partition("\n")
+                if heading[2:].strip() == title:
+                    body = rest
+                body = _plain_markdown(re.sub(r"^#{1,6}\s+", "", body, flags=re.M))
+            fuller = snippet(body)
+            if fuller and fuller not in title:
+                short, summary = summary, fuller
+        items.append(Item(title, url, published, summary, tags, uid, updated=date_text(field("updated")),
+                          short_summary=short))
     nxt = root.find(".//{*}link[@rel='next']")
     return Page(items, nxt.get("href", "") if nxt is not None else "")
 

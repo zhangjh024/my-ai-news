@@ -19,6 +19,20 @@ RSS = b"""<rss><channel>
 
 
 class TestFeed(TestCase):
+    def test_excerpt_replaces_repeated_title_without_storing_full_body(self):
+        data = b"""<rss xmlns:c="urn:test"><channel><item><title>Desktop</title>
+            <link>/post</link><description>Desktop</description><c:encoded># Desktop
+
+### New features
+
+- Try **shortcuts** for [editing](/help)
+</c:encoded></item></channel></rss>"""
+        item, = read_page(SOURCE, data).items
+        self.assertEqual(item.summary, "New features - Try shortcuts for editing")
+        self.assertEqual(item.short_summary, "Desktop")
+        short = data.replace(b">Desktop</description>", b">A short summary</description>")
+        self.assertEqual(read_page(SOURCE, short).items[0].summary, "A short summary")
+
     def test_filter_deduplicate_and_keep_original(self):
         src = replace(SOURCE, require_tags=True, exclude=("startup",))
         batch = select(src, read_page(src, RSS).items)

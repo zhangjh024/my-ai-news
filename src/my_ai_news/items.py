@@ -1,6 +1,6 @@
 """Shared representation of a listing. Preserve original links for the reader."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from hashlib import sha256
@@ -59,6 +59,7 @@ class Item:
     review: bool = False
     updated: str = ""
     content_hash: str = ""
+    short_summary: str = ""
 
     @property
     def date_label(self) -> str:
@@ -88,6 +89,15 @@ class Item:
         # Date-only corrections and tag reordering should not generate news.
         fields = [self.title, self.summary, sorted(set(self.tags))]
         return sha256(json.dumps(fields, ensure_ascii=False).encode()).hexdigest()
+
+    def matches(self, fingerprint: str, previous: str) -> bool:
+        if self.fingerprint == fingerprint:
+            return True
+        # The same response used to display just the title/version. Enriching
+        # that preview is not an upstream edit. Later detail edits still count.
+        if not self.short_summary or "short_summary" in json.loads(previous):
+            return False
+        return replace(self, summary=self.short_summary).fingerprint == fingerprint
 
 
 @dataclass(frozen=True)
