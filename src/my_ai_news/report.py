@@ -11,7 +11,7 @@ import sqlite3
 from tempfile import NamedTemporaryFile
 from urllib.parse import quote
 
-from .catalog import Source
+from .catalog import RETIRED_LOGS, Source
 from .items import Item, clean
 
 
@@ -74,7 +74,7 @@ def status(db: sqlite3.Connection, sources: list[Source], now: datetime | None =
     missing = defaultdict(Counter)
     for sid, value, review, updated in db.execute("""
         SELECT source, json_extract(item,'$.published'), json_extract(item,'$.review'), json_extract(item,'$.updated')
-        FROM entries
+        FROM entries WHERE eligible_news(source,item)
     """):
         totals[sid] += 1
         if review:
@@ -176,6 +176,7 @@ def published_on(db: sqlite3.Connection, sources: list[Source], day: date) -> st
         SELECT link, source, item, json_extract(item,'$.published') AS published FROM entries
         WHERE substr(json_extract(item,'$.published'),1,10)=?
           AND NOT json_extract(item,'$.review')
+          AND eligible_news(source,item)
         ORDER BY json_extract(item,'$.published') DESC, source, rowid
     """, (selected,))
     catalog = {s.id: s for s in sources}
@@ -216,6 +217,7 @@ def _publication_dates(db):
           AND NOT coalesce(json_extract(u.item,'$.review'), 0)
           AND NOT coalesce(json_extract(d.item,'$.review'), 0)
           AND json_extract(u.item,'$.title')=json_extract(d.item,'$.title')
+          AND eligible_news(u.source,u.item) AND eligible_news(d.source,d.item)
         GROUP BY u.link, json_extract(u.item,'$.title')
         HAVING count(DISTINCT json_extract(d.item,'$.published'))=1
     """)
@@ -238,7 +240,7 @@ def _baseline_preview(db, baseline, labels, stories, dates, catalog):
     for sid in baseline:
         rows = db.execute("""
             SELECT link, item
-            FROM entries WHERE source=? ORDER BY rowid
+            FROM entries WHERE source=? AND eligible_news(source,item) ORDER BY rowid
         """, (sid,)).fetchall()
         if not rows:
             empty.append(f"- {_safe(labels.get(sid, sid))} · 筛选后没有条目")
@@ -288,7 +290,8 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *,
     after = last["through_run"] if last else 0
     catalog = {s.id: s for s in sources}
     labels = {s.id: s.label for s in sources}
-    rows = db.execute("SELECT * FROM runs WHERE id>? ORDER BY id", (after,)).fetchall()
+    rows = [r for r in db.execute("SELECT * FROM runs WHERE id>? ORDER BY id", (after,))
+            if r["source"] not in RETIRED_LOGS]
     # Configuration can change between collection and publication. Use the
     # current scope for coverage, but keep changes observed under the old one.
     active = {s.id for s in sources if s.rule}
@@ -324,10 +327,14 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *,
     # for pending items without modifying the history or an already saved report.
     events = {}
     for row in db.execute("""
-        SELECT c.run, c.source, c.key, c.kind, c.previous, e.fingerprint,
+        SELECT c.run, c.source, c.key, c.kind,
+               CASE WHEN c.previous IS NOT NULL AND eligible_news(c.source,c.previous)
+                    THEN c.previous END AS previous, e.fingerprint,
                coalesce(e.link, c.link) AS link, coalesce(e.item, c.item) AS item
         FROM changes c LEFT JOIN entries e ON e.source=c.source AND e.key=c.key
-        WHERE c.run>? ORDER BY c.run, c.rowid
+        WHERE c.run>? AND eligible_news(c.source,c.item)
+          AND (e.item IS NULL OR eligible_news(e.source,e.item))
+        ORDER BY c.run, c.rowid
     """, (after,)):
         key = (row["source"], row["key"])
         first = events.get(key, (row, row))[0]
@@ -343,7 +350,9 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *,
     groups = defaultdict(list)
     dates = _publication_dates(db) if stories or baseline else {}
     for first, row in stories.values():
-        others = db.execute("SELECT source FROM entries WHERE link=? ORDER BY source", (row["link"],))
+        others = db.execute("""
+            SELECT source FROM entries WHERE link=? AND eligible_news(source,item) ORDER BY source
+        """, (row["link"],))
         bylines = list(dict.fromkeys([first["source"], *(r[0] for r in others)]))
         item = _display_item(row, dates)
         # An article can have different titles and excerpts on two listings.

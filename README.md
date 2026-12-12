@@ -2,6 +2,8 @@
 
 从公开官网收集 AI 生态动态，在本机生成 Markdown 日报。当前日报覆盖[官网清单](docs/sources/official-sites/official-sites.md)，运行 `./news sources` 可查看逐项接入状态。GitHub 日榜和新仓库搜索可单独保存，其他平台仍在试跑。
 
+官网不收更新日志和版本说明。新闻和博客中独立发表的产品报道、Gemma 模型发布年表、Claude 系统提示词和 Anthropic 政策页仍在范围内。沿用旧库即可，新日报与按发布日期回看会排除停收的内容。已保存的日报保留出报时的原文，`report --saved` 和 `report --restore` 仍返回历史原版。
+
 ## 先试一个来源
 
 在项目根目录使用 Python 3.11 或更新版本。程序使用 Unix 文件锁，已在 macOS 上验证。

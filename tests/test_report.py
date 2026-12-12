@@ -21,6 +21,71 @@ class TestDigest(TestCase):
         self.db = self.enterContext(database(self.path))
         self.sources = [SOURCE, OTHER]
 
+    def test_retired_history_stays_in_original_only_and_cannot_hide_real_news(self):
+        from my_ai_news.report import published_on, saved_copy
+        from my_ai_news.state import read_database
+
+        def dated(*names):
+            return feed(*names).replace(b"</item>", b"<pubDate>2026-02-01</pubDate></item>")
+
+        run(self.db, feed("base"))
+        run(self.db, dated("old"), OTHER)
+        original = save(self.db, self.sources, self.path, TODAY)
+        archived = original.read_text()
+        self.assertIn("[old]", archived)
+        run(self.db, dated("shared", "pending", "old"), OTHER)
+        # Model an older database, including an undelivered change whose URL
+        # will later appear in the blog. The current collector rejects this ID.
+        with self.db:
+            for table in ("entries", "runs", "changes"):
+                self.db.execute(f"UPDATE {table} SET source='claude-code' WHERE source=?", (OTHER.id,))
+        self.assertEqual(run(self.db, dated("shared", "base")).new, 1)
+        self.assertEqual(self.db.execute(
+            "SELECT count(*) FROM entries WHERE source='claude-code'").fetchone()[0], 3)
+        with read_database(self.path) as db:
+            current = render(db, [SOURCE], TOMORROW)
+            review = published_on(db, [SOURCE], TODAY.date())
+            self.assertEqual(saved_copy(db, TODAY.date()), archived)
+        self.assertEqual(current, save(self.db, [SOURCE], self.path, TOMORROW).read_text())
+        self.assertEqual(archived, original.read_text())
+        for body in (current, review):
+            self.assertEqual(body.count("[shared]"), 1)
+            for hidden in ("[pending]", "[old]", "claude-code"):
+                self.assertNotIn(hidden, body)
+
+    def test_old_log_cannot_supply_baseline_date_or_attribution_for_another_source(self):
+        from my_ai_news.report import published_on
+
+        run(self.db, feed("shared"))
+        run(self.db, feed("shared", "old").replace(
+            b"</item>", b"<pubDate>2026-02-01</pubDate></item>"), OTHER)
+        with self.db:
+            self.db.execute("UPDATE runs SET source='openai-api' WHERE source=?", (OTHER.id,))
+            self.db.execute("UPDATE entries SET source='openai-api' WHERE source=?", (OTHER.id,))
+        text = render(self.db, [SOURCE], TODAY)
+        self.assertIn("[shared]", text)
+        self.assertIn("日期未知", text)
+        self.assertNotIn("openai-api", text)
+        self.assertNotIn("[old]", text)
+        self.assertIn("**0** 条", published_on(self.db, [SOURCE], TODAY.date()))
+
+    def test_legacy_mixed_feed_drops_only_log_items_and_edits(self):
+        from my_ai_news.report import published_on
+
+        run(self.db, feed("seed"))
+        run(self.db, feed("post", "patch", "seed"))
+        with self.db:
+            for table in ("entries", "changes"):
+                self.db.execute(f"""UPDATE {table} SET item=json_set(item,'$.published','2026-02-01',
+                    '$.title',CASE WHEN link LIKE '%/post' THEN 'Introducing Tool 2.0'
+                                   ELSE 'Tool Release Notes' END)""")
+        for body in (render(self.db, self.sources, TODAY),
+                     published_on(self.db, self.sources, TODAY.date())):
+            self.assertEqual(body.count("[Introducing Tool 2.0]"), 1)
+            self.assertNotIn("Release Notes", body)
+            self.assertNotIn("/patch", body)
+            self.assertNotIn("/seed", body)
+
     def test_long_changelog_day_keeps_all_headlines_without_splitting_original(self):
         from dataclasses import replace
         from my_ai_news.catalog import Selectors

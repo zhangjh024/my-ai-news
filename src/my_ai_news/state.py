@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 import sqlite3
 
-from .catalog import Source
+from .catalog import RETIRED_LOGS, Source, is_changelog
 from .collect import Snapshot, collect
 from .http import Client, CollectionError, Restricted
 from .items import Item, prior_announcement_hash
@@ -118,6 +118,20 @@ CREATE TABLE IF NOT EXISTS daily_papers (
 """
 
 
+def _eligible_news(source: str, payload: str) -> bool:
+    # Old snapshots can contain both entire retired feeds and individual log
+    # links from a mixed news feed. Never rewrite their historical rows.
+    if source in RETIRED_LOGS:
+        return False
+    item = json.loads(payload)
+    return not is_changelog(item["title"], item["url"], item.get("tags", ()))
+
+
+def _configure(db: sqlite3.Connection) -> None:
+    db.row_factory = sqlite3.Row
+    db.create_function("eligible_news", 2, _eligible_news, deterministic=True)
+
+
 @contextmanager
 def read_database(directory: Path):
     """Take a consistent read-only view, including any in-progress run."""
@@ -125,7 +139,7 @@ def read_database(directory: Path):
     if not path.is_file():
         raise OSError(f"没有采集库，请核对数据目录：{directory}")
     with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)) as db:
-        db.row_factory = sqlite3.Row
+        _configure(db)
         db.execute("BEGIN")
         yield db
 
@@ -140,7 +154,7 @@ def database(directory: Path):
         except BlockingIOError as exc:
             raise OSError("该目录已有任务在运行") from exc
         with closing(sqlite3.connect(directory / "news.sqlite3")) as db:
-            db.row_factory = sqlite3.Row
+            _configure(db)
             db.execute("PRAGMA foreign_keys=ON")
             db.executescript(_SCHEMA)
             with db:
@@ -163,8 +177,9 @@ class Result:
 
 def _already_known(db, source, item, last, now):
     """A new listing's initial import must not mask another listing's actual update."""
-    matches = db.execute("SELECT source, first_seen, item FROM entries WHERE link=?",
-                         (item.story_id,)).fetchall()
+    matches = db.execute("""
+        SELECT source, first_seen, item FROM entries WHERE link=? AND eligible_news(source,item)
+    """, (item.story_id,)).fetchall()
     if not matches:
         return False
     if item.review or any(row["source"] == source for row in matches):
@@ -177,8 +192,9 @@ def _already_known(db, source, item, last, now):
               AND id > ? AND id > (SELECT coalesce(max(through_run), 0) FROM reports)
         """, (row["source"], row["first_seen"], last["id"])).fetchone():
             return True
-    if db.execute("SELECT 1 FROM changes WHERE run>? AND link=? LIMIT 1",
-                  (last["id"], item.story_id)).fetchone():
+    if db.execute("""
+        SELECT 1 FROM changes WHERE run>? AND link=? AND eligible_news(source,item) LIMIT 1
+    """, (last["id"], item.story_id)).fetchone():
         return True
     # Require an explicit, consistent publication time. A date without a
     # timezone, a future announcement or an old article isn't enough.
@@ -232,8 +248,9 @@ def _save(db: sqlite3.Connection, run: int, config: Source, now: str,
     historical = 0
     status = "partial" if snapshot.partial else "baseline" if baseline else "ok"
     for item in batch.items:
-        old = db.execute("SELECT fingerprint, item FROM entries WHERE source=? AND key=?",
-                         (source, item.key)).fetchone()
+        old = db.execute("""
+            SELECT fingerprint, item FROM entries WHERE source=? AND key=? AND eligible_news(source,item)
+        """, (source, item.key)).fetchone()
         fingerprint = old["fingerprint"] if old else None
         if old and config.browser_section:
             # Compare like-for-like when the same link moves between kinds of cards.
