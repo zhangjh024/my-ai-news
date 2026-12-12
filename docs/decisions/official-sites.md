@@ -746,6 +746,14 @@
 - [激光雷达分类论文](https://research.google/pubs/cloud-fields-and-aerosol-classification-with-lidar-using-advanced-ai-approach/)链接的[期刊原文](https://amt.copernicus.org/articles/19/4415/2026/)标明 2026-07-03 发表。Google 的引用信息列 5 位作者，期刊原文列 7 位，不能直接当作完整署名。
 - **结果**：抽查的 3 条都能找到早于本次首屏变化的记录。没有据此修改采集时间、推断进入目录的日期或把待核对改成新增。
 
+## 2026-12-12 复核另外几篇会议论文和同项目的不同摘要
+
+- [Compact Conformal Subgraphs](https://research.google/pubs/compact-conformal-subgraphs/) 与[会议题录](https://proceedings.mlr.press/v306/gollapudi26a.html)题名和作者一致。题录里的会议时间是 2026-07-06 至 2026-07-11，网页的引用元数据和[论文集首页](https://proceedings.mlr.press/v306/)都标明 2026-09-29 出版。
+- [上下文多臂老虎机论文](https://research.google/pubs/the-sample-complexity-of-multiclass-and-sparse-contextual-bandits/)指向[会议题录](https://proceedings.mlr.press/v336/erez26a.html)，题名和作者一致。引用元数据和[论文集首页](https://proceedings.mlr.press/v336/)都标明 2026-06-29 出版。
+- [生成式 AI 隐私透明度研究](https://research.google/pubs/understanding-us-users-security-and-privacy-transparency-needs-for-consumer-facing-generative-ai/)和 [USENIX 题录](https://www.usenix.org/conference/soups2026/presentation/cao)的题名和作者一致。公开页面的 BibTeX 标为 2026 年 8 月，没能核实具体日。随后用采集程序直接读取仅得到部分响应，已停止，没有当作完整页面解析。
+- [Scientist-One](https://research.google/pubs/scientist-one-verifiable-autonomous-research-via-chain-of-evidence/)与 [2026-05-25 提交的预印本](https://arxiv.org/abs/2605.26340)都列 13 位作者，署名差异可对照[作者个人介绍](https://research.google/people/rajarishisinha/)里的 Raj Sinha 和 Rajarishi Sinha。但题名不同，摘要中的实验规模分别是 4 个系统、60 篇论文和 5 个系统、75 篇论文。Google 页没有该预印本编号，没能核实版本关系和 Google 所列版本的日期，没有合并。
+- **合计**：本时段新出现的 7 条中，6 条有更早的出版、预印本或会议题录，1 条只找到相关版本。没能核实各自加入 Google 目录的日期。
+
 ## 待定
 
 - **Google Cloud 的开发者实践文章怎么筛**：可维持排除、取消排除，或只把含明确发布用语的条目列入复核。建议先单列复核。Looker 插件的正式发布夹在实践文章中，直接取消排除也会带回教程。仅验证过本次样本，暂不把关键词命中算作新增。
