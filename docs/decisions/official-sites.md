@@ -2,6 +2,19 @@
 
 > 2026-12-09 之前的讨论没有补记，比如各家的放弃清单和待定来源。
 
+## 2026-12-12 官网完全停收更新日志和版本说明
+
+- **决定**：用户明确要求停收标为 Changelog、Change Log、Release Notes、更新日志或版本说明的来源。即使重大功能只在这里发布，也不从这些入口收。保留官方新闻、博客里的独立发布报道。下文涉及已停收来源的接入、试跑和例外均为历史记录。
+- **原因和取舍**：版本比较链接和日常修复会占用读者注意力。放弃逐条挑重大更新、单列日志和补齐版本直达链接的方案。可能错过只在日志里发布的变更。
+- **逐项核对**：原先按名称匹配到 14 个，复查时还发现 [DeepSeek Change Log](https://api-docs.deepseek.com/updates/) 的名称中间有空格。合计停收 15 个，原清单 54 个，保留 39 个，其中 38 个已接入。各家停收范围如下。
+  - OpenAI 的 ChatGPT 与 Codex changelog、ChatGPT 版本说明和 API changelog。
+  - Anthropic 的 Claude Changelog、Claude Platform release notes 和 Claude Code changelog。
+  - Google 的 Gemini API、Gemini 平台和 Gemini Apps 版本说明，以及 Antigravity Changelog。
+  - DeepSeek 的 Change Log 和 Meta 的 Muse Code Changelog。
+  - xAI 的 Grok、Grok API 版本说明和 Cursor Changelog。
+- **用户确认保留**：[Gemma 模型发布年表](https://gemma.ai/models/releases/)、[Claude 系统提示词](https://platform.claude.com/docs/en/release-notes/system-prompts/overview)和 [Anthropic 的政策与风险报告](https://www.anthropic.com/responsible-scaling-policy)。不能仅因页面列出历史版本、按日期排列或上级目录叫 `release-notes` 就排除。
+- **历史处理**：原试跑库中有 1984 条来自停收来源的记录。保留数据库、出报原件和试跑备份，新生成的日报、首次预览和按发布日期回看排除这些来源。
+
 ## 2026-12-09 日常收集用抓取规则，不让 agent 每次读页面
 
 - **定了什么**：官网的日常收集，有 RSS 的读 RSS，没有的给网站写抓取规则，由程序执行。agent 不负责每天读页面，只负责写规则、修规则，以及读结果做后续处理。
@@ -913,11 +926,7 @@
 
 - 同名不同网址可全部保留，也可只对已核实的永久跳转合并展示。建议后者，保留各自出处和原始地址。两篇独立文章或另行刊载只作关联线索，避免同名误合并。
 
-- 对于没能定位小节的 Codex 版本，可只保留订阅地址，也可按发布编号核对 GitHub 的公开发布记录后附上直达链接。建议保留原文地址，在需要回看时只对缺失小节核对编号和版本。这样不用每天重复请求所有版本，也不用根据标题拼地址。
-
 - 研究文章缺少具体日期时，可保留目录原有精度，或仅对新出现的同站文章额外读取署名区。建议暂时保留目录精度。抽查的文章日期精度和署名区结构都不统一，按首次发现即可进入日报。
-
-- Gemini 平台更新的网页和订阅内容有差异。可沿用订阅并标注摘录出处，也可同时列出仅在网页出现的预告。建议先用前者，不能把未来日期小节直接当作当前的新发布。
 
 - 是否安装系统定时任务、采用本机通知或其他送达方式。建议先看本地日报，确认内容和漏收提示有用后再开通知。
 - 是否同步修改 `docs/source-screening-criteria.md` 的获取方式和 AGENTS.md 中的网页约定。可保留原规则，或区分找源和日常收集。建议找源和核实以网页为准，日常优先用经网页对照的官方订阅，覆盖不足时允许按站点写规则。Claude 更新日志和 Google Developers 的实测都显示只读订阅有缺口。
