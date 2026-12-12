@@ -242,7 +242,10 @@ def _listing(source: Source, data: bytes) -> Page:
         link = first(row, selectors.href)
         if not title or not link:
             raise CollectionError("列表中有记录缺少标题或链接，请核对选择器")
-        tags = tuple(text(tag) for tag in row.xpath(selectors.tags)) if selectors.tags else ()
+        labels = row.xpath(selectors.tags) if selectors.tags else []
+        if isinstance(labels, str):
+            labels = [labels]
+        tags = tuple(filter(None, (text(tag) for tag in labels)))
         uid = first(row, selectors.uid)
         digest = ""
         summary = first(row, selectors.summary)
@@ -262,7 +265,7 @@ def _listing(source: Source, data: bytes) -> Page:
             digest = sha256(body.encode()).hexdigest()
             if summary not in body:
                 summary = ""
-        items.append(Item(selectors.prefix + title, urljoin(source.url, link),
+        items.append(Item(selectors.prefix + title, urljoin(source.listing_url or source.url, link),
                           listing_date(first(row, selectors.date)),
                           summary[:280], tags, uid, review=source.review_only, content_hash=digest))
     next_url = first(document, selectors.next)

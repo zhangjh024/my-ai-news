@@ -195,6 +195,11 @@
 - 直接请求[论文库](https://ai.meta.com/results/?content_types%5B0%5D=publication)，首屏 24 个不同的标题和链接与 Chrome 显示逐条一致。也能直接打开[下一页](https://ai.meta.com/results/?page=2&content_types%5B0%5D=publication)，两页共 48 个不同链接。已更正清单获取方式。
 - 普通请求的首条日期为 2026-11-12，Chrome 显示与[论文详情页](https://ai.meta.com/research/publications/unbundling-multimodal-vision-encoding/)均为 2026-11-13。首屏还夹有 2016 年的论文。按原文地址追踪，不采信列表日期，首次出现的链接放入待核对。未使用第三方中转。
 
+## 2026-12-12 补回 Google Developers 的文章日期
+
+- 从官网搜索表单找到[默认列表](https://developers.googleblog.com/search/)和[下一页](https://developers.googleblog.com/search/?page=2)。各有 10 篇，标题和链接合起来与此次订阅中的 20 篇完全一致，都能取到日期和栏目。命令行实测首屏最新日期为 2026-12-10。
+- 改读有日期的分页列表，保留清单的官网入口与订阅地址。首次只建首屏基线，下一次找不到足够的旧记录时再翻页。用当次页面模拟翻页，读到 20 个不同链接，日期和栏目均有值。
+
 ## 待定
 
 - 是否安装系统定时任务、采用本机通知或其他送达方式。建议先看本地日报，确认内容和漏收提示有用后再开通知。

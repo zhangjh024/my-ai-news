@@ -23,6 +23,25 @@ def listing(*slugs, nxt="", more=False, omit=False):
 
 
 class TestContinuity(TestCase):
+    def test_dated_listing_url_and_text_category(self):
+        from my_ai_news.catalog import load
+        source = next(s for s in load() if s.id == "google-developers")
+        def page(n):
+            return f"""<div><p class="search-result__eyebrow">DEC. {n}, 2025 / AI</p>
+                <h3 class="search-result__title"><a href="/item/{n}">Title</a></h3>
+                <p class="search-result__summary">Abstract</p></div>
+                <a aria-label="Next" href="?page=2">More</a>""".encode()
+
+        client = Mock()
+        client.get.side_effect = [page(1), page(2), page(1)]
+        first = collect(source, client)
+        result = collect(source, client, first.anchors)
+        self.assertEqual(result.pages, 2)
+        client.get.assert_called_with(source.listing_url + "?page=2")
+        item = result.batch.items[0]
+        self.assertEqual((item.tags, item.published), (("AI",), "2025-12-02"))
+        self.assertEqual(item.summary, "Abstract")
+
     def test_single_page_with_dedicated_link(self):
         client = Mock()
         client.get.return_value = listing("special", "two", more=True)

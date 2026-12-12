@@ -332,11 +332,20 @@ summary = ".//div[@class=\"row-card__subheading\"]"
 
 [[source]]
 id = "google-developers"
-rule = "feed"
+rule = "html"
 company = "Google"
 name = "Google for Developers Blog"
 url = "https://developers.googleblog.com/"
 feed = "https://developers.googleblog.com/rss/"
+listing_url = "https://developers.googleblog.com/search/"
+[source.selectors]
+rows = "//div[h3[contains(@class,'search-result__title')]]"
+title = "h3/a"
+href = "h3/a/@href"
+date = "substring-before(p[@class='search-result__eyebrow'], ' / ')"
+tags = "substring-after(p[@class='search-result__eyebrow'], ' / ')"
+summary = "p[@class='search-result__summary']"
+next = "//a[@aria-label='Next']/@href"
 
 [[source]]
 id = "gemini-api"

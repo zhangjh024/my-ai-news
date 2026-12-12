@@ -32,6 +32,7 @@ class Source:
     url: str
     access: str = "直接请求"
     feed: str = ""
+    listing_url: str = ""
     notes: str = ""
     rule: str = ""
     deferred: str = ""
@@ -85,6 +86,9 @@ def load(path: Path = CONFIG) -> list[Source]:
             raise ValueError(f"HTML 规则需要选择器：{source.id}")
         if source.rule == "html" and not source.selectors.href:
             raise ValueError(f"HTML 规则缺少文章链接：{source.id}")
+        if source.listing_url and (source.rule != "html" or
+                                   urlsplit(source.listing_url).netloc != urlsplit(source.url).netloc):
+            raise ValueError(f"需要同站的列表页：{source.id}")
         if source.rule == "daily" and not source.selectors.date:
             raise ValueError(f"更新日志缺少分组日期：{source.id}")
         if (source.channels is not None and not isinstance(source.channels, dict)
@@ -96,7 +100,7 @@ def load(path: Path = CONFIG) -> list[Source]:
             raise ValueError(f"采集规则或订阅地址无效：{source.id}")
         if not re.fullmatch(r"[a-z0-9-]+", source.id) or source.id in seen:
             raise ValueError(f"信源 ID 无效或重复：{source.id}")
-        for url in (source.url, source.feed, *(source.channels or {}).values()):
+        for url in (source.url, source.feed, source.listing_url, *(source.channels or {}).values()):
             if not isinstance(url, str):
                 raise ValueError(f"缺少订阅地址：{source.id}")
             if url:

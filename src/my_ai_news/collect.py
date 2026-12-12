@@ -28,7 +28,7 @@ def collect(source: Source, client: Client, previous: tuple[str, ...] = (),
             return _prompts(source, client, previous)
         except (etree.LxmlError, ValueError) as exc:
             raise CollectionError("模型页缺少可识别的日期或正文") from exc
-    url = source.feed if source.rule == "feed" else source.url
+    url = source.feed if source.rule == "feed" else source.listing_url or source.url
     origin = urlsplit(url).netloc
     visited = set()
     items = []
