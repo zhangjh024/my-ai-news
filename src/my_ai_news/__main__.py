@@ -1,5 +1,5 @@
 import argparse
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 import sqlite3
 import sys
@@ -15,6 +15,19 @@ def run_collection(entries, args, parser):
     from .state import DEFAULT_DIR, database, read_database, update
 
     directory = args.data_dir or DEFAULT_DIR
+    if args.command == "discussions":
+        from .discussions import lookup, render_discussions
+        now = datetime.now(timezone.utc)
+        day = args.date or now.date() - timedelta(days=1)
+        if day > now.date():
+            parser.error("不能查未来的发帖日期")
+        with read_database(directory) as db:
+            if not db.execute("SELECT 1 FROM entries LIMIT 1").fetchone():
+                raise CollectionError("本地没有官网条目可供核对")
+        posts = lookup(Client(), day)
+        with read_database(directory) as db:
+            print(render_discussions(db, entries, day, posts, datetime.now(timezone.utc)), end="")
+        return 0
     if args.command == "papers":
         from .papers import capture, render_papers
         connection = read_database if args.on else database
@@ -107,6 +120,10 @@ def main() -> int:
     actions.add_argument("--check", action="store_true", help="检查清单与配置一致")
     status = commands.add_parser("status", help="只读查看各来源最近采集结果与发布日期覆盖")
     status.add_argument("--data-dir", type=Path, help="与采集命令使用同一个目录")
+    discussions = commands.add_parser("discussions", help="核对 Hacker News 主帖引用的本地官网原文")
+    discussions.add_argument("--date", type=date.fromisoformat, metavar="YYYY-MM-DD",
+                             help="联网查询指定 UTC 发帖日，默认前一天")
+    discussions.add_argument("--data-dir", type=Path, help="已有官网采集库所在目录")
     papers = commands.add_parser("papers", help="单独核对 Hugging Face 每日论文榜")
     papers.add_argument("--data-dir", type=Path, help="本地状态目录")
     paper_mode = papers.add_mutually_exclusive_group()
@@ -148,7 +165,8 @@ def main() -> int:
     try:
         independent = args.command in ("trending", "github-search", "papers") or (args.command == "report" and args.restore)
         entries = [] if independent else catalog.load()
-        if args.command in ("collect", "report", "run", "status", "trending", "github-search", "papers"):
+        if args.command in ("collect", "report", "run", "status", "trending", "github-search", "papers",
+                            "discussions"):
             return run_collection(entries, args, parser)
         if args.check:
             if catalog.LIST.read_text(encoding="utf-8") != catalog.markdown(entries):

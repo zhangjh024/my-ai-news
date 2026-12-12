@@ -34,6 +34,33 @@ class TestCLI(TestCase):
         self.client.get.assert_not_called()
         self.assertFalse(list(Path(self.directory).iterdir()))
 
+    def test_discussions_match_archive_by_url_without_changing_the_digest(self):
+        from test_discussions import DAY, result, story
+        self.assertEqual(self.call("discussions", "--date", str(DAY))[0], 1)
+        self.client.get.assert_not_called()
+        self.client.get.return_value = feed("old").replace(
+            b"</title>", b"</title><date>2026-01-03</date>")
+        self.assertEqual(self.call("collect")[0], 0)
+        before = self.call("report")
+        db = Path(self.directory) / "news.sqlite3"
+        content = db.read_bytes()
+        self.client.get.reset_mock()
+        self.client.get.return_value = result(story(1), story(2, link=None),
+                                              story(3, "https://example.org/old/?utm_source=hn", points=60),
+                                              story(4, "https://example.org/old#other"))
+        code, output, _ = self.call("discussions", "--date", str(DAY))
+        self.assertEqual(code, 0)
+        self.assertIn("2 篇直接链接到本地库里的 1 篇", output)
+        self.assertEqual(output.count("[old]"), 1)
+        self.assertIn("Lab · News", output)
+        self.assertIn("Lab · Blog", output)
+        self.assertIn("原文日期 2026-01-03", output)
+        self.assertLess(output.index("讨论 3"), output.index("讨论 1"))
+        self.assertNotIn("讨论 4", output)
+        self.assertEqual(self.client.get.call_count, 1)
+        self.assertEqual(self.call("report"), before)
+        self.assertEqual(db.read_bytes(), content)
+
     def test_papers_use_the_listed_day_and_compare_reordered_papers_by_id(self):
         from my_ai_news.papers import URL
         from my_ai_news.state import read_database

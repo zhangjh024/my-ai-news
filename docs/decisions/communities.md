@@ -74,6 +74,12 @@
 - **发布时间**：这几篇讨论都发在 12 月 11 日 UTC。[TensorFlow 讨论](https://news.ycombinator.com/item?id=50860741)对应的 [Google 原文](https://developers.googleblog.com/whats-new-in-tensorflow-222/)标为 12 月 9 日。[预训练讨论](https://news.ycombinator.com/item?id=50847451)对应的[署名区](https://alignment.anthropic.com/2026/pretraining-misalignment/)也写 12 月 9 日，目录只标到月。[风险评估讨论](https://news.ycombinator.com/item?id=50850547)对应的[公告](https://www.anthropic.com/news/risk-report-updates)标为 12 月 10 日。另有 [Astra 讨论](https://news.ycombinator.com/item?id=50857431)指向 [OpenAI 的发布页](https://openai.com/index/introducing-gpt-6-3-astra/)。
 - **局限**：只用发帖日回看同日发布的原文会漏掉前三篇关联。另有 2 个主帖没有外链，没把它们当作没有讨论价值。这次未比较正文和评论涉及的其他文章。
 
+## 2026-12-12 试跑官网原文的讨论查询
+
+- **命令**：`discussions --date 2026-12-11` 按 UTC 发帖日请求搜索结果，比对主帖外链和本地已有的官网原文。再次查到 51 帖，其中 4 帖指向 4 篇已收原文，与前面逐篇核对的帖子编号和链接一致。查询前后本地库校验值一致。
+- **翻页**：用 12 月 10 日的[同类查询](https://hn.algolia.com/api/v1/search_by_date?tags=story&numericFilters=created_at_i%3E%3D1796860800%2Ccreated_at_i%3C1796947200%2Cpoints%3E%3D50&hitsPerPage=30)把每页上限临时调到 30，连续三页分别读到 30、30、4 帖，共 64 个不同的编号，全部符合日期和分数要求。
+- **限制**：主帖标题可以和原文不同。只按去掉跟踪参数的原文地址比对，保留版本锚点。多帖讨论同一篇原文时分别列出热度，未关联的帖子不进入这个查询的输出。空响应、跨页重复、总数变化或顺序异常时提示没能核实，不把部分结果当成完整结果。
+
 ## 待定
 
 - V2EX 可以按列表显示时间找近期讨论，或另查详情页的发帖时间来数新帖。建议用主题编号去重，另外记录发帖和最后回复时间。否则旧帖有新回复时会被当作新帖，回复数变化还会改变列表链接。
