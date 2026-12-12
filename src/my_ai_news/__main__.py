@@ -55,7 +55,10 @@ def run_collection(entries, args, parser):
         write_report = False
         if args.command == "run":
             started = datetime.now()
-            selected, write_report = due(db, selected, started, args.hour, args.interval)
+            selected, write_report, failures = due(db, selected, started, args.hour, args.interval)
+            for sid, note in failures.items():
+                print(f"{sid} 本时段仍有失败，未重试。{note}", file=sys.stderr, flush=True)
+            failed = bool(failures)
         print(f"本轮 {len(selected)} 个来源，清单共 {len(entries)} 个，尚未接入 {len(entries) - len(active)} 个")
         for source in selected:
             now = datetime.now(timezone.utc).isoformat(timespec="seconds")

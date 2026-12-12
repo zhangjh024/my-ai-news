@@ -152,6 +152,44 @@ class TestCLI(TestCase):
         self.assertEqual(self.client.get.call_count, 2)
 
     @patch("my_ai_news.__main__.datetime")
+    def test_same_slot_keeps_failures_visible_without_retrying(self, clock):
+        clock.now.return_value = datetime(2026, 3, 1, 8, tzinfo=timezone.utc)
+        self.client.get.side_effect = [Restricted("验证页"), feed("base"), feed("fixed")]
+        code, first, _ = self.call("run")
+        self.assertEqual(code, 1)
+        path = Path(first.splitlines()[-1])
+        original = path.read_bytes()
+        code, again, err = self.call("run")
+        self.assertEqual(code, 1)
+        self.assertIn("本轮 0 个来源", again)
+        self.assertIn("a 本时段仍有失败", err)
+        self.assertIn("验证页", err)
+        self.assertEqual(self.client.get.call_count, 2)
+        self.assertEqual(self.call("collect", "--source", SOURCE.id)[0], 0)
+        code, _, err = self.call("run")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.client.get.call_count, 3)
+        self.assertEqual(path.read_bytes(), original)
+
+    @patch("my_ai_news.__main__.datetime")
+    def test_collecting_a_missing_source_does_not_hide_an_earlier_failure(self, clock):
+        clock.now.return_value = datetime(2026, 3, 1, 4, tzinfo=timezone.utc)
+        self.client.get.side_effect = [feed("base"), Restricted("访问受限"), feed("other"),
+                                       feed("base"), feed("other")]
+        self.assertEqual(self.call("collect", "--source", SOURCE.id)[0], 0)
+        self.assertEqual(self.call("collect", "--source", SOURCE.id)[0], 1)
+        code, out, err = self.call("run")
+        self.assertEqual(code, 1)
+        self.assertIn("本轮 1 个来源", out)
+        self.assertIn("访问受限", err)
+        self.assertEqual(self.client.get.call_count, 3)
+        clock.now.return_value += timedelta(hours=6)
+        code, out, err = self.call("run")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("本轮 2 个来源", out)
+        self.assertEqual(self.client.get.call_count, 5)
+
+    @patch("my_ai_news.__main__.datetime")
     def test_repeating_a_slot_does_not_refetch_or_consume_later_news(self, clock):
         morning = datetime(2026, 3, 1, 8, tzinfo=timezone.utc)
         instant = morning

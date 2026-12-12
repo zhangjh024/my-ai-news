@@ -17,11 +17,17 @@ def slot_start(now: datetime, hour: int, interval: int) -> datetime:
 
 
 def due(db: sqlite3.Connection, sources: list[Source], now: datetime,
-        hour: int, interval: int) -> tuple[list[Source], bool]:
+        hour: int, interval: int) -> tuple[list[Source], bool, dict[str, str]]:
     start = slot_start(now, hour, interval)
-    recent = {row[0] for row in db.execute(
-        "SELECT DISTINCT source FROM runs WHERE julianday(observed) >= julianday(?) "
-        "AND status != 'running' AND note != '上次采集中断'", (start.isoformat(),)
-    )}
+    # A completed error consumes its slot, but stays visible until recovery.
+    # An interrupted attempt has no result and can be resumed.
+    recent = {row["source"]: row for row in db.execute("""
+        SELECT source, status, note FROM runs
+        WHERE id IN (SELECT max(id) FROM runs GROUP BY source)
+          AND julianday(observed) >= julianday(?)
+          AND status != 'running' AND note != '上次采集中断'
+    """, (start.isoformat(),))}
+    failures = {s.id: recent[s.id]["note"] for s in sources
+                if s.id in recent and recent[s.id]["status"] == "error"}
     reported = db.execute("SELECT 1 FROM reports WHERE day=?", (now.date().isoformat(),)).fetchone()
-    return [s for s in sources if s.id not in recent], now.hour >= hour and not reported
+    return [s for s in sources if s.id not in recent], now.hour >= hour and not reported, failures
