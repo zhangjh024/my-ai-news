@@ -16,6 +16,22 @@ def clean(text: str | None) -> str:
     return " ".join((text or "").split())
 
 
+def card_hash(title: str, tags, summary: str, details: list[str]) -> str:
+    fields = [title, sorted(set(tags)), summary, details]
+    return sha256(json.dumps(fields, ensure_ascii=False).encode()).hexdigest()
+
+
+def prior_announcement_hash(fingerprint: str, payload: str) -> str:
+    # Old shared cards included the tab label. Only remove it if the entire
+    # old card can be reconstructed and verified from its stored paragraph.
+    old = json.loads(payload)
+    if old["tags"]:
+        title, summary = old["title"], old["summary"]
+        if card_hash(title, old["tags"], summary, [summary]) == fingerprint:
+            return card_hash(title, [], summary, [summary])
+    return fingerprint
+
+
 def date_text(text: str | None) -> str:
     """Do not invent the day, timezone, or a missing publication date."""
     text = clean(text)

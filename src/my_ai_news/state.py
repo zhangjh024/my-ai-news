@@ -10,7 +10,7 @@ import sqlite3
 from .catalog import Source
 from .collect import Snapshot, collect
 from .http import Client, CollectionError
-from .items import Item
+from .items import Item, prior_announcement_hash
 
 DEFAULT_DIR = Path.home() / ".local" / "share" / "my-ai-news"
 
@@ -171,6 +171,8 @@ def _save(db: sqlite3.Connection, run: int, config: Source, now: str,
             prior = Item(**json.loads(old["item"]))
             item = item.with_card_details(prior)
             fingerprint = prior.with_card_details(item).fingerprint
+        if old and item.uid and config.selectors and config.selectors.tabs:
+            fingerprint = prior_announcement_hash(fingerprint, old["item"])
         if old and item.key in snapshot.partial_tag_keys:
             # The expanded listing may only show the first category.
             tags = tuple(json.loads(old["item"])["tags"])

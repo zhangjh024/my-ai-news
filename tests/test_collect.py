@@ -43,6 +43,9 @@ class TestContinuity(TestCase):
         client.get.return_value = one + two
         initial = collect(source, client)
         self.assertEqual(len(initial.batch.items), 5)
+        shared, = [i for i in initial.batch.items if i.uid]
+        self.assertEqual(shared.subsection, "出现栏目 · one、two")
+        self.assertEqual(shared.tags, ())
         legacy = tuple(i.key for i in initial.batch.items)
         self.assertEqual(collect(source, client, legacy).anchors, initial.anchors)
         client.get.return_value = panel("two", 8, 7, 6) + one
@@ -50,6 +53,15 @@ class TestContinuity(TestCase):
         self.assertEqual(len(updated.batch.items), 6)
         self.assertEqual([i for i in initial.batch.items if i.uid],
                          [i for i in updated.batch.items if i.uid])
+        # Moving between tabs changes the representative URL, not the announcement.
+        start = one.index(b"<article")
+        end = one.index(b"</article>") + len(b"</article>")
+        client.get.return_value = one[:start] + one[end:] + two
+        result = collect(source, client, initial.anchors)
+        current, = [i for i in result.batch.items if i.uid]
+        self.assertEqual(current.subsection, "出现栏目 · two")
+        self.assertNotEqual(current.link, shared.link)
+        self.assertEqual(current.fingerprint, shared.fingerprint)
         for broken in (one, one + panel("two", 8, 7), one + panel("two"), one + panel("two", 9, 8),
                        one + two.replace(b"Available", b"Changed"),
                        one + two.replace(b"<p>Available", b"<time>May 1, 2026</time><p>Available"),

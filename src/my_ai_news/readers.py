@@ -12,7 +12,7 @@ from lxml import etree, html
 
 from .catalog import Source
 from .http import CollectionError
-from .items import Item, Page, canonical, clean, date_text
+from .items import Item, Page, canonical, card_hash, clean, date_text
 
 
 def _plain_text(value: str) -> str:
@@ -497,7 +497,11 @@ def _panels(document, tabs, rows, items) -> Page:
         # A shared model announcement can be repeated in every product.
         # Only product-specific versions can prove continuity of each list.
         versions = groups.setdefault(path[0], [])
-        if not item.uid:
+        if item.uid:
+            if not labels[path[0]]:
+                raise CollectionError("模型公告所在的产品栏目缺少名称")
+            item = replace(item, subsection=labels[path[0]])
+        else:
             versions.append(item.key)
             if len(path) > 1:
                 # The editor name is navigation context. Renaming a tab
@@ -544,15 +548,13 @@ def _listing(source: Source, data: bytes) -> Page:
             parts = [text(node) for node in row.xpath(selectors.details)]
             if not summary or not parts or not all(parts):
                 raise CollectionError("更新卡片缺少摘要或变更明细")
-            labels = sorted(set(tags))
             if selectors.tabs and uid:
                 # A model announcement has one release ID across different
                 # products. Its text must agree before we combine listings.
                 content = title, summary, parts
                 if shared.setdefault(uid, content) != content:
                     raise CollectionError("同一发布标识的标题或说明不一致")
-            fields = [title, labels, summary, parts]
-            digest = sha256(json.dumps(fields, ensure_ascii=False).encode()).hexdigest()
+            digest = card_hash(title, () if selectors.tabs and uid else tags, summary, parts)
         if source.rule == "anchored-log":
             if not row.get("id") or link != "#" + row.get("id") or link in anchors:
                 raise CollectionError("更新小节锚点缺失、重复或与标题不一致")

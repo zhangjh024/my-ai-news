@@ -35,6 +35,34 @@ class TestState(TestCase):
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name)
 
+    def test_legacy_model_announcement_only_ignores_a_verified_tab_label_change(self):
+        from hashlib import sha256
+        from my_ai_news.catalog import load
+        source = next(s for s in load() if s.id == "antigravity-changelog")
+        data = b"""<button role="tab" id="tab" aria-controls="panel-cli">CLI</button>
+            <div role="tabpanel" id="panel-cli" aria-labelledby="tab"><h2>CLI</h2>
+            <article class="release-entry" id="launch" data-release-key="common">
+             <h3 class="rn-headline">Model</h3><p>Intro</p>
+            </article>
+            <article class="release-entry" id="specific">
+             <h3 class="rn-headline">Version</h3><p>Details</p><ul><li>Fix</li></ul>
+            </article></div>"""
+        with database(self.path) as db:
+            self.assertEqual(run(db, data, source).count, 2)
+            for old_parts, expected in [(["Intro"], 0), (["Intro", "More"], 1)]:
+                with self.subTest(details=old_parts):
+                    fields = ["Model", ["App"], "Intro", old_parts]
+                    digest = sha256(json.dumps(fields).encode()).hexdigest()
+                    db.execute("""UPDATE entries SET fingerprint=?,
+                        item=json_set(item,'$.tags',json_array('App'),'$.content_hash',?)
+                        WHERE key='id:common'""", (digest, digest))
+                    updated = run(db, data, source)
+                    self.assertEqual((updated.status, updated.new, updated.revised), ("ok", 0, expected))
+            longer = data.replace(b"Intro", b"x" * 300)
+            for body, count in [(longer, 1), (longer.replace(b"x</p>", b"y</p>"), 1)]:
+                self.assertEqual(run(db, body, source).revised, count)
+                self.assertEqual(run(db, body, source).revised, 0)
+
     def test_article_catchup_preserves_full_labels_and_compares_the_same_lead(self):
         from test_collect import SOURCE as news, listing
 
