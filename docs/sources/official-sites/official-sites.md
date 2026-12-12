@@ -47,12 +47,12 @@
 | Google for Developers Blog | https://developers.googleblog.com/ | 直接请求；RSS：https://developers.googleblog.com/rss/ | |
 | Gemini API Release notes | https://aistudio.google.com/docs/changelog | 直接请求 | 旧地址 ai.google.dev/gemini-api/docs/changelog |
 | Gemma releases | https://gemma.ai/models/releases/ | 直接请求 | 旧地址 ai.google.dev/gemma/docs/releases |
-| Gemini Enterprise Agent Platform release notes | https://docs.cloud.google.com/gemini-enterprise-agent-platform/release-notes | 直接请求；RSS：https://docs.cloud.google.com/static/feeds/gemini-enterprise-agent-platform-release-notes.xml | 原 Vertex AI 的生成式 AI 更新记录 |
+| Gemini platform release notes | https://docs.cloud.google.com/gemini-enterprise-agent-platform/release-notes | 直接请求；RSS：https://docs.cloud.google.com/static/feeds/gemini-enterprise-agent-platform-release-notes.xml | 订阅标题仍为 Gemini Enterprise Agent Platform - Release notes。原 Vertex AI 的生成式 AI 更新记录 |
 | Google Cloud Blog · AI & Machine Learning | https://cloud.google.com/blog/products/ai-machine-learning | 直接请求；RSS：https://cloudblog.withgoogle.com/products/ai-machine-learning/rss/ | 去掉 Customers、Developers & Practitioners 等标签的客户案例和教程 |
 | Gemini Apps release notes | https://gemini.google/release-notes/ | 直接请求 | 有多个国家和语言版本，收国际版 |
 | Google Antigravity Blog | https://antigravity.google/blog | 直接请求；RSS：https://antigravity.google/blog/rss.xml | |
 | Google Antigravity Changelog | https://antigravity.google/docs/changelog | 直接请求 | |
-| Google Workspace Updates | https://workspaceupdates.googleblog.com/ | 直接请求；RSS：https://workspaceupdates.googleblog.com/feeds/posts/default | 只收带 Gemini、Gemini App、Gemini Notebook 标签的条目 |
+| Google Workspace Updates | https://workspaceupdates.googleblog.com/ | 直接请求；RSS：https://feeds.feedburner.com/GoogleAppsUpdates | 只收带 Gemini、Gemini App、Gemini Notebook 标签的条目 |
 
 ## DeepSeek
 

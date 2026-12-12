@@ -76,6 +76,12 @@
 - **修复**：[DeepMind](https://deepmind.google/blog/) 返回压缩内容，直接按 XML 读失败。识别 gzip 并限制解压大小后读到 100 条。另用合成响应核对压缩包截断、解压超限和验证页均会报错。
 - **仍有缺口**：[Google Developers](https://developers.googleblog.com/) 的 20 条订阅都没有发布时间，首条在网页上能读到日期。当前保留原文和首次发现时间，未用订阅生成时间补日期。
 
+## 2026-12-12 核实 Google 更新日志和标签过滤
+
+- [Gemini 平台更新日志](https://docs.cloud.google.com/gemini-enterprise-agent-platform/release-notes)网页标题已变，旧名仍出现在订阅中。订阅的 30 个锚点都能在网页找到。页面还提前展示了标为 2026-12-15 的小节，订阅最新一条标为 2026-12-11。没能核实这项预告的实际上线时间，不当作已发布消息。
+- [Workspace 更新页](https://workspaceupdates.googleblog.com/)原订阅返回 302，目标使用 HTTP。单独打开[目标的 HTTPS 地址](https://feeds.feedburner.com/GoogleAppsUpdates)，订阅标题和首页开头两条链接一致。清单改记该地址。25 条里按原有 Gemini 标签规则留下 5 条。
+- [Google Cloud AI](https://cloud.google.com/blog/products/ai-machine-learning) 的 20 条里去掉 4 条带客户或开发者实践标签的文章。[Antigravity 博客](https://antigravity.google/blog) 的 38 条链接均能在网页找到。以上来源的重复回放均无新增。
+
 ## 待定
 
 - 是否安装系统定时任务、采用本机通知或其他送达方式。建议先看本地日报，确认内容和漏收提示有用后再开通知。

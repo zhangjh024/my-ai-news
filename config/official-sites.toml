@@ -259,14 +259,17 @@ notes = "旧地址 ai.google.dev/gemma/docs/releases"
 
 [[source]]
 id = "google-enterprise"
+rule = "feed"
 company = "Google"
-name = "Gemini Enterprise Agent Platform release notes"
+name = "Gemini platform release notes"
 url = "https://docs.cloud.google.com/gemini-enterprise-agent-platform/release-notes"
 feed = "https://docs.cloud.google.com/static/feeds/gemini-enterprise-agent-platform-release-notes.xml"
-notes = "原 Vertex AI 的生成式 AI 更新记录"
+notes = "订阅标题仍为 Gemini Enterprise Agent Platform - Release notes。原 Vertex AI 的生成式 AI 更新记录"
 
 [[source]]
 id = "google-cloud-ai"
+rule = "feed"
+exclude = ["Customers","Developers & Practitioners"]
 company = "Google"
 name = "Google Cloud Blog · AI & Machine Learning"
 url = "https://cloud.google.com/blog/products/ai-machine-learning"
@@ -282,6 +285,7 @@ notes = "有多个国家和语言版本，收国际版"
 
 [[source]]
 id = "antigravity-blog"
+rule = "feed"
 company = "Google"
 name = "Google Antigravity Blog"
 url = "https://antigravity.google/blog"
@@ -295,10 +299,12 @@ url = "https://antigravity.google/docs/changelog"
 
 [[source]]
 id = "google-workspace"
+rule = "feed"
+include = ["Gemini","Gemini App","Gemini Notebook"]
 company = "Google"
 name = "Google Workspace Updates"
 url = "https://workspaceupdates.googleblog.com/"
-feed = "https://workspaceupdates.googleblog.com/feeds/posts/default"
+feed = "https://feeds.feedburner.com/GoogleAppsUpdates"
 notes = "只收带 Gemini、Gemini App、Gemini Notebook 标签的条目"
 
 [[source]]
