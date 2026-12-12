@@ -181,7 +181,8 @@ def _listing(source: Source, data: bytes) -> Page:
                           review=source.review_only))
     next_url = first(document, selectors.next)
     buttons = document.xpath("//main//button")
-    has_more = any(text(b).casefold() in {"load more", "see more", "view more"} for b in buttons)
+    has_more = any(text(b).casefold().rstrip(" ↓→›") in {"load more", "see more", "view more"}
+                   for b in buttons)
     has_more = has_more or bool(document.xpath('//nav[@aria-label="pagination"]//a'))
     note = "页面有更多内容，当前只核对首屏" if has_more and not next_url else ""
     if document.xpath("//uni-latest-news-feed[not(*)]"):

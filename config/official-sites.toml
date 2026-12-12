@@ -565,6 +565,15 @@ company = "xAI"
 name = "Cursor Blog"
 url = "https://cursor.com/blog"
 notes = "价值主要在研究和工程文章，产品文章和 Cursor Changelog 多有重复。去掉 Customers 分类（客户案例）。Cursor 被 SpaceX 收购，11-30 改名 Grok Build，之后的发布多发在 Grok News"
+rule = "html"
+exclude = ["Customers"]
+require_tags = true
+[source.selectors]
+rows = "//main//a[contains(@class,'blog-directory__row')]"
+title = ".//p[1]"
+href = "@href"
+date = ".//time/@datetime"
+tags = ".//time/../span[2]"
 
 [[source]]
 id = "cursor-changelog"
@@ -572,3 +581,11 @@ company = "xAI"
 name = "Cursor Changelog"
 url = "https://cursor.com/changelog"
 notes = "原 Cursor 编辑器（现在的 Grok Build 桌面端）的功能更新"
+rule = "html"
+[source.selectors]
+rows = "//article[.//a[time]]"
+title = ".//h1"
+href = ".//a[time]/@href"
+date = ".//time/@datetime"
+summary = "(.//p[not(.//time)])[1]"
+next = "//a[starts-with(@href,\"/changelog/page/\")]/@href"

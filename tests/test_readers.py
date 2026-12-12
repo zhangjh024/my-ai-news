@@ -91,6 +91,7 @@ class TestPublicLists(TestCase):
         one_page = html.split(b'<a href="?page')[0]
         more = b"<main>" + one_page + b"<button>Load more</button></main>"
         self.assertIn("首屏", read_page(src, more).note)
+        self.assertIn("首屏", read_page(src, more.replace(b"Load more", "View more ↓".encode())).note)
         uncertain = read_page(replace(src, review_only=True), more)
         self.assertTrue(uncertain.items[0].review)
         self.assertIn("待核对", uncertain.note)
