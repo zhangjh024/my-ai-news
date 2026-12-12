@@ -131,12 +131,12 @@
 | AI 产品黄叔 | https://wechat2rss.bestblogs.dev/feed/1f1030491e15e5349aae42367513d6b3f70a8f8b.xml | BestBlogs | |
 | 浮之静 | https://wechat2rss.bestblogs.dev/feed/abb0de0c0cb8f684a1606a4b20121b245547adce.xml | BestBlogs | AI 内容约占一半 |
 | 阿真 Irene | https://wechat2rss.bestblogs.dev/feed/d5ead392b0cf117d0ba4070e2261111fdde49711.xml | BestBlogs | |
-| AGENT 橘 | https://wechat2rss.bestblogs.dev/feed/6cef434b771dd75a91864b2e699a622cb4e3eb33.xml | BestBlogs | |
+| AGENT 橘 | https://wechat2rss.bestblogs.dev/feed/6cef434b771dd75a91864b2e699a622cb4e3eb33.xml | BestBlogs | 订阅标题为橘AI |
 | Draco 正在 VibeCoding | https://wechat2rss.bestblogs.dev/feed/54dd1b1511fd066dfea2b4acde3e62787e8a687b.xml | BestBlogs | |
 | AI 炼金术 | https://wechat2rss.bestblogs.dev/feed/4915f3747653bbb9c7975323c11b768d2b9cd6c9.xml | BestBlogs | |
 | 刘小排 r | https://wechat2rss.bestblogs.dev/feed/484d4199ae6c0b72ea01e7e0597a1f74933dfb62.xml | BestBlogs | |
 | 一泽 Eze | https://wechat2rss.bestblogs.dev/feed/e0f763bed9b986b261814acd3f0afa0200db4645.xml | BestBlogs | |
-| 袋鼠帝 AI 客栈 | https://wechat2rss.bestblogs.dev/feed/24d0930cc9f4f0c708182dc1c087d41e1f4cbd33.xml | BestBlogs | |
+| 袋鼠帝 AI 客栈 | https://wechat2rss.bestblogs.dev/feed/24d0930cc9f4f0c708182dc1c087d41e1f4cbd33.xml | BestBlogs | 订阅标题为袋鼠帝 |
 | 小互 AI | https://wechat2rss.bestblogs.dev/feed/d87570ae13ab1ce240cd538181c131a8baebce4b.xml | BestBlogs | |
 | 山行 AI | https://wechat2rss.bestblogs.dev/feed/98bc16b6f53902a2ab511b4faa3499e0a1c78eb1.xml | BestBlogs | |
 | 沃垠 AI | https://wechat2rss.bestblogs.dev/feed/339818dbd5154cecdf5f4161f3391c7038a72bae.xml | BestBlogs | |
@@ -157,7 +157,7 @@
 | MacTalk | https://wechat2rss.bestblogs.dev/feed/a657b0a3a865418b8ed7c619214cd4b8c7a28218.xml | BestBlogs | |
 | 阑夕 | https://wechat2rss.bestblogs.dev/feed/fe0fc82458663820d6e91f6331dea05f3db223d4.xml | BestBlogs | AI 内容约占一半 |
 | 快刀青衣 | https://wechat2rss.bestblogs.dev/feed/b528adeff7b27026e7a69163ad77f262d99b33a4.xml | BestBlogs | |
-| SaaS 白夜行 | https://wechat2rss.bestblogs.dev/feed/a0f20f6277c356668a2567632a67e15b0413f395.xml | BestBlogs | |
+| SaaS 白夜行 | https://wechat2rss.bestblogs.dev/feed/a0f20f6277c356668a2567632a67e15b0413f395.xml | BestBlogs | 订阅标题为企业AI白夜行 |
 | 喔家 ArchiSelf | https://wechat2rss.bestblogs.dev/feed/a68a06d7c803848f0b6fb9604fd68b3ba65e148f.xml | BestBlogs | |
 | Web3 天空之城 | https://wechat2rss.bestblogs.dev/feed/6aac3cc6d4c6df6fb3f77dea4ea4ba4a2053d6e7.xml | BestBlogs | |
 | Clip 设计夹 | https://wechat2rss.bestblogs.dev/feed/ebd5f5bd705dd531066eeca5ee500a1e6a269e17.xml | BestBlogs | AI 内容约占一半 |
