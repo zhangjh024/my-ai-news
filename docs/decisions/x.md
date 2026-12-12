@@ -40,6 +40,11 @@
 - [DeepSeek 新闻](https://api-docs.deepseek.com/news/news261113/)和[变更记录](https://api-docs.deepseek.com/updates/)页脚都标为 Twitter，使用旧域名，路径都是 @deepseek_ai。清单里的账号名与其一致。
 - 仅核对官网实际给出的账号名。没有访问 X 或 Twitter，没能核实旧域名跳转、账号状态和最近发帖时间。
 
+## 2026-12-12 从 Google 产品页核对官方账号
+
+- **核对入口**：[Google AI](https://ai.google/) 的 X 链接带有来源参数，账号路径是 @Googleai。[Google Labs](https://labs.google/) 的账号路径是 @googlelabs。各自与同页的 `twitter:site` 标签和清单一致，忽略大小写即可。
+- **没有确认的账号**：Gemini 根地址转向不同域名，未继续。另查[版本说明](https://gemini.google/release-notes/)和[订阅介绍页](https://gemini.google/subscriptions/)，都没有直接指向 @GeminiApp 的入口或对应的站点账号标签。没能核实该账号。没有进入 X，发帖情况也没能核实。
+
 ## 待定
 
 - Grok 照新说明跑，搜索能不能按赞数筛。做不到的话，全站搜索要不要改用浏览器加小号，见 [how-to-collect-x.md](../sources/x/how-to-collect-x.md) 第 4 节。
