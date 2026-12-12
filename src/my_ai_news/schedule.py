@@ -5,7 +5,7 @@ from pathlib import Path
 import sqlite3
 
 from .catalog import Source
-from .report import file_differs, report_path, saved_copy
+from .report import file_differs, published_draft, report_path, saved_copy
 
 
 def slot_start(now: datetime, hour: int, interval: int) -> datetime:
@@ -93,7 +93,9 @@ def preview(db: sqlite3.Connection | None, directory: Path, sources: list[Source
     if now.hour < hour:
         lines.append("未到出报时间，本次不出报。")
     elif write:
-        if path.exists() or path.is_symlink():
+        if db is not None and published_draft(db, directory, day) is not None:
+            lines.append(f"今日日报与草稿一致，待补登记 · {path}")
+        elif path.exists() or path.is_symlink():
             lines.append(f"今日未登记出报，但已有同名文件，需核对内容 · {path}")
         else:
             lines.append(f"今日待出报 · {path}")

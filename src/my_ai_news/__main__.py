@@ -12,7 +12,8 @@ from .http import CollectionError
 
 def run_collection(entries, args, parser):
     from .http import Client
-    from .report import file_differs, published_on, render, report_path, restore, save, saved_copy, status
+    from .report import (file_differs, published_draft, published_on, render, report_path,
+                         restore, save, saved_copy, status)
     from .schedule import due, preview, stopped_hosts
     from .state import DEFAULT_DIR, database, read_database, update
 
@@ -83,12 +84,16 @@ def run_collection(entries, args, parser):
         if writing and not (directory / "news.sqlite3").is_file():
             parser.error(f"没有采集库，请核对数据目录：{directory}")
         connection = database if writing else read_database
+        draft = None
         with connection(directory) as db:
             now = datetime.now().astimezone()
             if args.saved:
                 body = saved_copy(db, args.saved)
                 if body is None:
-                    raise ValueError(f"没有这一天的日报副本：{args.saved}")
+                    draft = published_draft(db, directory, args.saved)
+                    if draft is None:
+                        raise ValueError(f"没有这一天的日报副本：{args.saved}")
+                    body = draft["markdown"]
             elif args.published_on:
                 body = published_on(db, entries, args.published_on)
             elif args.restore:
@@ -100,7 +105,10 @@ def run_collection(entries, args, parser):
                 body = str(save(db, entries, directory, now)) + "\n"
                 verify_report(db, now.date())
             else:
-                body = render(db, entries, now)
+                draft = published_draft(db, directory)
+                body = render(db, entries, now, verified_draft=draft)
+        if draft is not None:
+            print(f"{draft['day']} 日报已写出，待补登记。已核对文件和草稿，本次只读。", file=sys.stderr)
         print(body, end="")
         return 0
 

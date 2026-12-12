@@ -279,8 +279,12 @@ def _collection_gaps(db: sqlite3.Connection, rows, after: int) -> set[str]:
     return gaps
 
 
-def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *, edition: date | None = None) -> str:
+def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *,
+           edition: date | None = None, verified_draft: sqlite3.Row | None = None) -> str:
     last = db.execute("SELECT * FROM reports ORDER BY through_run DESC, written DESC LIMIT 1").fetchone()
+    if verified_draft is not None and (last is None or (
+            verified_draft["through_run"], verified_draft["written"]) > (last["through_run"], last["written"])):
+        last = verified_draft
     after = last["through_run"] if last else 0
     catalog = {s.id: s for s in sources}
     labels = {s.id: s.label for s in sources}
@@ -445,6 +449,22 @@ def _register(db, day, written, end, body):
     db.execute("INSERT INTO reports VALUES (?, ?, ?, ?)", (day, written, end, str(rel)))
     db.execute("INSERT INTO report_copies VALUES (?, ?)", (day, body))
     db.execute("DELETE FROM report_drafts WHERE day=?", (day,))
+
+
+def published_draft(db: sqlite3.Connection, directory: Path, day: date | None = None) -> sqlite3.Row | None:
+    """Preview the latest checkpoint a writer could recover without registering it."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='report_drafts'").fetchone():
+        return None
+    key = day.isoformat() if day else None
+    drafts = db.execute("""
+        SELECT * FROM report_drafts WHERE ? IS NULL OR day=?
+        ORDER BY through_run DESC, written DESC
+    """, (key, key))
+    for draft in drafts:
+        path = directory / report_path(date.fromisoformat(draft["day"]))
+        if _matches(path, draft["markdown"]):
+            return draft
+    return None
 
 
 def _recover(db: sqlite3.Connection, directory: Path, only: str | None = None) -> None:

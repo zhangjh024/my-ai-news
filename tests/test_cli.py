@@ -517,6 +517,47 @@ class TestCLI(TestCase):
         self.client.get.assert_not_called()
 
     @patch("my_ai_news.__main__.datetime")
+    def test_readers_recognize_only_complete_unregistered_reports(self, clock):
+        clock.now.return_value = datetime(2026, 3, 1, 9).astimezone()
+        self.client.get.side_effect = [feed("base"), feed("early", "base"),
+                                       feed("later", "early", "base")]
+        for _ in range(2):
+            self.assertEqual(self.call("collect", "--source", SOURCE.id)[0], 0)
+        with patch("my_ai_news.report._register", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.call("report", "--save")
+        root = Path(self.directory)
+        path = root / "reports" / "2026-03-01.md"
+        first = path.read_text()
+        self.assertIn("[early]", first)
+        self.assertEqual(self.call("collect", "--source", SOURCE.id)[0], 0)
+        before = (root / "news.sqlite3").read_bytes()
+        code, body, note = self.call("report")
+        self.assertEqual(code, 0)
+        self.assertIn("待补登记", note)
+        self.assertIn("[later]", body)
+        self.assertNotIn("[early]", body)
+        self.assertIn("待补登记", self.call("run", "--dry-run")[1])
+        self.assertEqual(self.call("report", "--saved", "2026-03-01")[1], first)
+        path.write_text(first + "notes")
+        self.assertIn("[early]", self.call("report")[1])
+        self.assertNotIn("待补登记", self.call("run", "--dry-run")[1])
+        self.assertEqual(self.call("report", "--saved", "2026-03-01")[0], 1)
+        self.assertEqual(path.read_text(), first + "notes")
+        path.unlink()
+        self.assertIn("[early]", self.call("report")[1])
+        self.assertFalse(path.exists())
+        self.assertEqual((root / "news.sqlite3").read_bytes(), before)
+        path.write_text(first)
+        clock.now.return_value += timedelta(days=1)
+        preview = self.call("report")[1]
+        saved = Path(self.call("report", "--save")[1].strip())
+        self.assertEqual(saved.read_text(), preview)
+        self.assertNotIn("[early]", preview)
+        self.assertNotIn("待补登记", self.call("report")[2])
+        self.assertEqual(self.client.get.call_count, 3)
+
+    @patch("my_ai_news.__main__.datetime")
     def test_rollback_rechecks_a_future_success_once_and_keeps_earlier_results(self, clock):
         clock.now.return_value = datetime(2026, 3, 1, 8, 10, tzinfo=timezone.utc)
         self.client.get.return_value = feed("known")
