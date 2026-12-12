@@ -51,6 +51,13 @@
 - **易误判的地方**：三个页面的 `twitter:site` 都是 @huggingface，只看标签会把其他团队归给平台。前面核对的 [ChatGPT 与 Codex 更新日志](https://learn.chatgpt.com/docs/changelog)也有差异，标签写旧名 @ChatGPTapp，社区导航链接指向 @OpenAIDevs。没能核实 @ChatGPTapp 当前状态，不能用旧标签反推改名是否生效。
 - 只检查公开页面的链接，没有向 X 或 Twitter 请求账号、帖子或跳转。
 
+## 2026-12-12 核对关注按钮、账号链接和分享链接
+
+- [Microsoft Research](https://www.microsoft.com/en-us/research/) 的关注按钮通过 `screen_name` 指向 @MSFTResearch，旁边的分享按钮没有这个参数。只按地址路径识别会漏掉账号。
+- [NVIDIA AI](https://www.nvidia.com/en-us/ai/) 社交入口和作者标签都给出 @NVIDIAAI，站点标签却是 @NVIDIA。[LlamaIndex](https://www.llamaindex.ai/) 指向 @llama_index，另一条 X 链接是向 Grok 提问的入口。只检查页面代码中的地址，没有触发关注、分享或提问操作。
+- Perplexity 的公开介绍页直接读取返回 HTTP 403，已停止，账号没能核实。
+- **合计**：从已打开的官网或团队资料中重新提取账号链接，与 21 个一级账号逐一核对，16 个名字一致。@arena、@build、@ChatGPT、@GeminiApp 和 @perplexity_ai 没能通过这次检查核实。只计实际入口，不把社交标签单独算在内。这些结果都不能证明账号近期还在发帖。
+
 ## 待定
 
 - Grok 照新说明跑，搜索能不能按赞数筛。做不到的话，全站搜索要不要改用浏览器加小号，见 [how-to-collect-x.md](../sources/x/how-to-collect-x.md) 第 4 节。
