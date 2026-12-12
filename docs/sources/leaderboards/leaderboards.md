@@ -12,5 +12,5 @@
 
 | 名称 | 地址 | 获取方式 | 备注 |
 |---|---|---|---|
-| skills.sh | https://www.skills.sh/trending | 直接请求 | skill 目录，按安装量排。看 Trending（24 小时）：总榜变化太慢，Hot 按小时算，噪音大。有多个账号发同名包、疑似刷量，要做刷量检查。skill 都对应 GitHub 仓库，和 GitHub 那边按仓库去重 |
+| skills.sh | https://www.skills.sh/trending | 直接请求 | skill 目录，按安装量排。看 Trending（24 小时）：总榜变化太慢，Hot 按小时算，噪音大。有多个账号发同名包、疑似刷量，要做刷量检查。来源既有 GitHub 仓库也有网站。仓库来源和 GitHub 那边按仓库去重 |
 | Terminal-Bench | https://www.tbench.ai/ | 直接请求 | 编程 agent / harness 榜，每行是"模型 + harness"，比如 Claude Code、Codex、Antigravity CLI、GitHub Copilot。榜单就在首页，旧地址 /leaderboard 会跳到这里。现在是 4.1 版 |
