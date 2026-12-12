@@ -1,0 +1,76 @@
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+
+from my_ai_news.http import Restricted
+from my_ai_news.report import render, save
+from my_ai_news.state import database
+from test_state import feed, run, SOURCE, OTHER
+
+TODAY = datetime(2026, 2, 1, 8, tzinfo=timezone.utc)
+TOMORROW = TODAY + timedelta(days=1)
+
+
+class TestDigest(TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name)
+        self.db = self.enterContext(database(self.path))
+        self.sources = [SOURCE, OTHER]
+
+    def test_report_preview_and_same_day_retry_do_not_lose_news(self):
+        run(self.db, feed("base"))
+        first = render(self.db, self.sources, TODAY)
+        self.assertIn("首次接入预览", first)
+        self.assertIn("新增 **0**", first)
+        run(self.db, feed("new", "base"))
+        path = save(self.db, self.sources, self.path, TODAY)
+        self.assertIn("新增 **1**", path.read_text())
+        run(self.db, feed("later", "new", "base"))
+        self.assertEqual(save(self.db, self.sources, self.path, TODAY), path)
+        self.assertNotIn("[later]", path.read_text())
+        next_day = save(self.db, self.sources, self.path, TOMORROW).read_text()
+        self.assertIn("[later]", next_day)
+        self.assertNotIn("[new]", next_day)
+
+    def test_original_link_once_and_latest_title(self):
+        run(self.db, feed("a"))
+        run(self.db, feed("b"), OTHER)
+        run(self.db, feed("new", "a"))
+        run(self.db, feed("new", "b"), OTHER)
+        run(self.db, feed("new", "a").replace(b">new<", b">corrected<"))
+        text = render(self.db, self.sources, TODAY)
+        self.assertIn("新增 **1**", text)
+        self.assertIn("Lab · News · Lab · Blog", text)
+        self.assertIn("[corrected]", text)
+        self.assertNotIn("[new]", text)
+        self.assertEqual(text.count("[corrected]"), 1)
+
+    def test_never_advance_on_write_error(self):
+        run(self.db, feed("a"))
+        run(self.db, feed("b", "a"))
+        with patch("my_ai_news.report.os.replace", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                save(self.db, self.sources, self.path, TODAY)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM reports").fetchone()[0], 0)
+        self.assertIn("[b]", render(self.db, self.sources, TOMORROW))
+        self.assertFalse(list((self.path / "reports").iterdir()))
+
+    def test_error_and_no_data_are_explicit(self):
+        run(self.db, Restricted("未通过验证"))
+        text = render(self.db, self.sources, TODAY)
+        self.assertIn("无法判断", text)
+        self.assertIn("未通过验证", text)
+        self.assertIn("本期未查 1 个", text)
+        run(self.db, feed("a"))
+        self.assertIn("已恢复", render(self.db, self.sources, TODAY))
+
+    def test_escape_untrusted_markdown(self):
+        run(self.db, feed("a"))
+        run(self.db, feed("b", "a").replace(b">b<", b">![x](javascript:foo) &lt;img&gt;<"))
+        text = render(self.db, self.sources, TODAY)
+        self.assertNotIn("![x]", text)
+        self.assertNotIn("<img>", text)

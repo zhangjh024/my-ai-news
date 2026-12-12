@@ -9,7 +9,20 @@ from . import catalog
 
 def run_collection(entries, args, parser):
     from .http import Client
+    from .report import render, save
     from .state import DEFAULT_DIR, database, update
+
+    directory = args.data_dir or DEFAULT_DIR
+    if args.command == "report":
+        with database(directory) as db:
+            now = datetime.now().astimezone()
+            if args.save:
+                if not db.execute("SELECT 1 FROM runs LIMIT 1").fetchone():
+                    parser.error("尚无采集记录，先运行 ./news collect")
+                print(save(db, entries, directory, now))
+            else:
+                print(render(db, entries, now), end="")
+        return 0
 
     active = [s for s in entries if s.rule]
     ids = {s.id for s in active}
@@ -21,7 +34,7 @@ def run_collection(entries, args, parser):
     print(f"本轮 {len(selected)} 个来源，清单共 {len(entries)} 个，尚未接入 {len(entries) - len(active)} 个")
     client = Client()
     failed = False
-    with database(args.data_dir or DEFAULT_DIR) as db:
+    with database(directory) as db:
         for source in selected:
             now = datetime.now(timezone.utc).isoformat(timespec="seconds")
             result = update(db, source, client, now)
@@ -38,7 +51,7 @@ def run_collection(entries, args, parser):
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="AI 官网采集")
+    parser = argparse.ArgumentParser(prog="./news", description="AI 官网采集")
     commands = parser.add_subparsers(dest="command", required=True)
     sources = commands.add_parser("sources", help="列出信源和接入状态")
     actions = sources.add_mutually_exclusive_group()
@@ -47,10 +60,13 @@ def main() -> int:
     collect = commands.add_parser("collect", help="采集并保存增量，首次只建基线")
     collect.add_argument("--source", action="append", default=[], help="限制到指定信源 ID，可重复")
     collect.add_argument("--data-dir", type=Path, help="本地状态目录，试跑请用临时目录")
+    report = commands.add_parser("report", help="预览尚未出报的消息")
+    report.add_argument("--data-dir", type=Path, help="与采集命令使用同一个目录")
+    report.add_argument("--save", action="store_true", help="保存并登记当天日报，同一天只出一次")
     args = parser.parse_args()
     try:
         entries = catalog.load()
-        if args.command == "collect":
+        if args.command in ("collect", "report"):
             return run_collection(entries, args, parser)
         if args.check:
             if catalog.LIST.read_text(encoding="utf-8") != catalog.markdown(entries):

@@ -1,0 +1,139 @@
+"""Local, atomic digests. A preview never consumes a change."""
+
+from collections import defaultdict
+from datetime import datetime
+from html import escape
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+from tempfile import NamedTemporaryFile
+from urllib.parse import quote
+
+from .catalog import Source
+from .items import clean
+
+
+def _safe(value: str) -> str:
+    return re.sub(r"([\\\[\]_*!|\x60~])", r"\\\1", escape(clean(value), quote=False))
+
+
+def _story(item: dict, labels: list[str], previous: dict | None = None) -> list[str]:
+    link = quote(item["url"], safe=":/#?&=%+,;@~-._")
+    when = item["published"] or "原文未标日期"
+    meta = " · ".join([*labels, when, *item["tags"]])
+    lines = [f"- [{_safe(item['title'])}]({link})", f"  - {_safe(meta)}"]
+    if previous and previous["title"] != item["title"]:
+        lines.append(f"  - 原标题为「{_safe(previous['title'])}」")
+    if item["summary"] and item["summary"] != item["title"]:
+        lines.append("  - " + _safe(item["summary"]))
+    return lines
+
+
+def render(db: sqlite3.Connection, sources: list[Source], now: datetime) -> str:
+    last = db.execute("SELECT * FROM reports ORDER BY day DESC LIMIT 1").fetchone()
+    after = last["through_run"] if last else 0
+    labels = {s.id: s.label for s in sources}
+    rows = db.execute("SELECT * FROM runs WHERE id>? ORDER BY id", (after,)).fetchall()
+    latest = {r["source"]: r for r in rows}
+    failures = [r for r in latest.values() if r["status"] == "error"]
+    checked = len(latest) - len(failures)
+    pending = [s.label for s in sources if not s.rule]
+    missed = [s.label for s in sources if s.rule and s.id not in latest]
+    baseline = [r["source"] for r in rows if r["status"] == "baseline"]
+    notes = [r for r in latest.values() if r["status"] != "error" and r["note"]]
+    recovered = {r["source"] for r in rows if r["status"] == "error"
+                 and latest[r["source"]]["status"] != "error"}
+
+    # Only the most recent wording goes out. Keep the first kind and old title.
+    events = {}
+    for row in db.execute("SELECT * FROM changes WHERE run>? ORDER BY run, rowid", (after,)):
+        key = (row["source"], row["key"])
+        first = events.get(key, (row, row))[0]
+        events[key] = first, row
+    groups = defaultdict(list)
+    for first, row in events.values():
+        others = db.execute("SELECT source FROM entries WHERE link=? ORDER BY source", (row["link"],))
+        bylines = list(dict.fromkeys([row["source"], *(r[0] for r in others)]))
+        item = json.loads(row["item"])
+        old = json.loads(first["previous"]) if first["previous"] else None
+        groups[first["kind"]].append((row["source"], item, bylines, old))
+
+    day = now.date().isoformat()
+    since = f"自上次出报（{last['written']}）以来" if last else "自开始采集以来"
+    lines = [f"# AI 官网日报 · {day}", "",
+             f"{since}，新增 **{len(groups['new'])}** 条，修订 **{len(groups['revised'])}** 条，"
+             f"待核对 **{len(groups['review'])}** 条。", "",
+             f"已检查 {checked} / {len(sources)} 个来源，失败 {len(failures)} 个，"
+             f"本期未查 {len(missed)} 个，尚未接入 {len(pending)} 个。"]
+    if not checked:
+        lines.extend(["", "**本期没有成功采集的来源，无法判断是否有更新。**"])
+    if failures or notes or missed or recovered:
+        lines.extend(["", "## 覆盖提醒", ""])
+        for r in failures + notes:
+            prefix = "未核实" if r["status"] == "error" else "范围有限"
+            lines.append(f"- {prefix} · {_safe(labels.get(r['source'], r['source']))}。{_safe(r['note'])}")
+        for sid in sorted(recovered):
+            lines.append(f"- 曾失败，已恢复 · {_safe(labels.get(sid, sid))}")
+        if missed:
+            lines.append("- 本期未查 · " + _safe("、".join(missed)))
+
+    for kind, title in [("new", "新增消息"), ("revised", "修订"), ("review", "待核对")]:
+        if not groups[kind]:
+            continue
+        lines.extend(["", "## " + title, ""])
+        for sid, item, bylines, old in sorted(groups[kind], key=lambda x: x[0]):
+            lines.extend(_story(item, [labels.get(s, s) for s in bylines], old))
+
+    if baseline:
+        lines.extend(["", "## 首次接入预览", "",
+                      "以下是首次接入来源的样本，只作对照，不计入新增。", ""])
+        for sid in baseline:
+            row = db.execute("""SELECT item FROM entries e WHERE source=?
+                              AND NOT EXISTS (
+                                  SELECT 1 FROM changes c WHERE c.source=e.source
+                                  AND c.key=e.key AND c.kind IN ('new', 'review')
+                              )
+                              ORDER BY json_extract(item,'$.published') DESC, rowid LIMIT 1""",
+                             (sid,)).fetchone()
+            if row:
+                lines.extend(_story(json.loads(row[0]), [labels.get(sid, sid)]))
+            else:
+                lines.append(f"- {_safe(labels.get(sid, sid))} · 筛选后没有条目")
+    if pending:
+        lines.extend(["", "<details>", "<summary>尚未接入的来源</summary>", "",
+                      *("- " + _safe(name) for name in pending), "", "</details>"])
+    return "\n".join(lines) + "\n"
+
+
+def save(db: sqlite3.Connection, sources: list[Source], directory: Path, now: datetime) -> Path:
+    day = now.date().isoformat()
+    existing = db.execute("SELECT path FROM reports WHERE day=?", (day,)).fetchone()
+    if existing:
+        path = directory / existing[0]
+        if not path.is_file():
+            raise OSError("日报已登记，但文件丢失，请检查本地日报目录")
+        return path
+    rel = Path("reports") / f"{day}.md"
+    path = directory / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    body = render(db, sources, now)
+    end = db.execute("SELECT COALESCE(MAX(id), 0) FROM runs").fetchone()[0]
+    # Commit the high water mark only after the file is durable. A retry after
+    # a crash before the DB commit simply rewrites the same day's file.
+    tmp = None
+    try:
+        with NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as f:
+            tmp = Path(f.name)
+            f.write(body)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        if tmp:
+            tmp.unlink(missing_ok=True)
+    with db:
+        db.execute("INSERT INTO reports VALUES (?, ?, ?, ?)",
+                   (day, now.isoformat(timespec="minutes"), end, str(rel)))
+    return path
