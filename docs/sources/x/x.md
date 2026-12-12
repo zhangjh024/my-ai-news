@@ -65,8 +65,8 @@
 | 吴恩达 | https://x.com/AndrewYNg | DeepLearning.AI 创办人、Coursera 联合创始人 |
 | AK | https://x.com/_akhaliq | AI 论文速览，都是转述，没有一手消息 |
 | Rowan Cheung | https://x.com/rowancheung | AI 日报 The Rundown 创始人 |
-| Peter Yang | https://x.com/petergyang | AI 教程和访谈 |
-| Dan Shipper | https://x.com/danshipper | Every CEO |
+| Peter Yang | https://x.com/petergyang | Behind the Craft 作者，做 AI 教程和访谈 |
+| Dan Shipper | https://x.com/danshipper | Every 联合创始人兼 CEO，写 AI 专栏 Chain of Thought |
 | Garry Tan | https://x.com/garrytan | YC 总裁 |
 | Matt Turck | https://x.com/mattturck | FirstMark 投资人，MAD 播客 |
 | Nikunj Kothari | https://x.com/nikunj | FPV Ventures 投资人 |

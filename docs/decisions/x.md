@@ -103,6 +103,12 @@
 - [swyx 的介绍](https://swyx.io/about)给出 @swyx，列有 Latent Space、AI Engineer 和 Cognition。他另有[加入 Cognition 的说明](https://swyx.io/cognition)。清单补上该任职关系，没有改级别。
 - [AK 的个人页](https://huggingface.co/akhaliq)给出 @_akhaliq，并链接到他整理的 [Daily Papers](https://huggingface.co/collections/akhaliq/daily-papers)。能确认他整理过论文，没能核实他的所有 X 发帖都属于转述。以上都只读公开资料，没有访问 X 或 Twitter。
 
+## 2026-12-12 核对 AI 日报、教程和专栏的作者
+
+- [The Rundown 的作者介绍](https://tech.therundown.ai/authors/4e458ac6-5b2d-4899-bb53-f7c818244c6d)确认 Rowan Cheung 是创始人，链接到 @rowancheung。[Every 的作者页](https://every.to/%40danshipper)确认 Dan Shipper 是联合创始人兼 CEO，写 AI 专栏 Chain of Thought，链接到 @danshipper。
+- [Behind the Craft 的介绍](https://creatoreconomy.so/about)能确认 Peter 做 AI 教程和访谈，没找到账号入口。再看 [Peter Yang 的公开资料](https://github.com/petergyang)，能同时对上刊物、网站和 @petergyang。
+- 只核实了身份和公开入口，没有访问 X 或 Twitter，没能核实各账号最新发帖。
+
 ## 待定
 
 - **兼有媒体与产品团队身份时怎么分级**：例如 swyx 可以按 Cognition 团队成员转到二级，也可先保留三级，等可核对具体发帖后再决定。建议先保留三级。任职关系已确认，是否经常发布自己团队的一手消息还没能核实。
