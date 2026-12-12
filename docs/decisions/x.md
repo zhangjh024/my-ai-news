@@ -131,6 +131,11 @@
 - [LangChain 的 Chat-Your-Data Challenge 公告](https://www.langchain.com/blog/chat-your-data-challenge)引用了署名 Harrison Chase、日期为 2023-02-06 的推文，署名和正文里的推文链接都对应 @hwchase17。能确认历史关联，没能核实现在是否沿用。
 - 两处都没有直接的个人主页链接。只读发布者提供的页面内容，没有进入 X 或 Twitter。账号当前状态和近期发帖没能核实。
 
+## 2026-12-12 核对媒体引用中的账号署名
+
+- [The Verge 关于 Dots 邮件功能的报道](https://www.theverge.com/ai-artificial-intelligence/1052462/openais-dots-can-have-their-own-email-now)在正文中链接到 @ChatGPT 的帖子，页面提供的引文也署名 ChatGPT（@ChatGPT）。[Techmeme 收录的 Axios 报道](https://techmeme.com/261125/p31)在讨论区把 Dario Amodei 与 @darioamodei 列在一起，账号名与清单忽略大小写后一致。
+- 这两项只有媒体佐证。没有进入 X，账号归属、近期发帖以及旧账号 @ChatGPTapp 的存续情况没能独立核实。
+
 ## 待定
 
 - **兼有媒体与产品团队身份时怎么分级**：例如 swyx 可以按 Cognition 团队成员转到二级，也可先保留三级，等可核对具体发帖后再决定。建议先保留三级。任职关系已确认，是否经常发布自己团队的一手消息还没能核实。
