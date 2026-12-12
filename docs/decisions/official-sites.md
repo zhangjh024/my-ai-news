@@ -169,6 +169,8 @@
 - [总览](https://platform.claude.com/docs/en/release-notes/system-prompts/overview)列了 23 个模型，日期在详情页。首批 6 页有 17 个不同的日期链接。[Claude Fable 5.2](https://platform.claude.com/docs/en/release-notes/system-prompts/claude-fable-5-2)同一天有两段正文，[Claude Sonnet 4.6](https://platform.claude.com/docs/en/release-notes/system-prompts/claude-sonnet-4-6)有 4 个日期。仅比较目录会漏掉同型号更新。
 - 每次优先检查新型号，再按队列轮查，一次最多 6 页。按默认频率每天可检查 24 页，把请求分散到多次。旧型号首次读取时只建基线，之后按日期锚点识别新增，正文只参与计算指纹，不落库。合成测试覆盖首次轮到旧型号、新日期、同日改动及验证页中断。失败时不推进队列。
 
+- **后续轮查验证**：按同样的分批上限逐页核对总览列出的 23 个模型，64 个不同的日期锚点都能在各自页面的链接中找到。对这些页面做 8 轮离线回放，库里保留 64 条记录，正文为空，新增和修订都是 0。验证的是页面覆盖和重复读取，尚未观察到线上自然发生的新版本。
+
 ## 待定
 
 - 是否安装系统定时任务、采用本机通知或其他送达方式。建议先看本地日报，确认内容和漏收提示有用后再开通知。
