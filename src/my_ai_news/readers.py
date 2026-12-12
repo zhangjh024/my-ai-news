@@ -490,7 +490,14 @@ def _listing(source: Source, data: bytes) -> Page:
     if source.browser_section and not extra:
         note = "已检查网页卡片，未覆盖动态加载的最新消息"
     if extra:
-        note = "动态栏目只检查首次加载的文章"
+        note = f"动态栏目只核对当前显示的 {len(extra)} 篇"
+    if source.browser_section:
+        block = next(document.iter(source.browser_section), None)
+        if block is not None and block.get("tag-slugs"):
+            topics = json.loads(block.get("tag-slugs"))
+            if (isinstance(topics, list) and len(topics) == 1
+                    and isinstance(topics[0], dict) and topics[0].get("name")):
+                note += "；动态栏目仅指定 " + clean(topics[0]["name"]) + " 标签"
     if source.review_only:
         note = "；".join(filter(None, (note, "无法确认发布时间，首次出现的条目只列为待核对")))
     return Page(items, next_url, note, tuple(extra))

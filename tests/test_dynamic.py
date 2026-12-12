@@ -20,6 +20,14 @@ def sample(*names):
 
 
 class TestDynamic(TestCase):
+    def test_dynamic_scope_is_taken_from_the_page(self):
+        from my_ai_news.readers import read_page
+        data = sample("a").replace(b"<uni-latest-news-feed>",
+            b"""<uni-latest-news-feed tag-slugs='[{"name":"Single topic"}]'>""")
+        self.assertIn("Single topic", read_page(SOURCE, data).note)
+        other = data.replace(b'"Single topic"}', b'"First"},{"name":"Second"}')
+        self.assertNotIn("仅指定", read_page(SOURCE, other).note)
+
     def test_switching_modes_does_not_report_backfill_or_lose_progress(self):
         client = Mock()
         def check(db, render, *slugs):

@@ -36,7 +36,7 @@
 
 | 名称 | 地址 | 获取方式 | 备注 |
 |---|---|---|---|
-| Google 博客 · Innovation & AI（主发布渠道） | https://blog.google/innovation-and-ai/ | 直接请求 | 汇总 AI 板块的各个栏目：Google DeepMind、Google Research、Google Labs、Gemini models、Gemini app、Gemini Notebook、Developer tools、Safety & Security、Health、Google Cloud 等。板块的 RSS 不全（缺模型发布），以页面为准。Quantum computing 栏目不属于 AI，可以排除 |
+| Google 博客 · Innovation & AI（主发布渠道） | https://blog.google/innovation-and-ai/ | 直接请求 | 主页面有 Google DeepMind、Google Research、Google Labs、Gemini models、Gemini app、Gemini Notebook、Developer tools、Safety & Security、Health、Google Cloud 等栏目入口。精选卡片跨栏目，All the Latest 当前仅指定 Google Research 标签，不能用来查全各栏目。板块的 RSS 不全（缺模型发布），以页面为准。Quantum computing 栏目不属于 AI，可以排除 |
 | Google 博客 · AI 栏目 | https://blog.google/innovation-and-ai/technology/ai/ | 直接请求；RSS：https://blog.google/innovation-and-ai/technology/ai/rss/ | 收 Search、Maps、Android 等产品栏目里带 AI 标签的文章，和 Innovation & AI 有部分重合 |
 | Google DeepMind News（主发布渠道） | https://deepmind.google/blog/ | 直接请求；RSS：https://deepmind.google/blog/rss.xml | 模型发布和研究 |
 | Google DeepMind Publications | https://deepmind.google/research/publications/ | 直接请求 | 论文列表 |
