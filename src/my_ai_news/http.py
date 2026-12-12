@@ -27,12 +27,18 @@ class _NoRedirect(HTTPRedirectHandler):
 
 
 _LIMIT = 12 * 1024 * 1024
-_GATE = re.compile(
-    rb"<title[^>]*>\s*(?:just a moment|access denied|attention required|"
-    rb"sign[ -]?in(?:\s|<)|log[ -]?in(?:\s|<)|security verification|verify you are human|captcha)"
-    rb"|/cdn-cgi/challenge-platform/|id=['\"]challenge-form['\"]"
-    rb"|<input\b[^>]*type=['\"]password['\"]", re.I
-)
+_GATE = re.compile((
+    r"<title[^>]*>\s*(?:just a moment|access denied|attention required|"
+    r"sign[ -]?in(?:\s|<)|log[ -]?in(?:\s|<)|security verification|verify you are human|captcha|"
+    r"(?:环境异常|请先登录|登录|安全验证|人机验证)\s*(?:<|[-|]))"
+    r"|>\s*(?:正在进行安全检测|请完成安全验证)(?:\.|。|…|\s)*<"
+    r"|/cdn-cgi/challenge-platform/|id=['\"]challenge-form['\"]"
+    r"|<input\b[^>]*type=['\"]password['\"]"
+).encode(), re.I)
+
+
+def _backoff(headers) -> bool:
+    return any(name.lower() in ("cf-mitigated", "retry-after") for name in headers)
 
 
 def _check_url(url: str, host: str) -> None:
@@ -48,6 +54,8 @@ def _check_url(url: str, host: str) -> None:
 def _body(response) -> bytes:
     """Check wire length before decompression, including on HTTP error pages."""
     headers = getattr(response, "headers", None) or {}
+    if _backoff(headers):
+        raise Restricted("收到验证或稍后重试提示，已停止")
     if getattr(response, "status", None) == 206 or headers.get("Content-Range"):
         raise CollectionError("仅收到部分页面，已停止")
     data = response.read(_LIMIT + 1)
@@ -112,8 +120,7 @@ class Client:
             except HTTPError as exc:
                 with exc:
                     status = exc.code
-                    if (status in (401, 403, 407, 429, 451) or "Retry-After" in exc.headers or
-                            exc.headers.get("cf-mitigated")):
+                    if status in (401, 403, 407, 429, 451) or _backoff(exc.headers):
                         raise Restricted(f"HTTP {status} 访问受限，已停止") from exc
                     if status in (301, 302, 303, 307, 308) and exc.headers.get("Location"):
                         if redirects >= 3:
@@ -168,7 +175,7 @@ def _render(url: str, host: str, section: str, timeout: float,
                 page.set_default_timeout(timeout * 1000)
                 page.route("**/*", readonly)
                 response = page.goto(url, wait_until="domcontentloaded" if section else "load")
-                if not response or not response.ok:
+                if not response or not response.ok or _backoff(response.headers):
                     raise Restricted("浏览器未能打开公开页面，已停止")
                 check(page)
                 if section:

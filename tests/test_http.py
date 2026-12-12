@@ -46,6 +46,32 @@ class TestClient(TestCase):
         self.assertEqual(req.get_method(), "GET")
         self.assertNotIn("Cookie", req.headers)
 
+    def test_success_status_with_access_prompt_or_backoff_stops_the_host(self):
+        for html, headers in [
+            ("<title>环境异常</title>", {}),
+            ("<title>服务入口</title><div>正在进行安全检测...</div><p>请耐心等待</p>", {}),
+            ("<title>请先登录</title>", {}),
+            ("<title>安全验证</title>", {}),
+            ("<main>waiting</main>", {"cf-mitigated": "challenge"}),
+            ("<main>waiting</main>", {"Retry-After": "300"}),
+        ]:
+            with self.subTest(html=html, headers=headers):
+                response = BytesIO(html.encode())
+                response.status, response.headers = 200, headers
+                client = Client(pause=0)
+                client._open = Mock(side_effect=[response, BytesIO(b"next")])
+                with self.assertRaises(Restricted):
+                    client.get(URL)
+                with self.assertRaises(Restricted):
+                    client.get(URL + "/feed")
+                self.assertEqual(client._open.call_count, 1)
+
+    def test_ordinary_article_mentioning_sign_in_does_not_block_the_host(self):
+        news = "<title>登录体验优化</title><nav>请先登录</nav><article>升级安全验证</article>".encode()
+        self.client._open.side_effect = [BytesIO(news), BytesIO(b"next")]
+        self.assertEqual(self.client.get(URL), news)
+        self.assertEqual(self.client.get(URL + "/feed"), b"next")
+
     @patch("my_ai_news.http.time.sleep")
     def test_retry_once_for_transient_errors_only(self, sleep):
         self.client._open.side_effect = [URLError(TimeoutError()), BytesIO(b"ok")]
