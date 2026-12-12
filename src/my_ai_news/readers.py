@@ -2,7 +2,7 @@
 
 import json
 import re
-from datetime import date
+from datetime import date, datetime, timezone
 from hashlib import sha256
 from urllib.parse import urljoin
 
@@ -77,6 +77,8 @@ def read_page(source: Source, data: bytes) -> Page:
         return _gemini_log(source, data)
     if source.rule == "meta-research":
         return _meta_research(source, data)
+    if source.rule == "meta-blog":
+        return _meta_blog(source, data)
     raise CollectionError("未接入")
 
 
@@ -161,6 +163,24 @@ def _meta_research(source: Source, data: bytes) -> Page:
     _check_cards(source, document, items, "//article//a[.//time]/@href")
     items.sort(key=lambda i: i.published, reverse=True)
     return Page(items)
+
+
+def _meta_blog(source: Source, data: bytes) -> Page:
+    document = html.fromstring(data.decode("utf-8"))
+    posts = next((group for group in next_data(document, "posts")
+                  if isinstance(group, list) and group and group[0].get("collection") == "blog"), [])
+    items = []
+    skipped = 0
+    for post in posts:
+        if not post.get("portal_href"):
+            skipped += 1
+            continue
+        when = datetime.fromtimestamp(post["creation_time"], timezone.utc).date().isoformat()
+        items.append(Item(clean(post["title"]), urljoin(source.url, post["portal_href"]), when,
+                          snippet(post.get("description")), tuple(post["categories"]), post["cms_id"]))
+    _check_cards(source, document, items, '//main//a[starts-with(@href,"/resources/blog/")]/@href')
+    items.sort(key=lambda i: i.published, reverse=True)
+    return Page(items, note=f"列表另有 {skipped} 条未给出原文链接，未采集" if skipped else "")
 
 
 def _check_cards(source, document, items, selector):

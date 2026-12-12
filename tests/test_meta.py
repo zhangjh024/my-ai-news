@@ -14,6 +14,19 @@ def cards(visible, *groups):
 
 
 class TestMeta(TestCase):
+    def test_blog_uses_public_article_url_and_never_guesses_from_slug(self):
+        source = Source("b", "Lab", "Blog", "https://example.org/", rule="meta-blog")
+        article = {"collection": "blog", "cms_id": "post:a", "title": "New",
+                   "portal_href": "/resources/blog/a", "creation_time": 86400, "categories": ["Tools"]}
+        older = {"collection": "blog", "title": "Archive", "slug": "no-verified-link"}
+        visible = '<main><a href="/resources/blog/a">New</a></main>'
+        page = read_page(source, cards(visible, [article, older]))
+        item, = page.items
+        self.assertEqual((item.published, item.tags), ("1970-01-02", ("Tools",)))
+        self.assertIn("1 条", page.note)
+        with self.assertRaises(CollectionError):
+            read_page(source, cards(visible, [older]))
+
     def test_pins_and_topics_can_be_reused_in_expanded_listing(self):
         source = Source("a", "Lab", "News", "https://example.org/", rule="meta-research")
         first = {"id": "one", "title": "Pinned", "cardHref": "/one", "publishedAt": "2026-01-01",

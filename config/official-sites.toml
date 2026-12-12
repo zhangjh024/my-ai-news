@@ -472,6 +472,7 @@ notes = "只收带 AI 标签的条目，标签页是 /news/tag/ai/。总订阅 /
 
 [[source]]
 id = "meta-developers"
+rule = "meta-blog"
 company = "Meta"
 name = "AI Developer blog"
 url = "https://dev.meta.ai/resources/blog"
