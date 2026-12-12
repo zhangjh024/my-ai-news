@@ -45,6 +45,12 @@
 - **核对入口**：[Google AI](https://ai.google/) 的 X 链接带有来源参数，账号路径是 @Googleai。[Google Labs](https://labs.google/) 的账号路径是 @googlelabs。各自与同页的 `twitter:site` 标签和清单一致，忽略大小写即可。
 - **没有确认的账号**：Gemini 根地址转向不同域名，未继续。另查[版本说明](https://gemini.google/release-notes/)和[订阅介绍页](https://gemini.google/subscriptions/)，都没有直接指向 @GeminiApp 的入口或对应的站点账号标签。没能核实该账号。没有进入 X，发帖情况也没能核实。
 
+## 2026-12-12 区分团队账号链接和平台账号标签
+
+- **怎么试的**：分别打开 Hugging Face 上的 [Qwen](https://huggingface.co/Qwen)、[Mistral](https://huggingface.co/mistralai) 和 [Hugging Face](https://huggingface.co/huggingface) 组织页。资料栏实际链接中的账号名依次是 @alibaba_qwen、@mistralai、@huggingface，与清单忽略大小写后一致。
+- **易误判的地方**：三个页面的 `twitter:site` 都是 @huggingface，只看标签会把其他团队归给平台。前面核对的 [ChatGPT 与 Codex 更新日志](https://learn.chatgpt.com/docs/changelog)也有差异，标签写旧名 @ChatGPTapp，社区导航链接指向 @OpenAIDevs。没能核实 @ChatGPTapp 当前状态，不能用旧标签反推改名是否生效。
+- 只检查公开页面的链接，没有向 X 或 Twitter 请求账号、帖子或跳转。
+
 ## 待定
 
 - Grok 照新说明跑，搜索能不能按赞数筛。做不到的话，全站搜索要不要改用浏览器加小号，见 [how-to-collect-x.md](../sources/x/how-to-collect-x.md) 第 4 节。
