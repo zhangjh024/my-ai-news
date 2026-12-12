@@ -81,6 +81,30 @@ class TestCLI(TestCase):
         self.assertEqual(output.count("## "), 2)
         self.assertEqual(self.client.get.call_count, 4)
 
+    def test_audit_word_boundaries_check_the_first_real_match(self):
+        source = replace(SOURCE, include=("Keep",))
+        self.client.get.return_value = """<feed>
+            <entry><title>Rapid</title><link href="/rapid"/><category term="Web"/>
+              <summary>API-based</summary></entry>
+            <entry><title>Rapidly</title><link href="/rapidly"/><summary>APIs</summary></entry>
+            <entry><title>api2 old_API</title><link href="/internal"/></entry>
+            <entry><title>新Api上线</title><link href="/zh"/></entry>
+            <entry><title>New [API+]</title><link href="/plus"/></entry>
+            <entry><title>API</title><link href="/kept"/><category term="keep"/></entry>
+            </feed>""".encode()
+        with patch("my_ai_news.catalog.load", return_value=[source]), \
+                patch("my_ai_news.state.database", side_effect=AssertionError):
+            base = ("audit", "--source", source.id, "--contains")
+            self.assertIn("其中 5 条", self.call(*base, "API")[1])
+            code, output, error = self.call(*base, "API", "--whole-word")
+            self.assertEqual((code, error), (0, ""))
+            self.assertIn("其中 3 条", output)
+            self.assertIn("Web · 摘录", output)
+            self.assertIn("新Api上线", output)
+            for url in ("/rapidly", "/internal", "/kept"):
+                self.assertNotIn(url, output)
+            self.assertIn("其中 1 条", self.call(*base, "[API+]", "--whole-word")[1])
+
     def test_audit_rejects_bad_scope_and_broken_feeds(self):
         for key, code in [("typo", 2), (SOURCE.id, 1)]:
             self.assertEqual(self.call("audit", "--source", key, "--contains", "term")[0], code)

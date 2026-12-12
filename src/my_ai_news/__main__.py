@@ -156,6 +156,7 @@ def main() -> int:
     audit = commands.add_parser("audit", help="只读查找官网订阅中被分类规则筛掉的候选")
     audit.add_argument("--source", required=True, help="一个使用分类筛选的官网订阅 ID")
     audit.add_argument("--contains", required=True, help="在标题和订阅文字中查找，不区分大小写")
+    audit.add_argument("--whole-word", action="store_true", help="只匹配两侧不紧邻英文字母、数字或下划线的词")
     wechat = commands.add_parser("wechat", help="只读核对一个公众号的公开订阅，不访问微信正文")
     wechat.add_argument("--account", required=True, help="公众号清单里的完整名称")
     discussions = commands.add_parser("discussions", help="核对 Hacker News 主帖引用的本地官网原文")
@@ -250,7 +251,7 @@ def main() -> int:
             source = next((s for s in entries if s.id == args.source), None)
             if not source:
                 parser.error(f"未知信源 {args.source}")
-            print(check(Client(), source, args.contains), end="")
+            print(check(Client(), source, args.contains, whole_word=args.whole_word), end="")
             return 0
         if args.command in ("collect", "report", "run", "status", "trending", "github-search", "papers",
                             "discussions"):

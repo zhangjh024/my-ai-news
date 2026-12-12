@@ -820,6 +820,12 @@
 - **结果**：1373 个能找到对应小节。其余 10 个都来自 Codex，发布编号与之前在 GitHub 发布页单独核过的缺失清单完全相同。这里统计的是页面中有无对应小节，没有逐项测试浏览器能否自动滚到该位置。
 - **实测差别**：在未登录的 Chrome 打开 [Grok API 的历史小节](https://grok.com/product/api/changelog#2025-11-19)。页面有展开旧记录的按钮，初始位置在顶部，等页面加载和点击展开后等目标出现分别超时。这次没能核实直接跳转。较早展开的公开页面中，能按该锚点和日期对上 Grok 4.1 Fast 与 Agent Tools API 的记录。
 
+## 2026-12-12 复核筛掉的条目时排除单词内部的误命中
+
+- **复现**：用 `audit` 查 Meta 工程博客订阅里的 AI。9 条中 4 条被分类筛掉，4 条文字都提到了 AI。但 [OHTTP 文章](https://engineering.fb.com/2026/12/10/security/oblivious-http-ohttp-raising-the-bar-for-privacy-at-meta/)原先命中的是标题里 Raising 的两个字母，独立的 AI 在订阅正文里。加 `--whole-word` 后仍有 4 条，标为标题命中的从 2 条变成 1 条。
+- **对照**：对同一份 Workspace 订阅查 API，在被筛掉的 20 条里，包含匹配有 17 条，按完整英文词匹配有 1 条。相差的 16 条都只命中 Rapid。再联网按完整英文词查询，结果与本地回放一致。打开[唯一匹配的原文](https://workspaceupdates.googleblog.com/2026/12/view-student-information-system-assignment-grades-in-Google-Classroom-analytics.html)确认写的是 OneRoster API 许可，并不能据此认定与 AI 有关。
+- **范围**：完整英文词匹配为可选项，也会略过 OpenAI 中的 AI 和 APIs 中的 API。原有包含查找和入库筛选不变，核对结果不自动进日报。
+
 ## 待定
 
 - **Google Cloud 的开发者实践文章怎么筛**：可维持排除、取消排除，或只把含明确发布用语的条目列入复核。建议先单列复核。Looker 插件的正式发布夹在实践文章中，直接取消排除也会带回教程。仅验证过本次样本，暂不把关键词命中算作新增。

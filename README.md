@@ -40,9 +40,12 @@ trial="$(mktemp -d)"
 
 ```sh
 ./news audit --source google-workspace --contains Gemini
+./news audit --source meta-engineering --contains AI --whole-word
 ```
 
 只读一个官网订阅的当前页，在被分类规则筛掉的条目中查找关键词。匹配不区分大小写，范围包括标题和订阅自带的文字。不会打开文章、翻页、写入采集库或改变日报。是否值得收仍需核对原文。
+
+查英文缩写时可加 `--whole-word`，要求关键词两边都不紧邻英文字母、数字或下划线。查 `AI` 时能找到“AI 眼镜”和“AI助手”，会略过 `Raising` 和 `OpenAI`。要查包含这些字母的品牌名或复数形式，可以去掉这个选项。
 
 ## 按时段运行
 
