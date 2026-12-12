@@ -161,6 +161,51 @@ class TestState(TestCase):
             caught_up = update(db, SOURCE, client, NOW)
             self.assertEqual((caught_up.new, caught_up.revised), (1, 1))
 
+    def test_channel_catchup_keeps_history_and_counts_before_deduplication(self):
+        source = replace(SOURCE, rule="channels", feed="", channels={
+            "App": "https://example.org/app", "CLI": "https://example.org/cli",
+        })
+        for with_id in (True, False):
+            def page(*names):
+                data = feed(*names)
+                if with_id:
+                    for name in names:
+                        marker = f"<title>{name}</title>".encode()
+                        data = data.replace(marker, marker + f"<guid>{name}</guid>".encode())
+                return data
+
+            def more(*names):
+                return page(*names).replace(b"<channel>", b'<channel><link rel="next" href="/more"/>')
+
+            second = page("a", "b", "history")
+            client = Mock()
+            client.get.side_effect = [page("a", "b"), page("cli"), more("new", "a"), second, page("cli"),
+                                      more("new"), second.replace(b">history</title>", b">edited</title>"),
+                                      page("cli")]
+            with self.subTest(with_id=with_id), database(self.path / str(with_id)) as db:
+                update(db, source, client, NOW)
+                caught_up = update(db, source, client, NOW)
+                self.assertEqual((caught_up.count, caught_up.new), (5, 1))
+                self.assertEqual(db.execute("SELECT link FROM changes").fetchone()[0], "https://example.org/new")
+                totals = db.execute("SELECT scanned, duplicates, accepted FROM runs ORDER BY id DESC LIMIT 1")
+                self.assertEqual(tuple(totals.fetchone()), (6, 1, 5))
+                again = update(db, source, client, NOW)
+                self.assertEqual((again.new, again.revised), (0, 1))
+
+    def test_history_in_one_channel_cannot_hide_a_new_link_in_another(self):
+        source = replace(SOURCE, rule="channels", feed="", channels={
+            "App": "https://example.org/app", "CLI": "https://example.org/cli",
+        })
+        first = feed("a").replace(b"<channel>", b'<channel><link rel="next" href="/more"/>')
+        client = Mock()
+        client.get.side_effect = [feed("a", "b"), feed("cli"),
+                                  first, feed("b", "shared"), feed("shared", "cli")]
+        with database(self.path) as db:
+            update(db, source, client, NOW)
+            result = update(db, source, client, NOW)
+            self.assertEqual((result.count, result.new), (4, 1))
+            self.assertEqual(db.execute("SELECT link FROM changes").fetchone()[0], "https://example.org/shared")
+
     def test_improved_excerpts_do_not_report_an_old_version_as_edited(self):
         base = b"""<rss xmlns:c="urn:test"><channel><item>
             <title>Release 1.2.3</title><link>/version</link><description>1.2.3</description>

@@ -192,7 +192,8 @@ def _catch_up(source, client, previous, first_page, anchors, max_pages):
 def _channels(source, client, previous, max_pages):
     """A busy product must not hide a gap in another product's list."""
     anchors, items = [], []
-    pages = 0
+    history, current = set(), set()
+    pages = scanned = filtered = 0
     for name, feed in source.channels.items():
         prefix = name + "|"
         prior = tuple(k[len(prefix):] for k in previous if k.startswith(prefix))
@@ -203,11 +204,21 @@ def _channels(source, client, previous, max_pages):
             raise CollectionError(f"{name} 分栏失败，未推进这组进度。{exc}") from exc
         anchors.extend(prefix + k for k in result.anchors)
         for item in result.batch.items:
-            items.append(replace(item, tags=(name, *item.tags),
-                                 uid=prefix + item.uid if item.uid else ""))
+            tagged = replace(item, tags=(name, *item.tags), uid=prefix + item.uid if item.uid else "")
+            items.append(tagged)
+            # IDs are scoped to the product. A URL without an ID can also
+            # appear as a current update in a different product.
+            keys = history if item.key in result.baseline_keys else current
+            keys.add(tagged.key)
+        scanned += result.batch.scanned
+        filtered += result.batch.filtered
         pages += result.pages
     items.sort(key=lambda i: i.published, reverse=True)
-    return Snapshot(select(source, items), tuple(anchors), pages)
+    batch = select(source, items)
+    filtered += batch.filtered
+    batch = replace(batch, scanned=scanned, filtered=filtered,
+                    duplicates=scanned - filtered - len(batch.items))
+    return Snapshot(batch, tuple(anchors), pages, frozenset(history - current))
 
 
 def _prompts(source, client, previous):
