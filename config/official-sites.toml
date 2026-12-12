@@ -491,6 +491,13 @@ company = "Meta"
 name = "Muse blog"
 url = "https://muse.ai/blog"
 notes = "Muse（Meta 的个人 AI agent）的产品博客"
+rule = "html"
+[source.selectors]
+rows = "//a[starts-with(@href,\"/blog/\") and .//h2]"
+title = ".//h2"
+href = "@href"
+date = ".//time/@datetime"
+summary = "(.//p)[1]"
 
 [[source]]
 id = "meta-publications"
