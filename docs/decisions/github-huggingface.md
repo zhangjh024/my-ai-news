@@ -30,6 +30,12 @@
 - **抽查**：打开 [Modern Web Guidance](https://github.com/GoogleChrome/modern-web-guidance)，README 说明它是一组供编程 agent 使用的 skill。它没有出现在本次核过的 GitHub 日榜和新仓库搜索首页。其余链接只比对了两种读法的结果，没逐个判断是否收录。
 - **日期不一致**：同一期的 Published on 在直接请求中显示 2026-11-27，在本机浏览器显示 2026-11-26。没能核实准确发布时间。
 
+## 2026-12-12 试跑热门模型合并
+
+- **怎么试的**：打开 [Hugging Face 热门模型](https://huggingface.co/models?sort=trending)，只看当时排在最前面的 3 张卡片，逐个打开模型页核对 Model tree。
+- **结果**：[unsloth 的版本](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF)和 [ISTA-DASLab 的版本](https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF)都标为 Quantized，Base model 均指向[榜首的 Qwen 原模型](https://huggingface.co/Qwen/Qwen4-35B-A3B)。按清单的合并规则，这里只留下一个原模型。
+- **限制**：原模型的树上也列有微调、合并和适配器分支。只看 Base model 而不看关系会把这些分支一起折叠。本次只验证了有明确量化标记的情况，没能核实缺失关系时能否可靠合并。
+
 ## 待定
 
 - 月刊可以按页面日期或期号去重。建议按期号识别新一期，再按仓库核对补漏。同一个页面有不同的日期显示，按日期可能重复。
