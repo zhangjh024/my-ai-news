@@ -51,7 +51,7 @@ def run_collection(entries, args, parser):
             print(f"{source.id} {title}，保留 {result.count}，新增 {result.new}，"
                   f"修订 {result.revised}，待核对 {result.review}。{result.note}", flush=True)
             for item in result.preview:
-                print(f"  {item.published or '日期未知'}  {item.title}  {item.url}", flush=True)
+                print(f"  {item.date_label}  {item.title}  {item.url}", flush=True)
         if write_report:
             print(save(db, entries, directory, datetime.now().astimezone()))
     return int(failed)

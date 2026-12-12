@@ -21,7 +21,7 @@ def _safe(value: str) -> str:
 
 def _story(item: dict, labels: list[str], previous: dict | None = None) -> list[str]:
     link = quote(item["url"], safe=":/#?&=%+,;@~-._")
-    when = item["published"] or "原文未标日期"
+    when = item["published"] or ("更新于 " + item["updated"] if item.get("updated") else "日期未知")
     meta = " · ".join([*labels, when, *item["tags"]])
     lines = [f"- [{_safe(item['title'])}]({link})", f"  - {_safe(meta)}"]
     if previous and previous["title"] != item["title"]:

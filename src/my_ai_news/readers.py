@@ -57,7 +57,7 @@ def _feed(source: Source, data: bytes) -> Page:
         tags = tuple(filter(None, (clean(e.get("term") or e.text) for e in entry.findall("{*}category"))))
         published = date_text(field("pubDate") or field("published") or field("date"))
         summary = snippet(field("description") or field("summary") or field("encoded") or field("content"))
-        items.append(Item(title, url, published, summary, tags, uid))
+        items.append(Item(title, url, published, summary, tags, uid, updated=date_text(field("updated"))))
     nxt = root.find(".//{*}link[@rel='next']")
     return Page(items, nxt.get("href", "") if nxt is not None else "")
 

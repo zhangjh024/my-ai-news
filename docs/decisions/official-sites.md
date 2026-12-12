@@ -64,6 +64,12 @@
 - **旧地址**：[ChatGPT 与 Codex 更新日志](https://learn.chatgpt.com/docs/changelog)的订阅保留了旧站地址。抽查首条的旧地址，沿公开跳转到清单里的页面，对应版本的锚点存在。215 条里能匹配 205 个锚点，其余 10 条没能核实能否定位到具体小节。保留原始链接。
 - **停止项**：The Prompt 首页请求触发验证或登录页检查，已停，没能核实更新情况。未尝试其他入口。该来源仍在清单中，暂不自动请求。其余三个来源用当次响应分别回放两次，均无重复新增。
 
+## 2026-12-12 对照 Anthropic 的文章、开发者博客和版本记录
+
+- [Claude Articles](https://claude.com/resources/articles) 和 [claude.dev](https://claude.dev/) 的订阅分别读到 50、23 条。两者各抽查开头两条，都能在网页找到原文链接。[Claude Platform 更新日志](https://platform.claude.com/docs/en/release-notes/overview) 的 207 个锚点都在网页中。
+- [Transformer Circuits](https://transformer-circuits.pub/) 的 59 条原文地址和列表里的日期均能与订阅对上。但订阅只写了更新时间，不能当作发布时间。日报将其标为“更新于”，保留发布日期为空。
+- 以上来源逐个用当次响应重跑，均未误报新增或修订。
+
 ## 待定
 
 - 是否安装系统定时任务、采用本机通知或其他送达方式。建议先看本地日报，确认内容和漏收提示有用后再开通知。

@@ -47,6 +47,7 @@ class TestFeed(TestCase):
         self.assertEqual(item.link, "https://example.org/story?id=7&idx=2")
         self.assertEqual(item.tags, ("AI",))
         self.assertEqual(item.published, "")  # An edit is not a publication.
+        self.assertEqual(item.date_label, "更新于 2026-11-01")
         self.assertEqual(item.key, "id:uuid:demo")
 
     def test_malformed_empty_and_incomplete_fail(self):

@@ -57,6 +57,13 @@ class Item:
     tags: tuple[str, ...] = ()
     uid: str = ""
     review: bool = False
+    updated: str = ""
+
+    @property
+    def date_label(self) -> str:
+        if self.published:
+            return self.published
+        return "更新于 " + self.updated if self.updated else "日期未知"
 
     @property
     def link(self) -> str:

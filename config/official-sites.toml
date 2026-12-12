@@ -109,6 +109,7 @@ notes = "按版本修订，页面上有版本记录"
 
 [[source]]
 id = "claude-articles"
+rule = "feed"
 company = "Anthropic"
 name = "Articles"
 url = "https://claude.com/resources/articles"
@@ -124,6 +125,7 @@ notes = "Claude 应用的更新记录"
 
 [[source]]
 id = "claude-dev"
+rule = "feed"
 company = "Anthropic"
 name = "claude.dev Blog"
 url = "https://claude.dev/"
@@ -132,6 +134,7 @@ notes = "开发者博客"
 
 [[source]]
 id = "claude-platform"
+rule = "feed"
 company = "Anthropic"
 name = "Claude Platform release notes"
 url = "https://platform.claude.com/docs/en/release-notes/overview"
@@ -157,6 +160,7 @@ notes = "按版本记录"
 
 [[source]]
 id = "transformer-circuits"
+rule = "feed"
 company = "Anthropic"
 name = "Transformer Circuits Thread"
 url = "https://transformer-circuits.pub/"
