@@ -117,6 +117,16 @@ class TestFeed(TestCase):
 
 
 class TestPublicLists(TestCase):
+    def test_cursor_pagination_follows_older_entries_even_with_a_numbered_back_link(self):
+        from my_ai_news.catalog import load
+        source = next(s for s in load() if s.id == "cursor-changelog")
+        newer = b'<a href="/changelog/page/2"><span>Previous</span><span>Newer posts</span></a>'
+        older = b'<a href="/changelog/page/4"><span>Next</span><span>Older posts</span></a>'
+        for links in (newer + older, older + newer):
+            self.assertEqual(read_page(source, b"<nav>" + links + b"</nav>").next_url,
+                             "/changelog/page/4")
+        self.assertFalse(read_page(source, newer).next_url)
+
     def test_cursor_release_follows_the_article_body_without_the_date_or_navigation(self):
         from my_ai_news.catalog import load
         source = next(s for s in load() if s.id == "cursor-changelog")
