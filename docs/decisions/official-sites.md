@@ -459,7 +459,15 @@
 - **时间核对**：第 2 页的 [PaperBanana](https://research.google/pubs/paperbanana-automating-academic-illustration-for-ai-scientists-2/) 只标会议和年份。按页面给出的论文编号核对 [arXiv 记录](https://arxiv.org/abs/2601.23265)，首次提交为 2026-01-30，最后修订为 2026-03-24。没能核实 Google 何时把这篇论文加入目录。
 - **限制**：页码能用，但两页有相同链接也不足以证明中间没有漏项。常规采集仍按首屏记录待核对，没有用会议列表的翻页结果推断论文的时间顺序。另抽查的论文跳到出版方后没能核实完整日期。
 
+## 2026-12-12 同标题的跨栏目文章是否指向同一原文
+
+- **相同目标**：回看 2026-09-21，Cursor 博客和 SpaceXSI 都有 Introducing Grok 4.7。[Cursor 列出的旧地址](https://x.ai/news/grok-4-7)返回 HTTP 308，目标正是[另一条原文](https://spacexsi.com/news/grok-4-7)。当前按原始地址回看会出现两次。
+- **不同文章**：[Cursor](https://cursor.com/blog/grok-4-6)和 [SpaceXSI](https://spacexsi.com/news/grok-4-6)的 Grok 4.6 文章都标为 2026-08-12，分别可以打开。再往前的 Grok 4.5 虽然同名，[Cursor 页](https://cursor.com/blog/grok-4-5)标为 2026-07-08，[SpaceXSI 页](https://spacexsi.com/news/grok-4-5)标为 2026-07-16。
+- **另行刊载**：OpenAI 的[安全栏目文章](https://openai.com/safety-alignment/how-we-detect-frontier-model-misalignment/)注明首发于[新闻页](https://openai.com/index/how-we-detect-frontier-model-misalignment)，两页标为 2026-10-29，各自的规范地址不同。同名适合筛查重合线索，不能据此认定网址可以互换。
+
 ## 待定
+
+- 同名不同网址可全部保留，也可只对已核实的永久跳转合并展示。建议后者，保留各自出处和原始地址。两篇独立文章或另行刊载只作关联线索，避免同名误合并。
 
 - 对于没能定位小节的 Codex 版本，可只保留订阅地址，也可按发布编号核对 GitHub 的公开发布记录后附上直达链接。建议保留原文地址，在需要回看时只对缺失小节核对编号和版本。这样不用每天重复请求所有版本，也不用根据标题拼地址。
 
