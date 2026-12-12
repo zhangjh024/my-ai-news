@@ -339,6 +339,7 @@ feed = "https://developers.googleblog.com/rss/"
 
 [[source]]
 id = "gemini-api"
+rule = "gemini-log"
 company = "Google"
 name = "Gemini API Release notes"
 url = "https://aistudio.google.com/docs/changelog"

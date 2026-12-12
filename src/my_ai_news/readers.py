@@ -73,6 +73,8 @@ def read_page(source: Source, data: bytes) -> Page:
         return _listing(source, data)
     if source.rule == "daily":
         return _daily(source, data)
+    if source.rule == "gemini-log":
+        return _gemini_log(source, data)
     raise CollectionError("未接入")
 
 
@@ -207,14 +209,52 @@ def _daily(source: Source, data: bytes) -> Page:
         if not headings or not body:
             raise CollectionError("日志缺少小节标题或内容")
         days.setdefault(day, []).append((headings, body))
+    return _day_items(source, days)
 
+
+def _gemini_log(source: Source, data: bytes) -> Page:
+    """AI Studio publishes Markdown in a pre element, including a non-news preamble."""
+    document = html.fromstring(data.decode("utf-8"))
+    blocks = document.xpath("//pre")
+    if len(blocks) != 1:
+        raise CollectionError("找不到唯一的 Gemini API 更新日志")
+    days = {}
+    for section in re.split(r"^##\s+", blocks[0].text_content(), flags=re.M)[1:]:
+        heading, _, raw = section.partition("\n")
+        # The embedded id can disagree with the date shown to the reader.
+        label = heading.partition("{%")[0].strip()
+        day = date.fromisoformat(listing_date(label)).isoformat()
+        body = clean(raw)
+        if not body:
+            raise CollectionError("Gemini API 日志有空白小节")
+        titles = []
+        for part in re.split(r"^\*\s+", raw, flags=re.M):
+            line = clean(part)
+            if line:
+                title = line[2:].split("**", 1)[0] if line.startswith("**") else line.split(". ", 1)[0]
+                titles.append(_plain_markdown(title))
+        if not titles or not titles[0]:
+            raise CollectionError("Gemini API 日志缺少可显示的标题")
+        days.setdefault(day, []).append((titles, body))
+    return _day_items(source, days, markdown=True)
+
+
+def _plain_markdown(value: str) -> str:
+    value = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", value)
+    return value.replace("**", "").replace("`", "").removeprefix("* ")
+
+
+def _day_items(source: Source, days: dict, *, markdown: bool = False) -> Page:
     items = []
     for day, blocks in days.items():
         titles = [title for headings, _ in blocks for title in headings]
         # Treat reordering as a no-op. Hash complete text, store only a short excerpt.
         digest = sha256("\n".join(sorted(body for _, body in blocks)).encode()).hexdigest()
         title = " · ".join(titles)
-        summary = " ".join(body for _, body in blocks).removeprefix(titles[0]).strip()
+        summary = " ".join(body for _, body in blocks)
+        if markdown:
+            summary = _plain_markdown(summary)
+        summary = summary.removeprefix(titles[0]).lstrip(" :")
         if len(title) > 160:
             title = title[:157].rsplit(" ", 1)[0] + "…"
         items.append(Item(title, source.url, day, summary[:280],

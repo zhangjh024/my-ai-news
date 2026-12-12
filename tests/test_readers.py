@@ -98,6 +98,27 @@ class TestPublicLists(TestCase):
         with self.assertRaises(CollectionError):
             read_page(src, html.replace(b"<h2>", b"<aside>"))
 
+    def test_gemini_log_uses_visible_date_and_all_bullets(self):
+        source = replace(SOURCE, rule="gemini-log")
+        raw = b"""<pre>About this documentation
+## January 15, 2025 {% id="01-05-25" %}
+* **New [editor](/docs)**: Try beta
+* **Release**: fixes
+
+## December 2 2024
+* Earlier work
+</pre>"""
+        first, second = read_page(source, raw).items
+        self.assertEqual(first.title, "New editor · Release")
+        self.assertEqual(first.published, "2025-01-15")
+        self.assertNotEqual(first.story_id, second.story_id)
+        self.assertNotIn("documentation", first.summary)
+        revised = read_page(source, raw.replace(b"fixes", b"changes")).items[0]
+        self.assertEqual(first.key, revised.key)
+        self.assertNotEqual(first.fingerprint, revised.fingerprint)
+        with self.assertRaises(CollectionError):
+            read_page(source, b"<main>Missing listing</main>")
+
     def test_configured_selectors_are_valid_xpath(self):
         from my_ai_news.catalog import load
         from lxml import etree
