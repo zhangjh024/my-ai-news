@@ -1,9 +1,10 @@
 from contextlib import redirect_stdout, redirect_stderr
+from datetime import datetime, timedelta, timezone
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from my_ai_news.__main__ import main
 from my_ai_news.http import Restricted
@@ -32,6 +33,25 @@ class TestCLI(TestCase):
         self.assertIn("typo", error)
         self.client.get.assert_not_called()
         self.assertFalse(list(Path(self.directory).iterdir()))
+
+    @patch("my_ai_news.__main__.datetime")
+    def test_late_collection_cannot_consume_next_mornings_report(self, clock):
+        start = datetime(2026, 3, 1, 23, 59, tzinfo=timezone.utc)
+        end = start + timedelta(minutes=3)
+        morning = end.replace(hour=8)
+        local = Mock()
+        local.astimezone.side_effect = [start, end, morning, morning]
+        clock.now.side_effect = lambda *args: start if args else local
+        self.client.get.side_effect = [feed("a"), feed("b"), feed("next", "a"), feed("b")]
+        code, first, _ = self.call("run")
+        self.assertEqual(code, 0)
+        self.assertIn("2026-03-01.md", first)
+        code, second, _ = self.call("run")
+        self.assertEqual(code, 0)
+        self.assertIn("2026-03-02.md", second)
+        contents = (Path(self.directory) / "reports" / "2026-03-02.md").read_text()
+        self.assertIn("[next]", contents)
+        self.assertIn(end.isoformat(timespec="minutes"), contents)
 
     def test_partial_failure_exit_recovery_and_saved_report(self):
         self.client.get.side_effect = [Restricted("访问受限"), feed("base"),

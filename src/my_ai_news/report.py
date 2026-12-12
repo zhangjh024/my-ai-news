@@ -115,7 +115,7 @@ def _baseline_preview(db, baseline, labels, stories, dates):
 
 
 def render(db: sqlite3.Connection, sources: list[Source], now: datetime) -> str:
-    last = db.execute("SELECT * FROM reports ORDER BY day DESC LIMIT 1").fetchone()
+    last = db.execute("SELECT * FROM reports ORDER BY through_run DESC, written DESC LIMIT 1").fetchone()
     after = last["through_run"] if last else 0
     labels = {s.id: s.label for s in sources}
     rows = db.execute("SELECT * FROM runs WHERE id>? ORDER BY id", (after,)).fetchall()
@@ -185,8 +185,12 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime) -> str:
     return "\n".join(lines) + "\n"
 
 
-def save(db: sqlite3.Connection, sources: list[Source], directory: Path, now: datetime) -> Path:
-    day = now.date().isoformat()
+def save(db: sqlite3.Connection, sources: list[Source], directory: Path, now: datetime,
+         *, scheduled: datetime | None = None) -> Path:
+    # A delayed collection can finish after midnight. Keep the original report
+    # day but record the actual completion time for the next interval.
+    scheduled = scheduled or now
+    day = scheduled.date().isoformat()
     existing = db.execute("SELECT path FROM reports WHERE day=?", (day,)).fetchone()
     if existing:
         path = directory / existing[0]
@@ -196,7 +200,7 @@ def save(db: sqlite3.Connection, sources: list[Source], directory: Path, now: da
     rel = Path("reports") / f"{day}.md"
     path = directory / rel
     path.parent.mkdir(parents=True, exist_ok=True)
-    body = render(db, sources, now)
+    body = render(db, sources, scheduled)
     end = db.execute("SELECT COALESCE(MAX(id), 0) FROM runs").fetchone()[0]
     # Commit the high water mark only after the file is durable. A retry after
     # a crash before the DB commit simply rewrites the same day's file.

@@ -39,8 +39,8 @@ def run_collection(entries, args, parser):
     with database(directory) as db:
         write_report = False
         if args.command == "run":
-            selected, write_report = due(db, selected, datetime.now().astimezone(),
-                                         args.hour, args.interval)
+            started = datetime.now().astimezone()
+            selected, write_report = due(db, selected, started, args.hour, args.interval)
         print(f"本轮 {len(selected)} 个来源，清单共 {len(entries)} 个，尚未接入 {len(entries) - len(active)} 个")
         for source in selected:
             now = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -55,7 +55,7 @@ def run_collection(entries, args, parser):
             for item in result.preview:
                 print(f"  {item.date_label}  {item.title}  {item.url}", flush=True)
         if write_report:
-            print(save(db, entries, directory, datetime.now().astimezone()))
+            print(save(db, entries, directory, datetime.now().astimezone(), scheduled=started))
     return int(failed)
 
 
