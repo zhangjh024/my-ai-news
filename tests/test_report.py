@@ -296,6 +296,45 @@ class TestDigest(TestCase):
         self.assertIn(f"[February 01, 2026]({url})", text)
         self.assertNotIn("2026-02-03", text)
 
+    def test_month_or_year_can_use_the_day_from_a_matching_listing_for_display_only(self):
+        for source in self.sources:
+            run(self.db, feed("base"), source)
+
+        def dated(stamp):
+            return feed("latest", "base").replace(
+                b"</title>", f"</title><date>{stamp}</date>".encode(), 1)
+
+        run(self.db, dated("2026-01"))
+        run(self.db, dated("2026-01-30"), OTHER)
+        for stamp in ("2026-01", "2026"):
+            run(self.db, dated(stamp))
+            self.assertIn("Blog · 2026-01-30", render(self.db, self.sources, TODAY))
+            raw = self.db.execute("""SELECT json_extract(item, '$.published') FROM entries
+                                   WHERE source=? AND link LIKE '%/latest'""", (SOURCE.id,)).fetchone()
+            self.assertEqual(raw[0], stamp)
+        for stamp in ("2025", "2026-02", "2026-01-29", "January"):
+            run(self.db, dated(stamp))
+            body = render(self.db, self.sources, TODAY)
+            self.assertIn(f"Blog · {stamp}\n", body)
+            self.assertNotIn("2026-01-30", body)
+
+    def test_review_dates_and_invalid_days_are_not_evidence(self):
+        from my_ai_news.report import _publication_dates
+
+        run(self.db, feed("first", "second"), OTHER)
+        with self.db:
+            self.db.execute("""UPDATE entries SET item=json_set(item,'$.published','2026-01-30',
+                             '$.review',1) WHERE source=? AND link LIKE '%/first'""", (OTHER.id,))
+            self.db.execute("""UPDATE entries SET item=json_set(item,'$.published','2026-02-30')
+                             WHERE source=? AND link LIKE '%/second'""", (OTHER.id,))
+        save(self.db, [OTHER], self.path, TODAY)
+        run(self.db, feed("first", "second"))
+        self.assertFalse(_publication_dates(self.db))
+        body = render(self.db, self.sources, TOMORROW)
+        self.assertIn("日期未知", body)
+        self.assertNotIn("2026-01-30", body)
+        self.assertNotIn("2026-02-30", body)
+
     def test_borrow_dates_only_for_matching_titles_and_consistent_dates(self):
         from dataclasses import replace
         from my_ai_news.report import _publication_dates

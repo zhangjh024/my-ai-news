@@ -211,18 +211,25 @@ def _publication_dates(db):
         SELECT u.link, json_extract(u.item,'$.title') AS title, min(d.source) AS origin,
                min(json_extract(d.item,'$.published')) AS published
         FROM entries u JOIN entries d ON u.link=d.link AND u.source != d.source
-        WHERE json_extract(u.item,'$.published')='' AND json_extract(d.item,'$.published')!=''
+        WHERE length(json_extract(u.item,'$.published')) IN (0, 4, 7)
+          AND json_extract(d.item,'$.published')!=''
+          AND NOT coalesce(json_extract(u.item,'$.review'), 0)
+          AND NOT coalesce(json_extract(d.item,'$.review'), 0)
           AND json_extract(u.item,'$.title')=json_extract(d.item,'$.title')
         GROUP BY u.link, json_extract(u.item,'$.title')
         HAVING count(DISTINCT json_extract(d.item,'$.published'))=1
     """)
-    return {(r["link"], r["title"]): (r["published"], r["origin"]) for r in rows}
+    return {(r["link"], r["title"]): (r["published"], r["origin"])
+            for r in rows if _published_day(r["published"])}
 
 
 def _display_item(row, dates):
     item = json.loads(row["item"])
-    if not item["published"] and not item.get("review"):
-        item["published"], item["date_source"] = dates.get((row["link"], item["title"]), ("", ""))
+    known = item["published"]
+    match = dates.get((row["link"], item["title"]))
+    if match and not item.get("review") and (not known or (
+            len(known) in (4, 7) and match[0].startswith(known + "-"))):
+        item["published"], item["date_source"] = match
     return item
 
 
