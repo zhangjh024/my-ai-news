@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 from urllib.parse import urlencode
 
 from my_ai_news.discussions import (
-    _params, _repository, lookup, openai_forum_links, repository_evidence, thread_links, v2ex_links,
+    _params, _repository, forum_links, lookup, repository_evidence, thread_links, v2ex_links,
 )
 from my_ai_news.http import CollectionError, Restricted
 
@@ -163,7 +163,7 @@ class OpenAIThreadTests(TestCase):
     def test_number_gaps_keep_actual_post_urls_and_votes(self):
         client = Mock()
         client.get.return_value = forum_page()
-        result = openai_forum_links(client, 7)
+        result = forum_links(client, 7, "openai")
         client.get.assert_called_once_with("https://community.openai.com/t/7")
         self.assertIn("2026-02-01T16:00:00+00:00", result)
         self.assertIn("1 个仓库名、2 个不同", result)
@@ -175,12 +175,12 @@ class OpenAIThreadTests(TestCase):
         for data in (forum_page() + b'<a href="/t/tool/7?page=2" rel="next">more</a>',
                      forum_page().replace(b'answerCount" content="1', b'answerCount" content="7')):
             client.get.return_value = data
-            self.assertIn("没能核实是否完整", openai_forum_links(client, 7))
+            self.assertIn("没能核实是否完整", forum_links(client, 7, "openai"))
 
     def test_missing_or_conflicting_identifiers_are_rejected(self):
         client = Mock()
         with self.assertRaises(CollectionError):
-            openai_forum_links(client, 0)
+            forum_links(client, 0, "openai")
         client.get.assert_not_called()
         for old, new in ((b'/tool/7', b'/tool/8'), (b'/tool/7/4', b'/tool/7/6'),
                          (b'post_4', b'post_1'), (b'post_4', b'hidden'),
@@ -188,10 +188,47 @@ class OpenAIThreadTests(TestCase):
                          (b'content="2"', b'content="-1"'), (b'class="post"', b'class="private"')):
             client.get.return_value = forum_page().replace(old, new)
             with self.subTest(old=old), self.assertRaises(CollectionError):
-                openai_forum_links(client, 7)
+                forum_links(client, 7, "openai")
         client.get.side_effect = Restricted("stop")
         with self.assertRaises(Restricted):
-            openai_forum_links(client, 7)
+            forum_links(client, 7, "openai")
+
+
+class ForumThreadTests(TestCase):
+    def test_discussion_card_counts_once_and_uses_post_time(self):
+        def block(pid, likes):
+            return f"""<div id="post_{pid}" class="topic-body crawler-post">
+              <div class="crawler-post-meta"><time datetime="2026-02-01T16:00:0{pid}Z"></time></div>
+              <div class="post"><aside><a href="https://github.com/org/repo">link</a>
+                <a href="https://github.com/org/repo">title</a></aside></div>
+              <div itemprop="interactionStatistic">
+                <meta itemprop="interactionType" content="http://schema.org/LikeAction">
+                <meta itemprop="userInteractionCount" content="{likes}"></div>
+              <div><a href="https://github.com/org/irrelevant">linkback</a></div></div>"""
+
+        data = f"""<link rel="canonical" href="https://forum.cursor.com/t/tools/7">
+            <h1><a href="/t/tools/7">Guide</a></h1>
+            <div itemtype="http://schema.org/DiscussionForumPosting">
+            <meta itemprop="headline" content="Guide">
+            <meta itemprop="datePublished" content="2026-02-01T16:00:00Z">
+            {block(1, 0)}{block(5, 3)}</div>""".encode()
+        client = Mock()
+        client.get.return_value = data
+        result = forum_links(client, 7, "grok")
+        client.get.assert_called_once_with("https://forum.cursor.com/t/7")
+        self.assertIn("发帖时间 2026-02-01T16:00:01", result)
+        self.assertIn("主题创建 2026-02-01T16:00:00", result)
+        self.assertIn("1 个仓库名、1 个不同", result)
+        self.assertIn("主帖 0 赞、回复 5 · 3 赞", result)
+        self.assertIn("没能核实是否完整", result)
+        self.assertNotIn("irrelevant", result)
+        self.assertNotIn("/7/5", result)
+        for website in ("arbitrary.example.org", "openai"):
+            with self.assertRaises(CollectionError):
+                forum_links(client, 7, website)
+        client.get.return_value = data.replace(b'LikeAction', b'ViewAction')
+        with self.assertRaises(CollectionError):
+            forum_links(client, 7, "grok")
 
 
 def story(n, link="https://example.org/old", points=50, hour=10):

@@ -136,6 +136,11 @@
 - **链接**：只有 token 使用这篇出现 GitHub 仓库，项目卡片的来源和标题各链接一次，去重后是同一个 [QuesmaOrg/awesome-ai-tokenomics](https://github.com/QuesmaOrg/awesome-ai-tokenomics)。已核对仓库和 [README](https://github.com/QuesmaOrg/awesome-ai-tokenomics/blob/main/README.md)，是定价、用量测量和优化工具的资料清单，不能算成两个项目或两次推荐。
 - **时间**：[主题数据](https://forum.cursor.com/t/a-map-of-where-your-coding-agents-tokens-actually-go-200-tools-patterns-and-setups/166868.json)标注该主题创建于 2026-07-28 14:08:30.978 UTC，主帖创建于 14:08:31.055 UTC。网页上的主题时间和首帖时间分别对应这两个字段。按秒比较时会相差一秒，不能因此判为不同帖子。
 
+## 2026-12-12 试跑 Grok 论坛单帖命令
+
+- **联网**：`./news thread --site grok --id 166868` 读取前面核对过的指南页，卡片中重复的仓库地址只输出 1 次。按页面分别列出主帖时间和主题创建时间。页面没有可核对的回复总数，提示只看到了当前页。本地库校验值不变。
+- **对照**：回放 Grok 论坛的 3 篇指南和 1 篇更名公告、OpenAI 开发者社区的 2 篇公告，正文数和 GitHub 链接一致。Grok 样本里只有楼号没有指向回复的链接，保留楼号，不拼地址。另用合成页检查不同回复中同一仓库的出处都能保留，浏览数不会当成赞数。
+
 ## 待定
 
 - **讨论里没有具体 issue 编号的链接**：可略过问题列表和里程碑，或保留成独立类型用于回查。建议保留原始地址及所在回复，不把列表当成一条 issue，也不把里程碑当成发布页。聚合时区分反馈、举例和主帖项目。

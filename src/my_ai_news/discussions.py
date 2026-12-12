@@ -256,13 +256,21 @@ def v2ex_links(client: Client, story_id: int) -> str:
     return _render_links(lines, groups)
 
 
-def openai_forum_links(client: Client, story_id: int) -> str:
+FORUMS = {
+    "openai": ("https://community.openai.com", "OpenAI 开发者社区"),
+    "grok": ("https://forum.cursor.com", "Grok 论坛"),
+}
+
+
+def forum_links(client: Client, story_id: int, site: str) -> str:
     """Read the public topic page once. Post numbers can have gaps."""
     from lxml import etree, html
 
     if story_id < 1:
         raise CollectionError("请指定正整数主帖编号")
-    origin = "https://community.openai.com"
+    if site not in FORUMS:
+        raise CollectionError("未知的社区站点")
+    origin, label = FORUMS[site]
     data = client.get(f"{origin}/t/{story_id}")
     observed = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -281,15 +289,18 @@ def openai_forum_links(client: Client, story_id: int) -> str:
         page = html.fromstring(data.decode("utf-8"))
         url, = page.xpath('//link[@rel="canonical"]/@href')
         heading, = page.xpath('//h1/a[@href]')
-        topic, = page.xpath('//div[@itemprop="mainEntity"]')
+        topic, = page.xpath('//div[@itemprop="mainEntity" or '
+                            '@itemtype="http://schema.org/DiscussionForumPosting" or '
+                            '@itemtype="https://schema.org/DiscussionForumPosting"]')
+        question = topic.get("itemprop") == "mainEntity"
         title = clean(heading.text_content())
         path = heading.get("href")
         if (not re.fullmatch(rf"/t/[a-zA-Z0-9_%~-]+/{story_id}", path)
-                or url != origin + path or not title or title != clean(field(topic, "name"))):
+                or url != origin + path or not title
+                or title != clean(field(topic, "name" if question else "headline"))):
             raise CollectionError("社区主题地址、编号或标题与页面不一致")
         created = datetime.fromisoformat(field(topic, "datePublished"))
-        total = number(topic, "answerCount")
-        votes = number(topic, "upvoteCount")
+        total = number(topic, "answerCount") if question else None
         rows = topic.xpath('./div[contains(concat(" ", @class, " "), " crawler-post ")]')
         if not rows or not created.tzinfo:
             raise CollectionError("社区主题缺少发帖时间或主帖")
@@ -303,22 +314,37 @@ def openai_forum_links(client: Client, story_id: int) -> str:
             body, = row.xpath('./div[@class="post"]')
             stamp, = row.xpath('./div[@class="crawler-post-meta"]//time/@datetime')
             posted = datetime.fromisoformat(stamp)
-            if not posted.tzinfo or (index == 0 and posted != created):
-                raise CollectionError("社区发帖时间不一致或缺少时区")
-            location = f"主帖 {votes} 赞"
-            if index:
+            if not posted.tzinfo:
+                raise CollectionError("社区发帖时间缺少时区")
+            if question:
+                votes = number(row if index else topic, "upvoteCount")
+            else:
+                counter, = row.xpath('./div[@itemprop="interactionStatistic"]'
+                                     '[meta[@itemprop="interactionType" and '
+                                     '(@content="http://schema.org/LikeAction" or '
+                                     '@content="https://schema.org/LikeAction")]]')
+                votes = number(counter, "userInteractionCount")
+            if not index:
+                first_post, first_votes = posted, votes
+                location = f"主帖 {votes} 赞"
+            elif question:
                 target = field(row, "url")
                 if target != f"{url}/{pid}":
                     raise CollectionError("社区回复地址与楼号不一致")
-                location = f"[回复 {pid} · {number(row, 'upvoteCount')} 赞]({target})"
+                location = f"[回复 {pid} · {votes} 赞]({target})"
+            else:
+                location = f"回复 {pid} · {votes} 赞"
             for address in body.xpath(".//a/@href"):
                 _collect_link(groups, address, location, context=True)
     except (ValueError, OverflowError, etree.LxmlError) as exc:
-        raise CollectionError("没能核实 OpenAI 开发者社区的公开帖子结构") from exc
+        raise CollectionError(f"没能核实{label}的公开帖子结构") from exc
 
     count = sum(map(len, groups.values()))
-    lines = ["# OpenAI 开发者社区单帖中的 GitHub 线索", "",
-             f"[{_safe(title)}]({url}) · 发帖时间 {created.astimezone(timezone.utc).isoformat()} · 主帖 {votes} 赞",
+    posted_at = f"发帖时间 {first_post.astimezone(timezone.utc).isoformat()}"
+    if created != first_post:
+        posted_at += f" · 主题创建 {created.astimezone(timezone.utc).isoformat()}"
+    lines = [f"# {label}单帖中的 GitHub 线索", "",
+             f"[{_safe(title)}]({url}) · {posted_at} · 主帖 {first_votes} 赞",
              "", f"截至 {observed}，本页读到 {len(rows) - 1} 条回复正文，"
              f"找到 {len(groups)} 个仓库名、{count} 个不同的 GitHub 链接。"]
     if len(rows) - 1 != total or page.xpath('//*[@rel="next"]'):
