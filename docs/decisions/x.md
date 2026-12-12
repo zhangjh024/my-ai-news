@@ -141,6 +141,12 @@
 - 14:50 UTC 读取的 [Techmeme 首页](https://www.techmeme.com/)中，OpenAI 发布消息的讨论区把 Aaron Levie 和 @levie 列在一起，同一条引文的链接也使用该账号。只有媒体佐证，没能核实账号现状或本人职务。另查 Google 消息的归档页时收到 HTTP 403，已停止访问该站，没能核实归档中的署名。
 - [Grok Build 的改名公告](https://forum.cursor.com/t/cursor-is-now-grok-build/179623)和[协作功能说明](https://cursor.com/changelog/multiplayer-slack)中也出现了 @Build，语境是团队协作工具中的调用方式，不能据此确认 X 账号。没有打开 X 或 Twitter。
 
+## 2026-12-12 用微软公开材料和开发者论坛核对历史署名
+
+- [微软新英格兰博客](https://blogs.microsoft.com/newengland/2014/02/05/local-leaders-welcome-microsofts-new-ceo-satya-nadella/)在 2014-02-05 的文章中把 Satya Nadella 的名字和 @satyanadella 放在一起，署名直接链接到同名 Twitter 账号。[微软年度报告](https://www.microsoft.com/investor/reports/ar26/)的 2026-10-14 股东信署名为董事长兼首席执行官，可以核对清单所列的 CEO 职务。
+- [Cursor 论坛回帖](https://forum.cursor.com/t/does-cursor-not-have-a-product-owner-or-ui-designer/62409)中的引文卡片把 Ryo Lu、@ryolu_ 和 2025-01-31 放在一起，链接指向该账号的帖子。引用来自社区用户，不能据此判定现在的职务。
+- 两项均只作历史署名。没有访问先前受限的微软新闻站、个人网站、X 或 Twitter，当前使用的账号和发帖情况没能核实。
+
 ## 待定
 
 - **兼有媒体与产品团队身份时怎么分级**：例如 swyx 可以按 Cognition 团队成员转到二级，也可先保留三级，等可核对具体发帖后再决定。建议先保留三级。任职关系已确认，是否经常发布自己团队的一手消息还没能核实。
