@@ -49,6 +49,12 @@
 - 查看 [HN Search 公开说明](https://hn.algolia.com/api)，用 [2026-12-11 全天的查询](https://hn.algolia.com/api/v1/search_by_date?tags=story&numericFilters=created_at_i%3E%3D1796947200%2Ccreated_at_i%3C1797033600%2Cpoints%3E%3D50&hitsPerPage=60)限定 UTC 零点起、次日零点前的主帖和至少 50 分。返回 51 个不同的 ID，逐条检查时间和分数均符合条件。这是全站数量，未筛 AI 相关性。
 - 当天较早打开的首页只包含其中 20 个 ID。再次打开 [Crush v1.0](https://news.ycombinator.com/item?id=50856699)，发帖时间和评论数不变，分数从 213 变成 214，与这次搜索结果一致。按发帖日期搜索得到的是查询时的分数，没能核实帖子在当天结束时是否已过线。
 
+## 2026-12-12 复核 Crush 讨论中各个事件的时间
+
+- **主帖**：[发布页](https://github.com/charmbracelet/crush/releases/tag/v1.0.0)标明 v1.0.0 发布于 2026-12-10 15:43:42 UTC。[Hacker News 主帖](https://news.ycombinator.com/item?id=50856699)的发布时间为 2026-12-11 18:05:42 UTC。按讨论日查到它时版本已在前一天发布。
+- **评论**：[这条回复](https://news.ycombinator.com/item?id=50857775)在 2026-12-11 19:19:07 UTC 提到 [issue 928](https://github.com/charmbracelet/crush/issues/928)。GitHub 的公开记录显示它于 2025-08-30 创建，2026-12-11 19:42:27 UTC 关闭。能核实状态后来发生变化，没能核实是否与该条回复有关，也不能据此认定变更已包含在上述版本里。
+- 同一个仓库可以同时有旧版本进入热议、旧问题被再次提到、问题状态更新。按仓库关联时仍要区分事件链接，保留原帖和事件各自的时间。
+
 ## 待定
 
 - 按分数查主帖可每天只查前一天，也可回查相邻日期、按帖子 ID 去重。建议保留回查，分数会变，过线可能晚于发布时间。只看首页还会漏掉本次搜索中的大部分帖子。
