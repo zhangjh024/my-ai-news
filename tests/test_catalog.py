@@ -15,6 +15,9 @@ class TestCatalog(unittest.TestCase):
         with TemporaryDirectory() as d:
             path = Path(d) / "sites.toml"
             for text in ("", entry * 2, entry.replace("https", "file"),
+                         entry + 'version_archive = "mintlify"',
+                         entry + 'rule="feed"\nidentity="version"\nfeed="https://other.org/rss"\n'
+                                 'version_archive="mintlify"',
                          entry + 'typo = "rss"', entry.replace("Blog", "")):
                 with self.subTest(text=text):
                     path.write_text(text, encoding="utf-8")

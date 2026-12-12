@@ -23,6 +23,48 @@ def listing(*slugs, nxt="", more=False, omit=False):
 
 
 class TestContinuity(TestCase):
+    def test_short_version_feed_can_bridge_a_gap_with_verified_archive_rows(self):
+        from my_ai_news.catalog import load
+        source = next(s for s in load() if s.id == "claude-code")
+
+        def releases(*versions):
+            rows = "".join(f'<item><title>1.0.{n}</title><link>{source.url}#1-0-{n}</link></item>'
+                           for n in versions)
+            return f"<rss><channel>{rows}</channel></rss>".encode()
+
+        def archive(*versions):
+            rows = "".join(f"""<div class="update-container" id="1-0-{n}">
+                <a href="#1-0-{n}"></a><button data-component-part="update-label">1.0.{n}</button>
+                <div data-component-part="update-description">January {n}, 2026</div>
+                <div data-component-part="update-content"><li>Change {n}</li></div></div>"""
+                           for n in versions)
+            return f'<main><div id="content">{rows}</div></main>'.encode()
+
+        prior = ("id:1.0.3", "id:1.0.2")
+        feed = releases(8, 7)
+        page = archive(8, 7, 5, 4, 3, 2, 1)
+        client = Mock()
+        client.get.side_effect = [feed, page, feed]
+        recovered = collect(source, client, prior)
+        self.assertEqual(recovered.pages, 2)
+        self.assertEqual([i.uid for i in recovered.batch.items], ["1.0.8", "1.0.7", "1.0.5", "1.0.4"])
+        item = recovered.batch.items[2]
+        self.assertEqual((item.published, item.summary), ("2026-01-05", "Change 5"))
+        self.assertEqual(item.url, source.url + "#1-0-5")
+        self.assertEqual(recovered.anchors, ("id:1.0.8", "id:1.0.7"))
+        client.get.assert_called_with(source.url)
+        self.assertEqual(collect(source, client, recovered.anchors).pages, 1)
+        self.assertEqual(client.get.call_count, 3)
+        client.get.side_effect = [feed, page]
+        between = collect(source, client, ("id:1.0.5", "id:1.0.3"))
+        self.assertEqual([i.uid for i in between.batch.items], ["1.0.8", "1.0.7", "1.0.4"])
+        for bad in (archive(8, 5, 4, 3, 2), archive(8, 7, 5, 3), archive(8, 7, 5, 5, 3, 2),
+                    page.replace(b'href="#1-0-5"', b'href="#wrong"'), page.replace(b"January 5", b"?")):
+            with self.subTest(invalid=bad[:20]):
+                client.get.side_effect = [feed, bad]
+                with self.assertRaises(CollectionError):
+                    collect(source, client, prior)
+
     def test_embedded_archive_backfill_and_burst_beyond_visible_cards(self):
         from dataclasses import replace
         source = replace(SOURCE, rule="openai-library")

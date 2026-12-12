@@ -77,6 +77,32 @@ def _feed(source: Source, data: bytes) -> Page:
     return Page(items, nxt.get("href", "") if nxt is not None else "")
 
 
+def mintlify_versions(source: Source, data: bytes):
+    """Read the public changelog in order, only as far as the last checkpoint."""
+    document = html.fromstring(data.decode("utf-8"))
+    last = None
+    for row in document.xpath('//*[@id="content"]/*[contains(@class,"update-container")]'):
+        def part(name):
+            values = row.xpath('.//*[@data-component-part=$part]', part="update-" + name)
+            if len(values) != 1 or not (value := text(values[0])):
+                raise CollectionError("版本历史缺少唯一的版本、日期或正文")
+            return value
+
+        version = part("label")
+        if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+            raise CollectionError("版本历史的版本号格式变化")
+        number = tuple(map(int, version.split(".")))
+        if last is not None and number >= last:
+            raise CollectionError("版本历史顺序异常或有重复")
+        last = number
+        anchor = version.replace(".", "-")
+        if row.get("id") != anchor or "#" + anchor not in row.xpath(".//a/@href"):
+            raise CollectionError("版本历史与页面锚点不对应")
+        published = date.fromisoformat(listing_date(part("description"))).isoformat()
+        yield Item(version, urljoin(source.url, "#" + anchor), published,
+                   snippet(part("content")), uid=version)
+
+
 def read_page(source: Source, data: bytes) -> Page:
     if source.rule == "feed":
         return _feed(source, data)

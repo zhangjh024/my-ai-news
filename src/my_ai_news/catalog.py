@@ -38,6 +38,7 @@ class Source:
     rule: str = ""
     deferred: str = ""
     identity: str = "auto"
+    version_archive: str = ""
     require_tags: bool = False
     review_only: bool = False
     exclude: tuple[str, ...] = ()
@@ -83,6 +84,10 @@ def load(path: Path = CONFIG) -> list[Source]:
             raise ValueError(f"分类或标识配置无效：{source.id}")
         if source.rule and source.deferred:
             raise ValueError(f"不能同时启用和暂缓：{source.id}")
+        if source.version_archive and (source.version_archive != "mintlify" or
+                                       source.rule != "feed" or source.identity != "version" or
+                                       urlsplit(source.url).netloc != urlsplit(source.feed).netloc):
+            raise ValueError(f"版本历史需要同站的版本订阅：{source.id}")
         if (source.rule in ("html", "daily", "openai-signals")) != bool(source.selectors):
             raise ValueError(f"HTML 规则需要选择器：{source.id}")
         if source.rule in ("html", "openai-signals") and not source.selectors.href:

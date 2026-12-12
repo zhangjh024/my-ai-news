@@ -8,7 +8,7 @@ from lxml import etree
 from .catalog import Source
 from .http import Client, CollectionError
 from .items import Batch, canonical, select
-from .readers import expanded_articles, prompt_dates, prompt_models, read_page
+from .readers import expanded_articles, mintlify_versions, prompt_dates, prompt_models, read_page
 
 
 @dataclass(frozen=True)
@@ -83,12 +83,38 @@ def collect(source: Source, client: Client, previous: tuple[str, ...] = (),
             batch = select(source, items, "；".join(dict.fromkeys(notes)))
             return Snapshot(batch, anchors + extra_prior, number, initial)
         if not page.next_url:
+            if source.version_archive and number == 1 and max_pages > 1:
+                return _version_gap(source, client, previous, page.items, anchors)
             if (source.rule == "anthropic" and page.note and client.browser is True
                     and number == 1 and max_pages > 1):
                 return _catch_up(source, client, previous, page.items, anchors, max_pages)
             raise CollectionError("与上次成功列表重叠不足，未找到可继续的下一页，可能漏收")
         url = urljoin(url, page.next_url)
     raise CollectionError(f"读取 {max_pages} 页仍未接上上次记录，可能漏收")
+
+
+def _version_gap(source, client, previous, feed, anchors):
+    # A site update between the two requests must not silently skip versions.
+    history = mintlify_versions(source, client.get(source.url))
+    missing = []
+    seen = set()
+    try:
+        for index, item in enumerate(history):
+            if index < len(feed):
+                if (item.key, item.link) != (feed[index].key, feed[index].link):
+                    raise CollectionError("版本历史开头与订阅不一致，未推进进度")
+            elif item.key not in previous:
+                missing.append(item)
+            if item.key in previous:
+                seen.add(item.key)
+                if len(seen) >= min(2, len(previous)):
+                    note = "已从官网版本历史接上旧记录"
+                    if missing:
+                        note += f"，补入 {len(missing)} 个版本，补录日期按网页标注"
+                    return Snapshot(select(source, feed + missing, note), anchors, 2)
+    except (ValueError, etree.LxmlError) as exc:
+        raise CollectionError("版本历史的日期或页面结构异常") from exc
+    raise CollectionError("版本历史未能接上上次记录，可能漏收")
 
 
 def _catch_up(source, client, previous, first_page, anchors, max_pages):
