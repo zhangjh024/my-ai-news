@@ -42,6 +42,40 @@ class TestCLI(TestCase):
         self.assertFalse(path.exists())
         self.client.get.assert_not_called()
 
+    def test_report_queries_cannot_create_an_empty_archive(self):
+        path = Path(self.directory) / "unknown"
+        for args in [(), ("--published-on", "2026-01-02")]:
+            code, _, err = self.call("report", "--data-dir", str(path), *args)
+            self.assertEqual(code, 1)
+            self.assertIn("没有采集库", err)
+            self.assertFalse(path.exists())
+        self.assertEqual(self.call("report", "--data-dir", str(path), "--save")[0], 2)
+        self.assertFalse(path.exists())
+        self.client.get.assert_not_called()
+
+    def test_preview_is_read_only_while_a_collection_is_in_flight(self):
+        from my_ai_news.state import database
+        from test_state import NOW
+
+        path = Path(self.directory)
+        with database(path) as db:
+            with db:
+                db.execute("INSERT INTO runs(source, observed, status) VALUES (?,?,?)",
+                           (SOURCE.id, NOW, "running"))
+            archive = path / "news.sqlite3"
+            before = archive.read_bytes()
+            code, text, _ = self.call("report")
+            self.assertEqual(code, 0)
+            self.assertIn("尚未完成", text)
+            self.assertIn("已检查 0 / 2", text)
+            self.assertIn("无法判断", text)
+            self.assertEqual(self.call("report", "--published-on", "2026-01-02")[0], 0)
+            self.assertEqual(self.call("report", "--save")[0], 1)
+        self.assertEqual(self.call("report")[0], 0)
+        self.assertEqual(self.call("report", "--published-on", "2026-01-02")[0], 0)
+        self.assertEqual(archive.read_bytes(), before)
+        self.client.get.assert_not_called()
+
     def test_status_keeps_last_success_after_report_and_later_failure(self):
         dated = feed("undated", "latest", "old").replace(
             b">latest</title>", b">latest</title><date>2026-01-03T02:00:00+05:00</date>")

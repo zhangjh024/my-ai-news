@@ -188,13 +188,14 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime) -> str:
     rows = db.execute("SELECT * FROM runs WHERE id>? ORDER BY id", (after,)).fetchall()
     latest = {r["source"]: r for r in rows}
     failures = [r for r in latest.values() if r["status"] == "error"]
-    checked = len(latest) - len(failures)
+    running = [r for r in latest.values() if r["status"] == "running"]
+    checked = len(latest) - len(failures) - len(running)
     pending = [s.label + (f"（{s.deferred}）" if s.deferred else "") for s in sources if not s.rule]
     missed = [s.label for s in sources if s.rule and s.id not in latest]
     baseline = [r["source"] for r in rows if r["status"] == "baseline"]
-    notes = [r for r in latest.values() if r["status"] != "error" and r["note"]]
+    notes = [r for r in latest.values() if r["status"] in ("baseline", "ok") and r["note"]]
     recovered = {r["source"] for r in rows if r["status"] == "error"
-                 and latest[r["source"]]["status"] != "error"}
+                 and latest[r["source"]]["status"] in ("baseline", "ok")}
 
     # A corrected URL or date alone doesn't trigger a revision. Use live metadata
     # for pending items without modifying the history or an already saved report.
@@ -234,8 +235,10 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime) -> str:
              f"本期未查 {len(missed)} 个，尚未接入 {len(pending)} 个。"]
     if not checked:
         lines.extend(["", "**本期没有成功采集的来源，无法判断是否有更新。**"])
-    if failures or notes or missed or recovered:
+    if failures or notes or missed or recovered or running:
         lines.extend(["", "## 覆盖提醒", ""])
+        for r in running:
+            lines.append(f"- 采集尚未完成 · {_safe(labels.get(r['source'], r['source']))}")
         for r in failures + notes:
             prefix = "未核实" if r["status"] == "error" else "范围有限"
             lines.append(f"- {prefix} · {_safe(labels.get(r['source'], r['source']))}。{_safe(r['note'])}")

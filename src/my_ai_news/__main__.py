@@ -19,7 +19,10 @@ def run_collection(entries, args, parser):
             print(status(db, entries), end="")
         return 0
     if args.command == "report":
-        with database(directory) as db:
+        if args.save and not (directory / "news.sqlite3").is_file():
+            parser.error(f"没有采集库，请核对数据目录：{directory}")
+        connection = database if args.save else read_database
+        with connection(directory) as db:
             now = datetime.now().astimezone()
             if args.published_on:
                 print(published_on(db, entries, args.published_on), end="")
