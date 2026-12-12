@@ -118,6 +118,12 @@
 - **交叉核对**：按全名比对当天日榜 15 个仓库和新仓库搜索前两页 20 个仓库，再对照公开页面给出的仓库编号，12 项均未命中。6 个候选中，5 个创建于查询的 7 天窗口之前。Noda 创建于 2026-12-06（UTC），本次查到 91 星，未超过 100 星。
 - **边界**：即使按这次的创建时间和星数查全新仓库，这 6 个也不会入选。只查了当天榜单和部分搜索结果，不能断言它们以前没上过榜。未核实 star 真实性，未增删信源。
 
+## 2026-12-12 对照月刊 AI 栏与单日榜单
+
+- **怎么试的**：取 [HelloGitHub 第 128 期](https://hellogithub.com/en/periodical/volume/128)的 AI 栏。逐项打开仓库和 README，按仓库全名和编号与当天 15 个日榜项目、搜索前两页 20 个项目比对。
+- **结果**：[agent-desktop](https://github.com/vercel-labs/agent-desktop/blob/main/README.md)让 agent 操作桌面应用，[DS-Bot](https://github.com/Fei-Craft/DS-Bot/blob/main/README.md)支持多机器人协作，[powercontext](https://github.com/oceanbase/powercontext/blob/master/README.md)支持多个 agent 共享上下文。三者均符合范围，本次比对没有重合。观察时都超过 100 星，但创建日均早于搜索所用的 7 天窗口。
+- **社区线索**：[TogoBot 的讨论](https://www.v2ex.com/t/1263879)中，第 1 楼确实链接到 DS-Bot。主帖介绍另一个产品，不能据此给 DS-Bot 计入主帖热度。没能核实星标账号真实性和更早的上榜情况，不能认定这些项目从未被主力入口发现。
+
 ## 待定
 
 - **热门模型的关系不明确时**：可按名字猜基座，或只在关系树与页面数据都确认量化且指向同一个基座时归组，其他标为待核对。建议选后者。同一基座还可能有适配器，硬件区出现量化字样不足以确认关系。
