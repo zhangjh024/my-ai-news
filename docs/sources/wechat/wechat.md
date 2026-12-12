@@ -13,9 +13,9 @@
 | 月之暗面 Kimi | https://wechat2rss.bestblogs.dev/feed/c5c43d4bc17bae656763859ed0903bb6314ec6fe.xml | BestBlogs | |
 | 智谱 | https://wechat2rss.bestblogs.dev/feed/433d2134dca54d80804daf32e8be546155be3300.xml | BestBlogs | |
 | MiniMax 稀宇科技 | https://wechat2rss.bestblogs.dev/feed/00306b171f754d463b28cf83f3ba086ad009b430.xml | BestBlogs | |
-| 阶跃星辰 | https://wechat2rss.bestblogs.dev/feed/3e2714d06aa36142e8ed6b3f4e5cf9090a069dd2.xml | BestBlogs | |
+| 阶跃星辰 | https://wechat2rss.bestblogs.dev/feed/3e2714d06aa36142e8ed6b3f4e5cf9090a069dd2.xml | BestBlogs | 订阅标题为阶跃StepFun |
 | 腾讯混元 | https://wechat2rss.bestblogs.dev/feed/306ce19a1ca590c9c2df781789e828d1acfa1356.xml | BestBlogs | |
-| 百度文心 | https://wechat2rss.bestblogs.dev/feed/d0767d885e6ba213344fb0c0408c51331e23a994.xml | BestBlogs | |
+| 百度文心 | https://wechat2rss.bestblogs.dev/feed/d0767d885e6ba213344fb0c0408c51331e23a994.xml | BestBlogs | 订阅标题为百度AI |
 | 字节跳动 Seed | https://wechat2rss.bestblogs.dev/feed/6efd40bb335d2037f365d284cb5e00f0843e737e.xml | BestBlogs | |
 | 千问AI平台 | https://wechat2rss.xlab.app/feed/c74ed6db00cfbf16f2a048a165b4453f982681f0.xml | Wechat2RSS、BestBlogs | 阿里，公开目录仍标为阿里云开发者 |
 | 魔搭 ModelScope 社区 | https://wechat2rss.bestblogs.dev/feed/d993a885260f96057b9a4c96212cb2c95bb5054b.xml | BestBlogs | 阿里 |
@@ -28,7 +28,7 @@
 | 腾讯云中间件 | https://wechat2rss.bestblogs.dev/feed/bf602c1e692b10b8f0192f2379d0f64dee58eba0.xml | BestBlogs | |
 | 阿里技术 | https://wechat2rss.xlab.app/feed/6e1f9b775f7a5841ac1a94310f0478b45a02ec01.xml | Wechat2RSS、BestBlogs | |
 | 阿里云开发者 | https://wechat2rss.xlab.app/feed/c74ed6db00cfbf16f2a048a165b4453f982681f0.xml | Wechat2RSS、BestBlogs | 目录旧名，与千问AI平台是同一订阅 |
-| 阿里巴巴中间件 | https://wechat2rss.xlab.app/feed/ede34e7a9aff5e93ad159ebfd27075710a963f54.xml | Wechat2RSS | |
+| 阿里巴巴中间件 | https://wechat2rss.xlab.app/feed/ede34e7a9aff5e93ad159ebfd27075710a963f54.xml | Wechat2RSS | 订阅标题为阿里云 AgentCore |
 | 阿里云设计中心 | https://wechat2rss.xlab.app/feed/31e04606d37f684059e23a8fd3e05f1db0186495.xml | Wechat2RSS | |
 | 字节跳动技术团队 | https://wechat2rss.xlab.app/feed/4025ea55575daf8bfd8227e68b28d9638b073267.xml | Wechat2RSS、BestBlogs | |
 | 字节跳动开源 | https://wechat2rss.bestblogs.dev/feed/bbe26264379897525e0803213c617b4c3c205f5f.xml | BestBlogs | |
