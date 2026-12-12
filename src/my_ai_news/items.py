@@ -112,6 +112,7 @@ class Page:
     note: str = ""
     extra: tuple[Item, ...] = ()
     number: int | None = None
+    panels: dict[str, list[str]] | None = None
 
 
 @dataclass(frozen=True)

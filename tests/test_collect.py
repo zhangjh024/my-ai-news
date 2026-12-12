@@ -23,6 +23,36 @@ def listing(*slugs, nxt="", more=False, omit=False):
 
 
 class TestContinuity(TestCase):
+    def test_product_tabs_require_independent_version_overlap(self):
+        from my_ai_news.catalog import load
+        source = next(s for s in load() if s.id == "antigravity-changelog")
+
+        def panel(name, *versions):
+            cards = "".join(f"""<article class="release-entry" id="{name}-{v}">
+                <h3 class="rn-headline">{v}</h3><p>Intro</p><ul><li>Changes</li></ul></article>"""
+                            for v in versions)
+            return f"""<button role="tab" id="tab-{name}" aria-controls="{name}">{name}</button>
+                <div role="tabpanel" id="{name}" aria-labelledby="tab-{name}">
+                <article class="release-entry" id="{name}-launch" data-release-key="launch">
+                <h3 class="rn-headline">Model</h3><p>Available</p></article>{cards}</div>""".encode()
+
+        one = panel("one", 2, 1)
+        two = panel("two", 7, 6)
+        client = Mock(browser=False)
+        client.get.return_value = one + two
+        initial = collect(source, client)
+        self.assertEqual(len(initial.batch.items), 5)
+        legacy = tuple(i.key for i in initial.batch.items)
+        self.assertEqual(collect(source, client, legacy).anchors, initial.anchors)
+        client.get.return_value = panel("two", 8, 7, 6) + one
+        self.assertEqual(len(collect(source, client, initial.anchors).batch.items), 6)
+        for broken in (one, one + panel("two", 8, 7), one + panel("two"), one + panel("two", 9, 8),
+                       one + two.replace(b'id="two-7"', b''), one + two.replace(b'two-6', b'two-7'),
+                       one + two.replace(b'aria-labelledby="tab-two"', b'aria-labelledby="wrong"')):
+            client.get.return_value = broken
+            with self.subTest(broken=broken), self.assertRaises(CollectionError):
+                collect(source, client, initial.anchors)
+
     def test_numbered_event_pages_only_fetch_until_the_previous_listing(self):
         from my_ai_news.catalog import load
         from my_ai_news.readers import read_page

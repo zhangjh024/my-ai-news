@@ -24,6 +24,7 @@ class Selectors:
     uid: str = ""
     current_page: str = ""  # When present, next names a page number for ?page=N.
     details: str = ""  # Full change descriptions for comparison, never stored.
+    tabs: str = ""  # Tab controls for independent lists within one page.
 
 
 @dataclass(frozen=True)
@@ -115,6 +116,9 @@ def load(path: Path = CONFIG) -> list[Source]:
         if source.selectors and source.selectors.details and (
                 source.rule != "html" or source.identity == "version" or not source.selectors.summary):
             raise ValueError(f"变更明细需要带摘要的网页列表：{source.id}")
+        if source.selectors and source.selectors.tabs and (
+                source.rule != "html" or source.selectors.next or source.browser_section):
+            raise ValueError(f"分栏核对需要单页的静态列表：{source.id}")
         if source.listing_url and (source.rule != "html" or
                                    urlsplit(source.listing_url).netloc != urlsplit(source.url).netloc):
             raise ValueError(f"需要同站的列表页：{source.id}")

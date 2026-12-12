@@ -66,6 +66,8 @@ def collect(source: Source, client: Client, previous: tuple[str, ...] = (),
             raise CollectionError("返回的页码与请求不符，未推进进度")
         if not page.items:
             raise CollectionError("未解析到任何条目，请核对页面结构")
+        if page.panels:
+            return _panel_snapshot(source, page, previous)
         if number == 1 and source.browser_section and client.browser is True and not page.extra:
             raise CollectionError("未能识别动态栏目里的文章，未推进进度")
         items.extend(page.items)
@@ -113,6 +115,23 @@ def collect(source: Source, client: Client, previous: tuple[str, ...] = (),
             raise CollectionError("与上次成功列表重叠不足，未找到可继续的下一页，可能漏收")
         url = urljoin(url, page.next_url)
     raise CollectionError(f"读取 {max_pages} 页仍未接上上次记录，可能漏收")
+
+
+def _panel_snapshot(source, page, previous):
+    prior = {}
+    for key in previous:
+        if key.startswith("tab:"):
+            panel, _, version = key[4:].partition("|")
+            prior.setdefault(panel, set()).add(version)
+    if previous and not prior:
+        # Older databases only recorded the beginning of the first product.
+        if len(set(previous) & {item.key for item in page.items}) < min(2, len(previous)):
+            raise CollectionError("产品分栏与原列表重叠不足，可能漏收")
+    for panel, versions in prior.items():
+        if len(versions.intersection(page.panels.get(panel, []))) < min(2, len(versions)):
+            raise CollectionError(f"产品分栏 {panel} 缺失或未接上旧版本，可能漏收")
+    anchors = tuple(f"tab:{panel}|{key}" for panel, keys in page.panels.items() for key in keys[:12])
+    return Snapshot(select(source, page.items), anchors, 1)
 
 
 def _version_gap(source, client, previous, feed, anchors):
