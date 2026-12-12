@@ -361,6 +361,12 @@ company = "DeepSeek"
 name = "API 文档 · News（主发布渠道）"
 url = "https://api-docs.deepseek.com/news/news261113/"
 notes = "没有单独的列表页，每篇新闻的侧边栏都列出全部新闻和日期，这里填的是最新一篇。官网 www.deepseek.com/news/ 上的动态是这里的子集，不单独收。有中文版 /zh-cn/，条目一致"
+rule = "html"
+[source.selectors]
+rows = "//aside//li/a[starts-with(@href, \"/news/news\")]"
+title = "substring(.,1,string-length(.)-11)"
+href = "@href"
+date = "translate(substring(.,string-length(.)-9),\"/\",\"-\")"
 
 [[source]]
 id = "deepseek-changelog"
@@ -368,6 +374,13 @@ company = "DeepSeek"
 name = "API 文档 · Change Log"
 url = "https://api-docs.deepseek.com/updates/"
 notes = "模型和 API 的具体变更。有中文版 /zh-cn/updates/，条目一致"
+rule = "html"
+[source.selectors]
+rows = "//article//h3[@id]"
+title = "text()"
+href = "a[@class=\"hash-link\"]/@href"
+date = "substring-after(preceding-sibling::h2[1]/@id, \"date-\")"
+summary = "following-sibling::*[1][self::p]"
 
 [[source]]
 id = "meta-research"
