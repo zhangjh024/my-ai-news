@@ -54,7 +54,7 @@ trial="$(mktemp -d)"
 ./news collect --browser --source google-innovation --data-dir "$trial"
 ```
 
-`collect` 和 `run` 都接受 `--browser`。程序用独立的临时会话读取 Google 主发布页的动态栏目。Anthropic 的首屏接不上旧记录时，程序还可以点开公开的更多文章。首次启用动态栏目只补充历史，不把它算成新增。
+`collect` 和 `run` 都接受 `--browser`。程序用独立的临时会话读取 Google 主发布页的动态栏目。首次启用动态栏目只补充历史。该栏目或 Anthropic 文章列表的首屏接不上旧记录时，程序会点开公开的更多文章。展开后仍接不上会报错，并保留上次进度。
 
 ## 核对规则和运行离线测试
 

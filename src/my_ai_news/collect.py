@@ -50,7 +50,12 @@ def collect(source: Source, client: Client, previous: tuple[str, ...] = (),
             raise CollectionError("翻页循环，未确认连续性")
         visited.add(canonical(url))
         if source.browser_section and client.browser is True and number == 1:
-            data = client.get(url, section=source.browser_section)
+            if extra_prior:
+                links = tuple(key.removeprefix("extra:url:") for key in extra_prior)
+                data = client.get(url, section=source.browser_section,
+                                  until_ids=links, max_pages=max_pages)
+            else:
+                data = client.get(url, section=source.browser_section)
         else:
             data = client.get(url)
         try:
@@ -81,17 +86,19 @@ def collect(source: Source, client: Client, previous: tuple[str, ...] = (),
             if number > 1 and not source.review_only:
                 initial = _older_keys(items, previous)
             if extra:
-                current = tuple(dict.fromkeys("extra:" + item.key for item in extra))[:12]
-                if (source.browser_section and extra_prior
-                        and len(set(current) & set(extra_prior)) < min(2, len(extra_prior))):
-                    raise CollectionError("动态栏目与上次重叠不足，可能漏收")
-                if not extra_prior and (source.browser_section or seen.intersection(previous)):
+                current = tuple(dict.fromkeys("extra:" + item.key for item in extra))
+                if source.browser_section and extra_prior:
+                    if len(set(current) & set(extra_prior)) < min(2, len(extra_prior)):
+                        raise CollectionError("动态栏目与上次重叠不足，可能漏收")
+                    prior = {key.removeprefix("extra:") for key in extra_prior}
+                    initial |= _older_keys(extra, prior) - seen
+                elif not extra_prior and (source.browser_section or seen.intersection(previous)):
                     initial = frozenset(item.key for item in extra if item.key not in seen)
                 elif not extra_prior and previous and source.rule == "cursor-blog":
                     # First upgrade during a burst. Only entries beyond the
                     # previous window of the date-ordered archive are backfill.
                     initial = _older_keys(extra, previous)
-                extra_prior = current
+                extra_prior = current[:12]
                 items.extend(extra)
             batch = select(source, items, "；".join(dict.fromkeys(notes)))
             return Snapshot(batch, anchors + extra_prior, number, initial)

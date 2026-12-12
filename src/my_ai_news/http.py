@@ -167,27 +167,37 @@ def _render(url: str, host: str, section: str, timeout: float,
                 page = browser.new_page(accept_downloads=False, service_workers="block")
                 page.set_default_timeout(timeout * 1000)
                 page.route("**/*", readonly)
-                response = page.goto(url, wait_until="load" if until_ids else "domcontentloaded")
+                response = page.goto(url, wait_until="domcontentloaded" if section else "load")
                 if not response or not response.ok:
                     raise Restricted("浏览器未能打开公开页面，已停止")
                 check(page)
-                if until_ids:
+                if section:
+                    feed = page.locator(section)
+                    feed.scroll_into_view_if_needed()
+                    rows = feed.locator("article > a[href]")
+                    rows.first.wait_for(state="attached")
+                    more = feed.get_by_role("button", name="Explore more articles", exact=True)
+                else:
                     rows = page.locator("main [data-listing-row]")
                     more = page.get_by_role("button", name="See more", exact=True)
-                    for _ in range(1, max_pages):
-                        if more.count() != 1 or not more.is_visible():
-                            break
-                        before = rows.count()
-                        more.click()
-                        rows.nth(before).wait_for(state="attached")
-                        check(page)
+                for _ in range(1, max_pages):
+                    check(page)
+                    if section:
+                        seen = [href.rstrip("/") for href in rows.evaluate_all(
+                            "nodes => nodes.map(node => node.href)")]
+                    else:
                         seen = rows.evaluate_all("nodes => nodes.map(node => node.dataset.listingRow)")
-                        if len(set(until_ids).intersection(seen)) >= min(2, len(until_ids)):
-                            break
-                    return check(page)
-                feed = page.locator(section)
-                feed.scroll_into_view_if_needed()
-                feed.locator("article a[href]").first.wait_for(state="attached")
+                    if len(set(until_ids).intersection(seen)) >= min(2, len(until_ids)):
+                        break
+                    if more.count() != 1 or not more.is_visible():
+                        break
+                    before = rows.count()
+                    more.click()
+                    try:
+                        rows.nth(before).wait_for(state="attached")
+                    except Error:
+                        check(page)
+                        raise
                 return check(page)
             finally:
                 browser.close()

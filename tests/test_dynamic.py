@@ -47,6 +47,20 @@ class TestDynamic(TestCase):
             self.assertEqual(check(db, True, "next", "fresh", "a", "b").new, 1)
             self.assertEqual(db.execute("SELECT count(*) FROM entries").fetchone()[0], 5)
 
+    def test_dynamic_gap_can_reach_beyond_the_checkpoint_size(self):
+        from my_ai_news.collect import collect
+        client = Mock(browser=True)
+        new = [f"item-{n}" for n in range(13)]
+        client.get.side_effect = [sample("a", "b"), sample(*new, "a", "b", "older")]
+        last = collect(SOURCE, client)
+        result = collect(SOURCE, client, last.anchors, max_pages=3)
+        client.get.assert_called_with(SOURCE.url, section=SOURCE.browser_section,
+                                      until_ids=("https://blog.google/a", "https://blog.google/b"),
+                                      max_pages=3)
+        self.assertEqual(result.baseline_keys, {"url:https://blog.google/older"})
+        self.assertEqual(len(result.anchors), 13)
+        self.assertEqual(len(result.batch.items), 17)
+
     @patch("my_ai_news.http._render", side_effect=Restricted("stop"))
     def test_no_fallback_or_retry_on_browser_gate(self, render):
         client = Client(browser=True)
