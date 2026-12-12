@@ -130,6 +130,12 @@
 - **对照**：当天打开的 [Trending](https://www.skills.sh/trending) 一份初始页面有 172 个同时标出名称与来源的详情链接。其中 [modern-web-guidance](https://www.skills.sh/googlechrome/modern-web-guidance/modern-web-guidance) 的详情给出小写仓库地址，GitHub 公共仓库编号与月刊指向的 [GoogleChrome/modern-web-guidance](https://github.com/GoogleChrome/modern-web-guidance) 一致。
 - **限制**：只比较这份页面直接可见的条目，没核实折叠和滚动加载部分是否还有交集。星标与安装量真实性没能核实。
 
+## 2026-12-12 对照博客首页与文章页的署名
+
+- **怎么试的**：读取 [Hugging Face 博客](https://huggingface.co/blog)主列表的网页数据，逐一核对可见文章链接。14 项中，5 项列出完整个人署名且 `isHf` 全为真，3 项列出个人署名但标记不全相同，另 6 项只有机构。没有把社区推荐算入主列表。
+- **文章页**：[Swarms](https://huggingface.co/blog/training-swarms-part-2)、[Phonon](https://huggingface.co/blog/phonon-15-languages) 和 [评估报告](https://huggingface.co/blog/evaleval-eu-ai-office) 分别有 2、5、4 位作者。首页和文章页的个人标识、顺序及标记相符。[NVIDIA 那篇](https://huggingface.co/blog/nvidia/open-data-behind-nemotron-models)首页只列 1 个机构，文章页有 7 位作者，不能按首页头像数统计作者。
+- **先前未核实的两位作者**：Phonon 署名里未显示机构的 [Eric Bezzam](https://huggingface.co/bezzam) 和 [Eustache Le Bihan](https://huggingface.co/eustlb)，个人主页的 Organizations 都有 Hugging Face，文章网页数据的 `isHf` 也均为真。这可以佐证作者与平台有关，没能核实该字段是否代表机构正式发稿。继续把联合署名与归属不明的稿件分开。
+
 ## 待定
 
 - **热门模型的关系不明确时**：可按名字猜基座，或只在关系树与页面数据都确认量化且指向同一个基座时归组，其他标为待核对。建议选后者。同一基座还可能有适配器，硬件区出现量化字样不足以确认关系。
