@@ -135,18 +135,22 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime) -> str:
         key = (row["source"], row["key"])
         first = events.get(key, (row, row))[0]
         events[key] = first, row
-    # The same article can appear (and be edited) on several listings at once.
+    # Keep the initial kind, but take the most recent actual edit across listings.
+    # Dict order reflects the first observation of each key, not its last edit.
     stories = {}
     for first, row in events.values():
-        stories.setdefault(row["link"], (first, row))
+        original, latest = stories.get(row["link"], (first, row))
+        if row["run"] > latest["run"]:
+            latest = row
+        stories[row["link"]] = original, latest
     groups = defaultdict(list)
     dates = _publication_dates(db) if stories or baseline else {}
     for first, row in stories.values():
         others = db.execute("SELECT source FROM entries WHERE link=? ORDER BY source", (row["link"],))
-        bylines = list(dict.fromkeys([row["source"], *(r[0] for r in others)]))
+        bylines = list(dict.fromkeys([first["source"], *(r[0] for r in others)]))
         item = _display_item(row, dates)
         old = json.loads(first["previous"]) if first["previous"] else None
-        groups[first["kind"]].append((row["source"], item, bylines, old))
+        groups[first["kind"]].append((first["source"], item, bylines, old))
 
     day = now.date().isoformat()
     since = f"自上次出报（{last['written']}）以来" if last else "自开始采集以来"

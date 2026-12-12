@@ -63,6 +63,29 @@ class TestDigest(TestCase):
         self.assertNotIn("首次接入预览", text)
         self.assertIn("Lab · News · Lab · Blog", text)
 
+    def test_latest_change_can_come_from_another_listing(self):
+        for source in self.sources:
+            run(self.db, feed("base"), source)
+        data = feed("release", "base")
+        for source in self.sources:
+            run(self.db, data, source)
+        run(self.db, data.replace(b">release<", b">correction<"), OTHER)
+        report = render(self.db, self.sources, TODAY)
+        self.assertIn("新增 **1**", report)
+        self.assertIn("修订 **0**", report)
+        self.assertIn("[correction]", report)
+        self.assertIn("Lab · News · Lab · Blog", report)
+        self.assertNotIn("[release]", report)
+        self.assertNotIn("原标题", report)
+        self.assertEqual(report.count("https://example.org/release"), 1)
+
+        # The first listing changes again after the second one.
+        run(self.db, data.replace(b">release<", b">final<"), SOURCE)
+        final = render(self.db, self.sources, TODAY)
+        self.assertIn("[final]", final)
+        self.assertIn("Lab · News · Lab · Blog", final)
+        self.assertNotIn("[correction]", final)
+
     def test_partial_dates_preserve_source_order(self):
         data = feed("top", "next", "old")
         for key, day in [(b"top", b"November 2"), (b"next", b"September 8"), (b"old", b"2025-04-01")]:
