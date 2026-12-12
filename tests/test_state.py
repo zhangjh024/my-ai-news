@@ -46,6 +46,23 @@ class TestState(TestCase):
             self.assertEqual(run(db, data).new, 0)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM changes").fetchone()[0], 2)
 
+    def test_same_version_with_conflicting_links_does_not_advance_the_checkpoint(self):
+        source = replace(SOURCE, identity="version")
+        base = feed("1.1.0", "1.0.0")
+        good = feed("1.2.0", "1.1.0", "1.0.0")
+        duplicate = feed("1.2.0", "1.2.0", "1.1.0", "1.0.0")
+        with database(self.path) as db:
+            run(db, base, source)
+            broken = duplicate.replace(b"/1.2.0<", b"/1.2.0#other<", 1)
+            result = run(db, broken, source)
+            self.assertEqual(result.status, "error")
+            self.assertIn("多个原文地址", result.note)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM entries").fetchone()[0], 2)
+            self.assertEqual(run(db, good, source).new, 1)
+            tracked = duplicate.replace(b"/1.2.0<", b"/1.2.0?utm_source=copy<", 1)
+            result = run(db, tracked, source)
+            self.assertEqual((result.status, result.new, result.revised), ("ok", 0, 0))
+
     def test_partial_failure_keeps_checkpoint_and_other_source(self):
         with database(self.path) as db:
             run(db, feed("x", "y"))

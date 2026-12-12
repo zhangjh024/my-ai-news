@@ -143,10 +143,14 @@ def select(source: Source, entries: list[Item], note: str = "") -> Batch:
             filtered += 1
             continue
         prior = unique.setdefault(item.key, item)
-        if prior is not item and item.uid and source.selectors and source.selectors.tabs:
+        if prior is item or not item.uid:
+            continue
+        if source.selectors and source.selectors.tabs:
             if item.published != prior.published:
                 raise CollectionError("同一发布标识的日期不一致")
             # Use a stable, actually listed card irrespective of tab order.
             unique[item.key] = min(prior, item, key=lambda i: (i.tags, i.link))
+        elif prior.link != item.link:
+            raise CollectionError("同一批次中一个条目标识对应多个原文地址，没能核实是否重复")
     return Batch(list(unique.values()), len(entries), filtered,
                  len(entries) - filtered - len(unique), note)
