@@ -103,7 +103,7 @@ def load(path: Path = CONFIG) -> list[Source]:
                                        source.rule != "feed" or source.identity != "version" or
                                        urlsplit(source.url).netloc != urlsplit(source.feed).netloc):
             raise ValueError(f"版本历史需要同站的版本订阅：{source.id}")
-        listings = ("html", "openai-signals", "cursor-blog")
+        listings = ("html", "openai-signals", "cursor-blog", "anchored-log")
         if (source.rule in (*listings, "daily")) != bool(source.selectors):
             raise ValueError(f"HTML 规则需要选择器：{source.id}")
         if source.rule in listings and not source.selectors.href:

@@ -140,7 +140,7 @@ def read_page(source: Source, data: bytes) -> Page:
         return _feed(source, data)
     if source.rule == "anthropic":
         return _anthropic(source, data)
-    if source.rule in ("html", "openai-signals", "cursor-blog"):
+    if source.rule in ("html", "openai-signals", "cursor-blog", "anchored-log"):
         return _listing(source, data)
     if source.rule == "daily":
         return _daily(source, data)
@@ -422,6 +422,7 @@ def _listing(source: Source, data: bytes) -> Page:
 
     items = []
     extra = []
+    anchors = set()
     for row in document.xpath(selectors.rows):
         title = first(row, selectors.title)
         link = first(row, selectors.href)
@@ -434,6 +435,20 @@ def _listing(source: Source, data: bytes) -> Page:
         uid = first(row, selectors.uid)
         digest = ""
         summary = first(row, selectors.summary)
+        if source.rule == "anchored-log":
+            if not row.get("id") or link != "#" + row.get("id") or link in anchors:
+                raise CollectionError("更新小节锚点缺失、重复或与标题不一致")
+            anchors.add(link)
+            blocks = [title]
+            for node in row.getparent().itersiblings():
+                if node.tag == row.tag or node.xpath(".//h3"):
+                    break
+                if isinstance(node.tag, str) and node.tag not in ("script", "style"):
+                    if part := text(node):
+                        blocks.append(part)
+            if len(blocks) == 1 or not summary:
+                raise CollectionError("更新小节缺少说明")
+            digest = sha256("\n".join(blocks).encode()).hexdigest()
         if source.identity == "version":
             if not re.fullmatch(r"\d+\.\d+\.(?:\d+|x)", title):
                 raise CollectionError("版本标题格式变化，无法确认条目标识")

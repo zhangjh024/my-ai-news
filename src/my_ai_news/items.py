@@ -94,9 +94,10 @@ class Item:
         if self.fingerprint == fingerprint:
             return True
         old = json.loads(previous)
-        # On the first full-text comparison the old record has only an excerpt.
+        # On upgrade compare only fields actually available to the old reader.
         if self.content_hash and not old.get("content_hash"):
-            return replace(self, content_hash="").matches(fingerprint, previous)
+            summary = self.summary if old.get("summary") else ""
+            return replace(self, content_hash="", summary=summary).matches(fingerprint, previous)
         # The same response used to display just the title/version. Enriching
         # that preview is not an upstream edit. Later detail edits still count.
         if not self.short_summary or "short_summary" in old:

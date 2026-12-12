@@ -109,6 +109,29 @@ class TestFeed(TestCase):
 
 
 class TestPublicLists(TestCase):
+    def test_grok_anchored_notes_keep_lists_and_stop_before_the_next_heading(self):
+        from my_ai_news.catalog import load
+        source = next(s for s in load() if s.id == "grok-api")
+        data = b"""<h2>December 2025</h2><div><div><div>December 17</div></div><div>
+        <span><h3 id="abc"><a href="#abc">First</a></h3></span>
+        <ul><li>One</li><li>Two</li></ul><p>Extra detail</p>
+        <span><h3 id="def"><a href="#def">Second</a></h3></span>
+        <p>Other note</p></div></div>"""
+        first, second = read_page(source, data).items
+        self.assertEqual(first.summary, "One Two")
+        self.assertEqual(second.summary, "Other note")
+        self.assertEqual(first.published, "2025-12-17")
+        changed, same = read_page(source, data.replace(b"detail", b"information")).items
+        self.assertNotEqual(first.fingerprint, changed.fingerprint)
+        self.assertEqual(second.fingerprint, same.fingerprint)
+        partial = read_page(source, data.replace(b"December 2025", b"December")).items
+        self.assertEqual(partial[0].published, "December 17")
+        self.assertEqual(first.fingerprint, partial[0].fingerprint)
+        for bad in (data.replace(b"#abc", b"#missing"),
+                    data.replace(b"<p>Other note</p>", b""), data.replace(b"def", b"abc")):
+            with self.subTest(bad=bad), self.assertRaises(CollectionError):
+                read_page(source, bad)
+
     def test_inline_word_break_does_not_split_version(self):
         from my_ai_news.readers import snippet
         self.assertEqual(snippet("<p>demo-<b>1.<wbr>2</b></p><p>Test</p>"), "demo-1.2 Test")
