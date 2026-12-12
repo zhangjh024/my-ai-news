@@ -115,7 +115,7 @@ def _story(item: dict, labels: list[str], source: Source | None, previous: dict 
     url = source.reader_url(item["url"]) if source else item["url"]
     link = quote(url, safe=":/#?&=%+,;@~-._")
     when = item["published"] or ("更新于 " + item["updated"] if item.get("updated") else "日期未知")
-    meta = " · ".join([*labels, when, *item["tags"]])
+    meta = " · ".join(filter(None, [*labels, when, item.get("subsection"), *item["tags"]]))
     lines = [f"- [{_safe(item['title'])}]({link})", f"  - {_safe(meta)}"]
     if previous and previous["title"] != item["title"]:
         lines.append(f"  - 原标题为「{_safe(previous['title'])}」")

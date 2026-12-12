@@ -408,21 +408,22 @@ def _cursor_directory(source: Source, document, visible: list[Item], has_more: b
     return Page(visible, extra=archive)
 
 
-def _panels(document, tabs, rows, items):
+def _panels(document, tabs, rows, items) -> Page:
     """Pair nested tab controls with their panels and the cards inside them."""
-    controls = {}
+    controls, labels = {}, {}
     for tab in document.xpath(tabs):
         panel = tab.get("aria-controls", "")
         if not re.fullmatch(r"[\w-]+", panel) or panel in controls or not tab.get("id"):
             raise CollectionError("产品分栏的按钮标识缺失或重复")
         controls[panel] = tab.get("id")
+        labels[panel] = text(tab)
     areas = document.xpath("//*[@role='tabpanel']")
     if (not controls or len(controls) != len(areas) or len(set(controls.values())) != len(controls) or
             {el.get("id"): el.get("aria-labelledby") for el in areas} != controls):
         raise CollectionError("产品分栏和按钮无法一一对应")
     if any(not row.get("id") for row in rows) or len({row.get("id") for row in rows}) != len(rows):
         raise CollectionError("产品分栏中有缺失或重复的卡片锚点")
-    present, groups = set(), {}
+    present, groups, annotated = set(), {}, []
     for row, item in zip(rows, items):
         path = [el.get("id") for el in row.iterancestors() if el.get("role") == "tabpanel"]
         if not path:
@@ -433,9 +434,16 @@ def _panels(document, tabs, rows, items):
         versions = groups.setdefault(path[0], [])
         if not item.uid:
             versions.append(item.key)
+            if len(path) > 1:
+                # The editor name is navigation context. Renaming a tab
+                # doesn't change the contents of its releases.
+                if not labels[path[0]]:
+                    raise CollectionError("产品子栏目缺少名称")
+                item = replace(item, subsection=labels[path[0]])
+        annotated.append(item)
     if present != set(controls) or any(not keys or len(keys) != len(set(keys)) for keys in groups.values()):
         raise CollectionError("产品分栏为空、缺少独立版本或有重复")
-    return groups
+    return Page(annotated, panels=groups)
 
 
 def _listing(source: Source, data: bytes) -> Page:
@@ -521,7 +529,7 @@ def _listing(source: Source, data: bytes) -> Page:
                            listing_date(first(row, selectors.date)),
                            summary[:280], tags, uid, review=source.review_only, content_hash=digest))
     if selectors.tabs:
-        return Page(items, panels=_panels(document, selectors.tabs, rows, items))
+        return _panels(document, selectors.tabs, rows, items)
     next_url = first(document, selectors.next)
     number = None
     if selectors.current_page:

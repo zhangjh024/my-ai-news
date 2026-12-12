@@ -60,6 +60,7 @@ class Item:
     updated: str = ""
     content_hash: str = ""
     short_summary: str = ""
+    subsection: str = ""
 
     @property
     def date_label(self) -> str:

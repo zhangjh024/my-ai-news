@@ -280,6 +280,29 @@ class TestPublicLists(TestCase):
         self.assertIn("动态加载", page.note)
         self.assertEqual(page.items[0].published, "2026-01-02")
 
+    def test_nested_extension_labels_distinguish_otherwise_identical_releases(self):
+        from my_ai_news.catalog import load
+        source = next(s for s in load() if s.id == "antigravity-changelog")
+
+        def subpanel(name):
+            return f"""<button role="tab" id="{name}" aria-controls="sub-{name}">{name}</button>
+                <div role="tabpanel" id="sub-{name}" aria-labelledby="{name}">
+                <article class="release-entry" id="release-{name}">
+                <h3 class="rn-headline">New version</h3><p>Intro</p><ul><li>Fix</li></ul>
+                </article></div>"""
+
+        page = f"""<button role="tab" id="extensions" aria-controls="panel-ext">Extensions</button>
+            <div role="tabpanel" id="panel-ext" aria-labelledby="extensions"><h2>Extensions</h2>
+            {subpanel("A")}{subpanel("B")}</div>""".encode()
+        a, b = read_page(source, page).items
+        self.assertEqual((a.subsection, b.subsection), ("A", "B"))
+        self.assertNotEqual(a.link, b.link)
+        renamed = read_page(source, page.replace(b">A</button>", b">Other</button>")).items[0]
+        self.assertEqual(renamed.subsection, "Other")
+        self.assertEqual(renamed.fingerprint, a.fingerprint)
+        with self.assertRaises(CollectionError):
+            read_page(source, page.replace(b">A</button>", b"></button>"))
+
     def test_repeated_announcement_in_two_product_tabs(self):
         from my_ai_news.catalog import load
         source = next(s for s in load() if s.id == "antigravity-changelog")
