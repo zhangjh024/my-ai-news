@@ -29,6 +29,20 @@ def snippet(value: str) -> str:
     return value[:280] + ("…" if len(value) > 280 else "")
 
 
+def _section_day(source: Source, title: str, url: str) -> str:
+    # In this changelog Atom's updated timestamp is distinct from the section date.
+    months = ("January February March April May June July August September October "
+              "November December").split()
+    match = re.fullmatch(r"([A-Za-z]+) (\d{2}), (\d{4})", title)
+    if (not match or match[1] not in months or
+            url != source.url + "#" + title.replace(",", "").replace(" ", "_")):
+        raise CollectionError("日志标题与日期锚点不一致")
+    try:
+        return date(int(match[3]), months.index(match[1]) + 1, int(match[2])).isoformat()
+    except ValueError as exc:
+        raise CollectionError("日志标题日期无效") from exc
+
+
 def _feed(source: Source, data: bytes) -> Page:
     parser = etree.XMLParser(resolve_entities=False, load_dtd=False, no_network=True)
     try:
@@ -58,7 +72,8 @@ def _feed(source: Source, data: bytes) -> Page:
                 raise CollectionError("版本号格式变化，无法确认条目标识")
             uid = match.group()
         tags = tuple(filter(None, (clean(e.get("term") or e.text) for e in entry.findall("{*}category"))))
-        published = date_text(field("pubDate") or field("published") or field("date"))
+        published = (_section_day(source, title, url) if source.dated_sections else
+                     date_text(field("pubDate") or field("published") or field("date")))
         summary = snippet(field("description") or field("summary"))
         short = ""
         if not summary or summary in title:
@@ -74,7 +89,8 @@ def _feed(source: Source, data: bytes) -> Page:
         items.append(Item(title, url, published, summary, tags, uid, updated=date_text(field("updated")),
                           short_summary=short))
     nxt = root.find(".//{*}link[@rel='next']")
-    return Page(items, nxt.get("href", "") if nxt is not None else "")
+    note = "按订阅所列小节日期记录，网页另有的小节未计入" if source.dated_sections else ""
+    return Page(items, nxt.get("href", "") if nxt is not None else "", note)
 
 
 def mintlify_versions(source: Source, data: bytes):

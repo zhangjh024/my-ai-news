@@ -64,6 +64,21 @@ class TestFeed(TestCase):
         self.assertEqual(item.date_label, "更新于 2026-11-01")
         self.assertEqual(item.key, "id:uuid:demo")
 
+    def test_release_day_must_match_the_heading_and_link_not_the_atom_update(self):
+        from my_ai_news.catalog import load
+
+        source = next(s for s in load() if s.id == "google-enterprise")
+        data = f"""<feed><entry><title>January 02, 2026</title>
+            <link href="{source.url}#January_02_2026"/>
+            <updated>2026-01-05T12:00:00Z</updated></entry></feed>""".encode()
+        item, = read_page(source, data).items
+        self.assertEqual(item.published, "2026-01-02")
+        self.assertEqual(item.updated, "2026-01-05T12:00:00+00:00")
+        for invalid in (data.replace(b"02_2026", b"03_2026"), data.replace(b"02", b"38"),
+                        data.replace(b"#January", b"/other#January"), data.replace(b"January", b"JanXYZ")):
+            with self.assertRaises(CollectionError):
+                read_page(source, invalid)
+
     def test_malformed_empty_and_incomplete_fail(self):
         for data in (b"oops", b"<html/>", b"<rss/>", b'<!DOCTYPE rss><rss/>',
                      b"<rss><channel><item><title>X</title></item></channel></rss>",

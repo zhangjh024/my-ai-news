@@ -40,6 +40,7 @@ class Source:
     identity: str = "auto"
     version_archive: str = ""
     prefer_https: bool = False
+    dated_sections: bool = False
     require_tags: bool = False
     review_only: bool = False
     exclude: tuple[str, ...] = ()
@@ -84,7 +85,7 @@ def load(path: Path = CONFIG) -> list[Source]:
             source = Source(**row)
         except TypeError as exc:
             raise ValueError(f"信源配置字段错误：{exc}") from exc
-        flags = {"require_tags", "review_only", "prefer_https"}
+        flags = {"require_tags", "review_only", "prefer_https", "dated_sections"}
         if not all(isinstance(v, str) and v.strip() for k, v in row.items()
                    if k not in flags | {"include", "exclude", "selectors", "channels"}):
             raise ValueError(f"字段值无效：{source.id}")
@@ -93,6 +94,8 @@ def load(path: Path = CONFIG) -> list[Source]:
             raise ValueError(f"分类或标识配置无效：{source.id}")
         if source.rule and source.deferred:
             raise ValueError(f"不能同时启用和暂缓：{source.id}")
+        if source.dated_sections and source.rule != "feed":
+            raise ValueError(f"日期小节需要订阅：{source.id}")
         if source.version_archive and (source.version_archive != "mintlify" or
                                        source.rule != "feed" or source.identity != "version" or
                                        urlsplit(source.url).netloc != urlsplit(source.feed).netloc):

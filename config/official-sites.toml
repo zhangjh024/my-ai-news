@@ -369,6 +369,7 @@ summary = "following-sibling::*[1][self::ul]"
 [[source]]
 id = "google-enterprise"
 rule = "feed"
+dated_sections = true
 company = "Google"
 name = "Gemini platform release notes"
 url = "https://docs.cloud.google.com/gemini-enterprise-agent-platform/release-notes"

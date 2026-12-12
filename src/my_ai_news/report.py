@@ -84,7 +84,11 @@ def _story(item: dict, labels: list[str], source: Source | None, previous: dict 
     if previous and previous["title"] != item["title"]:
         lines.append(f"  - 原标题为「{_safe(previous['title'])}」")
     if item["summary"] and item["summary"] != item["title"]:
-        lines.append("  - " + _safe(item["summary"]))
+        excerpt = _safe(item["summary"])
+        if source and source.dated_sections:
+            feed = quote(source.feed, safe=":/#?&=%+,;@~-._")
+            excerpt = f"[订阅摘录]({feed}) · {excerpt}"
+        lines.append("  - " + excerpt)
     return lines
 
 
