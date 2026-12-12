@@ -556,10 +556,11 @@ def _listing(source: Source, data: bytes) -> Page:
                 if shared.setdefault(uid, content) != content:
                     raise CollectionError("同一发布标识的标题或说明不一致")
             digest = card_hash(title, () if selectors.tabs and uid else tags, summary, parts)
-        if source.rule == "anchored-log":
+        if source.rule == "anchored-log" or source.identity == "version":
             if not row.get("id") or link != "#" + row.get("id") or link in anchors:
                 raise CollectionError("更新小节锚点缺失、重复或与标题不一致")
             anchors.add(link)
+        if source.rule == "anchored-log":
             blocks = [title]
             # Some sites wrap just the heading in a span. Stop before
             # the next section or a new date, including wrapped headings.

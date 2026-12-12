@@ -46,6 +46,16 @@ class TestMeta(TestCase):
         self.assertNotEqual(first.fingerprint, changed.fingerprint)
         self.assertEqual(same.fingerprint, old.fingerprint)
 
+    def test_version_links_cannot_point_to_a_different_or_ambiguous_section(self):
+        from my_ai_news.catalog import load
+        source = next(s for s in load() if s.id == "muse-code")
+        first = b'<h2 id="a"><a href="#a">2.0.1</a></h2><ul><li>Fix</li></ul>'
+        last = b'<h2 id="b"><a href="#b">2.0.0</a></h2><ul><li>Old</li></ul>'
+        for row in (first.replace(b' id="a"', b""), first.replace(b"#a", b"#b"),
+                    first.replace(b'"a"', b'"b"').replace(b"#a", b"#b"), first + first):
+            with self.subTest(row=row), self.assertRaisesRegex(CollectionError, "锚点"):
+                read_page(source, b"<main><article>" + row + last + b"</article></main>")
+
     def test_blog_uses_public_article_url_and_never_guesses_from_slug(self):
         source = Source("b", "Lab", "Blog", "https://example.org/", rule="meta-blog")
         article = {"collection": "blog", "cms_id": "post:a", "title": "New",
