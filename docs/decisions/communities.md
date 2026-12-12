@@ -152,6 +152,12 @@
 - **联网**：`./news thread --site google --id 191483` 查到主帖和 3 条回复，没有 GitHub 超链接。命令指出主帖有文字地址需要核对，第 4 楼只有图片，没把缺少赞数写成零。网页回答数和实际回复数不同，输出提醒没能核实整帖覆盖。未请求图片或外部项目，采集库校验值不变。
 - **边界**：回放 Google、OpenAI、Grok 共 8 个已读主题页，逐一对照公开回复数、可点链接和分页提示。文字地址只提示出现位置，不自动拼网址。另用合成页面核实普通文字回复缺失出处时仍会报错。
 
+## 2026-12-12 同一个仓库在不同社区出现，能否当成同一新闻
+
+- **怎么试的**：把 [OpenAI 社区公告](https://community.openai.com/t/introducing-the-agents-api-and-hosted-sandboxes/1396481)里的仓库入口与 [Hacker News 的 Astra 讨论](https://news.ycombinator.com/item?id=50857431)对照。重新运行单帖命令，14:38:59 UTC 主帖为 1570 分，标注 864 条评论，本页读到 864 条正文。有 1 个 GitHub 仓库链接，出现在[评论里](https://news.ycombinator.com/item?id=50861510)，指向 [Codex issue 63706](https://github.com/openai/codex/issues/63706)。评论得分没能核实。
+- **时间核对**：主帖标为 12 月 11 日。评论页和[评论数据](https://hacker-news.firebaseio.com/v0/item/50861510.json)对应 12 月 12 日 01:11:29 UTC。接口里的斜杠是 HTML 实体，按 HTML 解析后与页面链接相同。GitHub 显示该 issue 创建于 2026-11-24，查看时仍为开放状态。帖子热度不能代替问题本身的热度。
+- **结论**：两个平台都提到 [openai/codex](https://github.com/openai/codex)，但社区公告指向项目主页，评论指向旧问题。按仓库可找到关联，不能据此认定为同一事件或一次新版本发布。
+
 ## 待定
 
 - 讨论里明确写出但不可点击的 GitHub 地址，可忽略，也可按原样单列给人核对。建议先单列，不推测不完整的仓库名，也不将文字引用计入已核实项目数。上面 Google 论坛的 issue 只出现在代码片段里。
