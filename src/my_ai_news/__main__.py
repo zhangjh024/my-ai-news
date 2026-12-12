@@ -46,7 +46,7 @@ def run_collection(entries, args, parser):
     with database(directory) as db:
         write_report = False
         if args.command == "run":
-            started = datetime.now().astimezone()
+            started = datetime.now()
             selected, write_report = due(db, selected, started, args.hour, args.interval)
         print(f"本轮 {len(selected)} 个来源，清单共 {len(entries)} 个，尚未接入 {len(entries) - len(active)} 个")
         for source in selected:

@@ -4,7 +4,7 @@ from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from my_ai_news.__main__ import main
 from my_ai_news.http import Restricted
@@ -101,12 +101,26 @@ class TestCLI(TestCase):
         self.assertEqual(self.client.get.call_count, 2)
 
     @patch("my_ai_news.__main__.datetime")
+    def test_run_uses_the_offset_at_the_actual_start_of_the_slot(self, clock):
+        import os
+        import time
+
+        self.addCleanup(time.tzset)
+        self.enterContext(patch.dict(os.environ, TZ="America/New_York"))
+        time.tzset()
+        instant = datetime(2026, 11, 1, 0, 10, tzinfo=timezone.utc)
+        clock.now.side_effect = lambda tz=None: datetime.fromtimestamp(instant.timestamp(), tz)
+        self.client.get.side_effect = [feed("a"), feed("b")]
+        self.assertEqual(self.call("run")[0], 0)
+        instant += timedelta(hours=6)  # 01:10 local, after the clock went back.
+        self.assertIn("本轮 0 个来源", self.call("run")[1])
+        self.assertEqual(self.client.get.call_count, 2)
+
+    @patch("my_ai_news.__main__.datetime")
     def test_repeating_a_slot_does_not_refetch_or_consume_later_news(self, clock):
         morning = datetime(2026, 3, 1, 8, tzinfo=timezone.utc)
         instant = morning
-        local = Mock()
-        local.astimezone.side_effect = lambda: instant
-        clock.now.side_effect = lambda *args: instant if args else local
+        clock.now.side_effect = lambda *args: instant
         self.client.get.side_effect = [feed("a"), feed("b"), feed("later", "a"), feed("b"),
                                        feed("later", "a"), feed("b")]
 
@@ -133,9 +147,8 @@ class TestCLI(TestCase):
         start = datetime(2026, 3, 1, 23, 59, tzinfo=timezone.utc)
         end = start + timedelta(minutes=3)
         morning = end.replace(hour=8)
-        local = Mock()
-        local.astimezone.side_effect = [start, end, morning, morning]
-        clock.now.side_effect = lambda *args: start if args else local
+        wall_times = iter([start, end, morning, morning])
+        clock.now.side_effect = lambda *args: start if args else next(wall_times)
         self.client.get.side_effect = [feed("a"), feed("b"), feed("next", "a"), feed("b")]
         code, first, _ = self.call("run")
         self.assertEqual(code, 0)
@@ -145,7 +158,7 @@ class TestCLI(TestCase):
         self.assertIn("2026-03-02.md", second)
         contents = (Path(self.directory) / "reports" / "2026-03-02.md").read_text()
         self.assertIn("[next]", contents)
-        self.assertIn(end.isoformat(timespec="minutes"), contents)
+        self.assertIn(end.astimezone().isoformat(timespec="minutes"), contents)
 
     def test_partial_failure_exit_recovery_and_saved_report(self):
         self.client.get.side_effect = [Restricted("访问受限"), feed("base"),

@@ -1,8 +1,10 @@
 from datetime import datetime, timedelta, timezone
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import time
 from unittest import TestCase
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from my_ai_news.report import save
 from my_ai_news.schedule import due, slot_start
@@ -33,3 +35,22 @@ class TestSchedule(TestCase):
     def test_late_night_slot_begins_previous_day(self):
         midnight = MORNING.replace(hour=0)
         self.assertEqual(slot_start(midnight, 8, 6), midnight - timedelta(hours=4))
+
+    def test_local_spring_gap_and_repeated_autumn_hour(self):
+        self.addCleanup(time.tzset)
+        self.enterContext(patch.dict(os.environ, TZ="America/New_York"))
+        time.tzset()
+        spring = datetime(2026, 3, 8, 3, 5)
+        fall = datetime(2026, 11, 1, 1, 5, fold=1)
+        with TemporaryDirectory() as tmp, database(Path(tmp)) as db:
+            client = Mock()
+            client.get.return_value = feed("latest")
+            update(db, SOURCE, client, "2026-03-08T06:30:00+00:00")
+            self.assertEqual(due(db, [SOURCE], spring, 8, 6), ([SOURCE], False))
+            update(db, SOURCE, client, "2026-03-08T07:00:00+00:00")
+            self.assertEqual(due(db, [SOURCE], spring, 8, 6), ([], False))
+            update(db, SOURCE, client, "2026-11-01T00:10:00+00:00")
+            self.assertEqual(due(db, [SOURCE], fall, 8, 6), ([], False))
+            self.assertEqual(due(db, [SOURCE], fall.replace(hour=2), 8, 6), ([SOURCE], False))
+            update(db, SOURCE, client, "2026-11-01T05:05:00+00:00")
+            self.assertEqual(due(db, [SOURCE], fall, 1, 1), ([], True))

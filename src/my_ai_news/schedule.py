@@ -1,6 +1,6 @@
 """Compute which work is due on explicit invocation. No background processes."""
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import sqlite3
 
 from .catalog import Source
@@ -8,7 +8,12 @@ from .catalog import Source
 
 def slot_start(now: datetime, hour: int, interval: int) -> datetime:
     # Wall-clock slots remain aligned with the local report hour after a missed call.
-    return now.replace(minute=0, second=0, microsecond=0) - timedelta(hours=(now.hour - hour) % interval)
+    start = now.replace(minute=0, second=0, microsecond=0, fold=0) - timedelta(hours=(now.hour - hour) % interval)
+    if start.tzinfo is None:
+        # Resolve the offset at the slot boundary, not at invocation. Local
+        # timestamp() maps a missing hour forward and uses the first repeated hour.
+        return datetime.fromtimestamp(start.timestamp(), timezone.utc)
+    return start
 
 
 def due(db: sqlite3.Connection, sources: list[Source], now: datetime,
