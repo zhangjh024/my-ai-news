@@ -241,13 +241,14 @@ url = "https://blog.google/innovation-and-ai/"
 notes = "汇总 AI 板块的各个栏目：Google DeepMind、Google Research、Google Labs、Gemini models、Gemini app、Gemini Notebook、Developer tools、Safety & Security、Health、Google Cloud 等。板块的 RSS 不全（缺模型发布），以页面为准。Quantum computing 栏目不属于 AI，可以排除"
 rule = "html"
 exclude = ["Quantum computing"]
+browser_section = "uni-latest-news-feed"
 [source.selectors]
-rows = "//main//uni-flex-card[@headline]"
-title = "@headline"
-href = "@cta-url"
+rows = "//main//uni-flex-card[@headline] | //main//uni-latest-news-feed//article"
+title = "@headline | .//h3"
+href = "@cta-url | a/@href"
 date = "@data-ga4-analytics-lead-click"
 summary = "@body-text"
-tags = "@category-tag"
+tags = "@category-tag | .//a[contains(@class,'uni-news-topics__link')]"
 
 [[source]]
 id = "google-ai"

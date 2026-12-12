@@ -28,6 +28,8 @@ def collect(source: Source, client: Client, previous: tuple[str, ...] = (),
             return _prompts(source, client, previous)
         except (etree.LxmlError, ValueError) as exc:
             raise CollectionError("模型页缺少可识别的日期或正文") from exc
+    extra_prior = tuple(k for k in previous if k.startswith("extra:"))
+    previous = tuple(k for k in previous if not k.startswith("extra:"))
     url = source.feed if source.rule == "feed" else source.listing_url or source.url
     origin = urlsplit(url).netloc
     visited = set()
@@ -40,13 +42,18 @@ def collect(source: Source, client: Client, previous: tuple[str, ...] = (),
         if canonical(url) in visited:
             raise CollectionError("翻页循环，未确认连续性")
         visited.add(canonical(url))
-        data = client.get(url)
+        if source.browser_section and client.browser is True and number == 1:
+            data = client.get(url, section=source.browser_section)
+        else:
+            data = client.get(url)
         try:
             page = read_page(source, data)
         except (ValueError, KeyError, IndexError, TypeError, AttributeError, etree.LxmlError) as exc:
             raise CollectionError(f"页面结构异常：{type(exc).__name__}") from exc
         if not page.items:
             raise CollectionError("未解析到任何条目，请核对页面结构")
+        if number == 1 and source.browser_section and client.browser is True and not page.extra:
+            raise CollectionError("未能识别动态栏目里的文章，未推进进度")
         items.extend(page.items)
         if page.note:
             notes.append(page.note)
@@ -54,11 +61,21 @@ def collect(source: Source, client: Client, previous: tuple[str, ...] = (),
         if number == 1:
             # Keep the recent boundary, not the oldest items read during catch-up.
             anchors = tuple(dict.fromkeys(keys))[:12]
+            extra = page.extra
         seen.update(keys)
         # One pinned item alone is not evidence of overlap for a multi-item list.
         if not previous or len(seen.intersection(previous)) >= min(2, len(previous)):
+            initial = frozenset()
+            if extra:
+                current = tuple(dict.fromkeys("extra:" + item.key for item in extra))
+                if extra_prior and len(set(current) & set(extra_prior)) < min(2, len(extra_prior)):
+                    raise CollectionError("动态栏目与上次重叠不足，可能漏收")
+                if not extra_prior:
+                    initial = frozenset(item.key for item in extra if item.key not in seen)
+                extra_prior = current
+                items.extend(extra)
             batch = select(source, items, "；".join(dict.fromkeys(notes)))
-            return Snapshot(batch, anchors, number)
+            return Snapshot(batch, anchors + extra_prior, number, initial)
         if not page.next_url:
             raise CollectionError("与上次成功列表重叠不足，未找到可继续的下一页，可能漏收")
         url = urljoin(url, page.next_url)

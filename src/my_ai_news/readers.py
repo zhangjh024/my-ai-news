@@ -195,10 +195,10 @@ def text(node) -> str:
     # Inline markup may split one identifier across several nodes. Only block
     # elements and explicit line breaks imply a space between adjacent words.
     chunks = []
-    for event, element in etree.iterwalk(node, events=("start", "end")):
+    for event, element in etree.iterwalk(node, events=("start", "end", "comment")):
         if event == "start" and element.text and isinstance(element.tag, str):
             chunks.append(element.text)
-        if event == "end":
+        if event in ("end", "comment"):
             if element.tag in {"p", "br", "li", "div", "h1", "h2", "h3", "h4", "pre"}:
                 chunks.append(" ")
             if element is not node and element.tail:
@@ -237,6 +237,7 @@ def _listing(source: Source, data: bytes) -> Page:
         return text(result[0]) if result else ""
 
     items = []
+    extra = []
     for row in document.xpath(selectors.rows):
         title = first(row, selectors.title)
         link = first(row, selectors.href)
@@ -265,20 +266,25 @@ def _listing(source: Source, data: bytes) -> Page:
             digest = sha256(body.encode()).hexdigest()
             if summary not in body:
                 summary = ""
-        items.append(Item(selectors.prefix + title, urljoin(source.listing_url or source.url, link),
-                          listing_date(first(row, selectors.date)),
-                          summary[:280], tags, uid, review=source.review_only, content_hash=digest))
+        in_section = (source.browser_section
+                      and next(row.iterancestors(source.browser_section), None) is not None)
+        target = extra if in_section else items
+        target.append(Item(selectors.prefix + title, urljoin(source.listing_url or source.url, link),
+                           listing_date(first(row, selectors.date)),
+                           summary[:280], tags, uid, review=source.review_only, content_hash=digest))
     next_url = first(document, selectors.next)
     buttons = document.xpath("//main//button")
     has_more = any(text(b).casefold().rstrip(" ↓→›") in {"load more", "see more", "view more"}
                    for b in buttons)
     has_more = has_more or bool(document.xpath('//nav[@aria-label="pagination"]//a'))
     note = "页面有更多内容，当前只核对首屏" if has_more and not next_url else ""
-    if document.xpath("//uni-latest-news-feed[not(*)]"):
+    if source.browser_section and not extra:
         note = "已检查网页卡片，未覆盖动态加载的最新消息"
+    if extra:
+        note = "动态栏目只检查首次加载的文章"
     if source.review_only:
         note = "；".join(filter(None, (note, "无法确认发布时间，首次出现的条目只列为待核对")))
-    return Page(items, next_url, note)
+    return Page(items, next_url, note, tuple(extra))
 
 
 def _daily(source: Source, data: bytes) -> Page:

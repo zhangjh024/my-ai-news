@@ -95,6 +95,7 @@ class Page:
     items: list[Item]
     next_url: str = ""
     note: str = ""
+    extra: tuple[Item, ...] = ()
 
 
 @dataclass(frozen=True)

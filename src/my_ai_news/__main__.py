@@ -32,7 +32,7 @@ def run_collection(entries, args, parser):
     selected = [s for s in active if not args.source or s.id in args.source]
     if not selected:
         parser.error("没有可采集的来源")
-    client = Client()
+    client = Client(browser=args.browser)
     failed = False
     with database(directory) as db:
         write_report = False
@@ -73,6 +73,9 @@ def main() -> int:
     run.add_argument("--interval", type=int, choices=(1, 2, 3, 4, 6, 8, 12, 24), default=6,
                      help="采集间隔小时数，默认 6")
     run.set_defaults(source=[])
+    for command in (collect, run):
+        command.add_argument("--browser", action="store_true",
+                             help="用临时 Chrome 会话加载配置的动态栏目，需要安装 playwright")
     report = commands.add_parser("report", help="预览尚未出报的消息")
     report.add_argument("--data-dir", type=Path, help="与采集命令使用同一个目录")
     report.add_argument("--save", action="store_true", help="保存并登记当天日报，同一天只出一次")

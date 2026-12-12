@@ -46,18 +46,22 @@ def _check_url(url: str, host: str) -> None:
 
 
 class Client:
-    def __init__(self, *, timeout: float = 20, pause: float = 1.0):
+    def __init__(self, *, timeout: float = 20, pause: float = 1.0, browser: bool = False):
         self._open = build_opener(_NoRedirect()).open
         self._blocked: set[str] = set()
         self._next: dict[str, float] = {}
         self.timeout = timeout
         self.pause = pause
+        self.browser = browser
 
-    def get(self, url: str) -> bytes:
+    def get(self, url: str, *, section: str = "") -> bytes:
         host = urlsplit(url).hostname or ""
         if host in self._blocked:
             raise Restricted("同域名本轮已遇到访问限制，跳过")
         try:
+            if section and self.browser:
+                _check_url(url, host)
+                return _render(url, host, section, self.timeout)
             return self._fetch(url, host)
         except Restricted:
             self._blocked.add(host)
@@ -109,3 +113,51 @@ class Client:
                     raise CollectionError(f"请求失败：{cause}") from exc
             retries += 1
             time.sleep(1)
+
+
+def _render(url: str, host: str, section: str, timeout: float) -> bytes:
+    """Use a fresh Chrome context. A blocked visit is never retried by another client."""
+    try:
+        from playwright.sync_api import Error, sync_playwright
+    except ImportError as exc:
+        raise CollectionError("启用 --browser 需要额外安装 playwright 和 Chrome") from exc
+
+    def readonly(route):
+        req = route.request
+        if req.method not in ("GET", "HEAD"):
+            return route.abort()
+        if req.is_navigation_request():
+            try:
+                _check_url(req.url, host)
+            except (CollectionError, ValueError):
+                return route.abort()
+        return route.continue_()
+
+    def check(page):
+        _check_url(page.url, host)
+        data = page.content().encode()
+        if _GATE.search(data[:131072]) or page.locator("#challenge-form, input[type=password]").count():
+            raise Restricted("浏览器遇到验证或登录提示，已停止")
+        if len(data) > _LIMIT:
+            raise CollectionError("页面超过读取上限")
+        return data
+
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome", headless=True)
+            try:
+                page = browser.new_page(accept_downloads=False, service_workers="block")
+                page.set_default_timeout(timeout * 1000)
+                page.route("**/*", readonly)
+                response = page.goto(url, wait_until="domcontentloaded")
+                if not response or not response.ok:
+                    raise Restricted("浏览器未能打开公开页面，已停止")
+                check(page)
+                feed = page.locator(section)
+                feed.scroll_into_view_if_needed()
+                feed.locator("article a[href]").first.wait_for(state="attached")
+                return check(page)
+            finally:
+                browser.close()
+    except Error as exc:
+        raise CollectionError("Chrome 无法启动、页面加载超时或动态栏目未出现，未重试") from exc

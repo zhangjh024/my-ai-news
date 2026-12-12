@@ -33,6 +33,7 @@ class Source:
     access: str = "直接请求"
     feed: str = ""
     listing_url: str = ""
+    browser_section: str = ""
     notes: str = ""
     rule: str = ""
     deferred: str = ""
@@ -89,6 +90,9 @@ def load(path: Path = CONFIG) -> list[Source]:
         if source.listing_url and (source.rule != "html" or
                                    urlsplit(source.listing_url).netloc != urlsplit(source.url).netloc):
             raise ValueError(f"需要同站的列表页：{source.id}")
+        if source.browser_section and (source.rule != "html" or
+                                       not re.fullmatch(r"[a-z][a-z0-9-]+", source.browser_section)):
+            raise ValueError(f"需要动态栏目的 HTML 标签名：{source.id}")
         if source.rule == "daily" and not source.selectors.date:
             raise ValueError(f"更新日志缺少分组日期：{source.id}")
         if (source.channels is not None and not isinstance(source.channels, dict)
