@@ -53,7 +53,8 @@ def status(db: sqlite3.Connection, sources: list[Source], now: datetime | None =
                    max(CASE WHEN status IN ('baseline','ok') THEN id END) AS good
             FROM runs GROUP BY source
         )
-        SELECT a.source, a.observed, a.status, a.note, g.observed AS success, g.accepted
+        SELECT a.source, a.observed, a.status, a.note, g.observed AS success,
+               g.scanned, g.filtered, g.duplicates, g.accepted
         FROM history h JOIN runs a ON a.id=h.attempt LEFT JOIN runs g ON g.id=h.good
     """)
     attempts = {row["source"]: row for row in rows}
@@ -85,9 +86,15 @@ def status(db: sqlite3.Connection, sources: list[Source], now: datetime | None =
     ages = {s.id: _elapsed(now, attempts[s.id]["success"]) for s in active
             if s.id in attempts and attempts[s.id]["success"]}
     recent = sum(timedelta(0) <= age <= timedelta(days=1) for age in ages.values())
+    scanned, filtered, duplicates, accepted = (
+        sum(attempts[sid][field] for sid in ages)
+        for field in ("scanned", "filtered", "duplicates", "accepted")
+    )
     lines = ["# 官网采集状态", "",
              f"截至 {now:%Y-%m-%d %H:%M} UTC，过去 24 小时内有成功记录 **{recent} / {len(active)}**。",
              f"最近一次检查成功 **{good} / {len(active)}**，尚未接入 {len(sources) - len(active)} 个。",
+             f"各来源上次成功采集合计解析 {scanned} 条，筛掉 {filtered} 条，"
+             f"合并重复 {duplicates} 条，保留 {accepted} 条。按来源分别计数，未跨来源去重。",
              "", "采集时间按 UTC 显示。保留数取自上次成功采集。日期覆盖为库中有完整发布日期的条数与总条数，"
              "不计待核对和仅给出更新时间的条目。最晚日期只代表库中所见，无法据此断定停更。",
              "", "| 来源 | 状态 | 上次尝试 | 上次成功 | 保留数 | 最晚发布日期 | 日期覆盖 | 说明 |",
@@ -102,11 +109,15 @@ def status(db: sqlite3.Connection, sources: list[Source], now: datetime | None =
             state += "（成功时间在未来，请核对时钟）"
         note = source.deferred or (row["note"] if row else "")
         coverage = _model_coverage(db, source, now)
+        selection = ""
+        if sid in ages and (row["filtered"] or row["duplicates"]):
+            selection = (f"上次成功解析 {row['scanned']} 条，筛掉 {row['filtered']} 条，"
+                         f"合并重复 {row['duplicates']} 条")
         cells = [source.label, state if source.rule else "未接入",
                  stamp(row["observed"]) if row else "—", stamp(row["success"]) if row else "—",
                  str(row["accepted"]) if row and row["success"] else "—",
                  latest.get(sid, "—"), f"{dated[sid]}/{totals[sid]}" if totals[sid] else "—",
-                 "；".join(filter(None, (note, coverage)))]
+                 "；".join(filter(None, (note, coverage, selection)))]
         lines.append("| " + " | ".join(map(_safe, cells)) + " |")
     return "\n".join(lines) + "\n"
 
@@ -261,6 +272,8 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *, edit
     missed = [s.label for s in sources if s.rule and s.id not in latest]
     baseline = [r["source"] for r in rows if r["status"] == "baseline"]
     notes = [r for r in latest.values() if r["status"] in ("baseline", "ok") and r["note"]]
+    empty = [r for r in latest.values() if r["status"] in ("baseline", "ok")
+             and r["filtered"] and r["filtered"] == r["scanned"]]
     partial = [(s.label, info) for s in sources
                if (info := _model_coverage(db, s, now, gaps_only=True))]
     # A failure may have been the final observation in an earlier edition.
@@ -311,8 +324,10 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *, edit
              f"本期未查 {len(missed)} 个，尚未接入 {len(pending)} 个。"]
     if not checked:
         lines.extend(["", "**本期没有成功采集的来源，无法判断是否有更新。**"])
-    if failures or notes or missed or recovered or running or stale or gaps or partial or inactive:
+    if failures or notes or missed or recovered or running or stale or gaps or partial or inactive or empty:
         lines.extend(["", "## 覆盖提醒", ""])
+        for r in empty:
+            lines.append(f"- {_safe(labels[r['source']])} · 本次解析的 {r['scanned']} 条全部被筛掉，请核对分类")
         if inactive:
             names = "、".join(labels.get(sid, sid) for sid in sorted(inactive))
             lines.append("- 已停用来源不计入本期覆盖，先前采到的变更仍保留 · " + _safe(names))

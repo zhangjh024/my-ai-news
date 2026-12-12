@@ -328,6 +328,26 @@ class TestDigest(TestCase):
         run(self.db, feed("a"))
         self.assertIn("已恢复", render(self.db, self.sources, TODAY))
 
+    def test_filter_counts_remain_visible_when_nothing_passes_or_fetch_fails(self):
+        from dataclasses import replace
+
+        src = replace(SOURCE, include=("News",))
+        raw = feed("first", "first", "other").replace(b"</title>", b"</title><category>News</category>")
+        raw = raw.replace(b"other</title><category>News", b"other</title><category>Other")
+        run(self.db, raw, src)
+        save(self.db, [src], self.path, TODAY)
+        text = status(self.db, [src, OTHER], TODAY)
+        self.assertIn("解析 3 条，筛掉 1 条，合并重复 1 条，保留 1 条", text)
+        self.assertIn("筛掉 1 条，合并重复 1 条", next(x for x in text.splitlines() if src.label in x))
+        self.assertEqual(run(self.db, raw.replace(b">News<", b">Other<"), src).status, "ok")
+        body = render(self.db, [src], TOMORROW)
+        self.assertIn("3 条全部被筛掉", body)
+        self.assertIn("新增 **0**", body)
+        run(self.db, Restricted("访问受限"), src)
+        failed = status(self.db, [src], TOMORROW)
+        self.assertIn("访问受限", failed)
+        self.assertIn("解析 3 条，筛掉 3 条，合并重复 0 条，保留 0 条", failed)
+
     def test_status_does_not_infer_activity_from_uncertain_dates(self):
         from dataclasses import replace
 
