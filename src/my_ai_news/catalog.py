@@ -50,8 +50,6 @@ class Selectors:
     prefix: str = ""
     uid: str = ""
     current_page: str = ""  # When present, next names a page number for ?page=N.
-    details: str = ""  # Full change descriptions for comparison, never stored.
-    tabs: str = ""  # Tab controls for independent lists within one page.
 
 
 @dataclass(frozen=True)
@@ -67,17 +65,13 @@ class Source:
     notes: str = ""
     rule: str = ""
     deferred: str = ""
-    identity: str = "auto"
-    version_archive: str = ""
     prefer_https: bool = False
-    dated_sections: bool = False
     track_details: bool = False
     require_tags: bool = False
     review_only: bool = False
     exclude: tuple[str, ...] = ()
     include: tuple[str, ...] = ()
     selectors: Selectors | None = None
-    channels: dict[str, str] | None = None
 
     @property
     def label(self) -> str:
@@ -116,57 +110,38 @@ def load(path: Path = CONFIG) -> list[Source]:
             source = Source(**row)
         except TypeError as exc:
             raise ValueError(f"信源配置字段错误：{exc}") from exc
-        flags = {"require_tags", "review_only", "prefer_https", "dated_sections", "track_details"}
+        flags = {"require_tags", "review_only", "prefer_https", "track_details"}
         if not all(isinstance(v, str) and v.strip() for k, v in row.items()
-                   if k not in flags | {"include", "exclude", "selectors", "channels"}):
+                   if k not in flags | {"include", "exclude", "selectors"}):
             raise ValueError(f"字段值无效：{source.id}")
-        if (not all(isinstance(getattr(source, name), bool) for name in flags)
-                or source.identity not in ("version", "auto")):
-            raise ValueError(f"分类或标识配置无效：{source.id}")
+        if not all(isinstance(getattr(source, name), bool) for name in flags):
+            raise ValueError(f"布尔配置无效：{source.id}")
         if source.rule and source.deferred:
             raise ValueError(f"不能同时启用和暂缓：{source.id}")
-        if source.dated_sections and source.rule != "feed":
-            raise ValueError(f"日期小节需要订阅：{source.id}")
-        if source.track_details and source.rule not in ("feed", "channels"):
-            raise ValueError(f"更新说明需要订阅：{source.id}")
-        if source.version_archive and (source.version_archive != "mintlify" or
-                                       source.rule != "feed" or source.identity != "version" or
-                                       urlsplit(source.url).netloc != urlsplit(source.feed).netloc):
-            raise ValueError(f"版本历史需要同站的版本订阅：{source.id}")
+        if source.track_details and source.rule != "feed":
+            raise ValueError(f"正文比对需要订阅：{source.id}")
         listings = ("html", "openai-signals", "cursor-blog", "anchored-log")
-        if (source.rule in (*listings, "daily")) != bool(source.selectors):
+        if (source.rule in listings) != bool(source.selectors):
             raise ValueError(f"HTML 规则需要选择器：{source.id}")
         if source.rule in listings and not source.selectors.href:
             raise ValueError(f"HTML 规则缺少文章链接：{source.id}")
         if source.selectors and source.selectors.current_page and not source.selectors.next:
             raise ValueError(f"页码规则需要下一页选择器：{source.id}")
-        if source.selectors and source.selectors.details and (
-                source.rule != "html" or source.identity == "version" or not source.selectors.summary):
-            raise ValueError(f"变更明细需要带摘要的网页列表：{source.id}")
-        if source.selectors and source.selectors.tabs and (
-                source.rule != "html" or source.selectors.next or source.browser_section):
-            raise ValueError(f"分栏核对需要单页的静态列表：{source.id}")
         if source.listing_url and (source.rule != "html" or
                                    urlsplit(source.listing_url).netloc != urlsplit(source.url).netloc):
             raise ValueError(f"需要同站的列表页：{source.id}")
         if source.browser_section and (source.rule != "html" or
                                        not re.fullmatch(r"[a-z][a-z0-9-]+", source.browser_section)):
             raise ValueError(f"需要动态栏目的 HTML 标签名：{source.id}")
-        if source.rule == "daily" and not source.selectors.date:
-            raise ValueError(f"更新日志缺少分组日期：{source.id}")
-        if (source.channels is not None and not isinstance(source.channels, dict)
-                or (source.rule == "channels") != bool(source.channels)):
-            raise ValueError(f"产品订阅配置无效：{source.id}")
-        if (source.rule not in ("", "feed", "channels", "anthropic", *listings, "daily",
-                                "gemini-log", "prompts", "meta-research", "meta-blog",
-                                "openai-library")
+        if (source.rule not in ("", "feed", "anthropic", *listings, "prompts",
+                                "meta-research", "meta-blog", "openai-library")
                 or (source.rule == "feed" and not source.feed)):
             raise ValueError(f"采集规则或订阅地址无效：{source.id}")
         if not re.fullmatch(r"[a-z0-9-]+", source.id) or source.id in seen:
             raise ValueError(f"信源 ID 无效或重复：{source.id}")
         if source.id in RETIRED_LOGS:
             raise ValueError(f"已停收的更新日志标识不能复用：{source.id}")
-        for url in (source.url, source.feed, source.listing_url, *(source.channels or {}).values()):
+        for url in (source.url, source.feed, source.listing_url):
             if not isinstance(url, str):
                 raise ValueError(f"缺少订阅地址：{source.id}")
             if url:

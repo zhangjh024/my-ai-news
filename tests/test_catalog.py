@@ -49,9 +49,10 @@ class TestCatalog(unittest.TestCase):
             for text in ("", entry * 2, entry.replace("https", "file"),
                          entry + 'prefer_https = "yes"',
                          entry + 'track_details = true',
-                         entry + 'version_archive = "mintlify"',
-                         entry + 'rule="feed"\nidentity="version"\nfeed="https://other.org/rss"\n'
-                                 'version_archive="mintlify"',
+                         entry + 'rule="daily"',
+                         entry + 'rule="gemini-log"',
+                         entry + 'rule="channels"\nchannels={A="https://example.org/rss"}',
+                         entry + 'rule="feed"\nidentity="version"\nfeed="https://example.org/rss"',
                          entry + 'typo = "rss"', entry.replace("Blog", "")):
                 with self.subTest(text=text):
                     path.write_text(text, encoding="utf-8")

@@ -57,12 +57,12 @@ class TestFeed(TestCase):
         self.assertEqual(item.published, "2026-06-04T23:00:00+00:00")
         self.assertEqual(item.summary, "Headline & details")
 
-    def test_version_not_opaque_guid_and_not_shared_page(self):
+    def test_opaque_guid_and_distinct_section_urls(self):
         raw = b"""<rss xmlns:c="urn:content"><channel><item><title>3.2.1</title>
         <guid>random</guid><link>/log#3-2-1</link><c:encoded><![CDATA[
         <ul><li>Faster</li><li>Smaller</li></ul>]]></c:encoded></item></channel></rss>"""
-        a, = read_page(replace(SOURCE, identity="version"), raw).items
-        self.assertEqual((a.uid, a.summary), ("3.2.1", "Faster Smaller"))
+        a, = read_page(SOURCE, raw).items
+        self.assertEqual((a.uid, a.summary), ("random", "Faster Smaller"))
         self.assertNotEqual(a.link, canonical("https://example.org/log#3-2-2"))
         self.assertEqual(a.published, "")
 
@@ -149,29 +149,6 @@ class TestPublicLists(TestCase):
         self.assertIn("待核对", uncertain.note)
         with self.assertRaises(CollectionError):
             read_page(src, html.replace(b"<h2>", b"<aside>"))
-
-    def test_gemini_log_uses_visible_date_and_all_bullets(self):
-        source = replace(SOURCE, rule="gemini-log")
-        raw = b"""<pre>About this documentation
-## January 15, 2025 {% id="01-05-25" %}
-* **New [editor](/docs)**: Try beta
-* **Release**: fixes
-
-## December 2 2024
-* Earlier work
-</pre>"""
-        first, second = read_page(source, raw).items
-        self.assertEqual(first.title, "New editor · Release")
-        self.assertEqual(first.published, "2025-01-15")
-        self.assertNotEqual(first.story_id, second.story_id)
-        self.assertNotIn("documentation", first.summary)
-        revised = read_page(source, raw.replace(b"fixes", b"changes")).items[0]
-        self.assertEqual(first.key, revised.key)
-        self.assertNotEqual(first.fingerprint, revised.fingerprint)
-        with self.assertRaises(CollectionError):
-            read_page(source, b"<main>Missing listing</main>")
-        with self.assertRaises(CollectionError):
-            read_page(source, raw.replace(b"**Release**", b"****"))
 
     def test_signals_visible_and_expanded_reports_use_the_same_original(self):
         import json

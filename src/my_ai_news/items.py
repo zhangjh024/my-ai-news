@@ -1,6 +1,6 @@
 """Shared representation of a listing. Preserve original links for the reader."""
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, fields, replace
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from hashlib import sha256
@@ -14,22 +14,6 @@ from .http import CollectionError
 
 def clean(text: str | None) -> str:
     return " ".join((text or "").split())
-
-
-def card_hash(title: str, tags, summary: str, details: list[str]) -> str:
-    fields = [title, sorted(set(tags)), summary, details]
-    return sha256(json.dumps(fields, ensure_ascii=False).encode()).hexdigest()
-
-
-def prior_announcement_hash(fingerprint: str, payload: str) -> str:
-    # Old shared cards included the tab label. Only remove it if the entire
-    # old card can be reconstructed and verified from its stored paragraph.
-    old = json.loads(payload)
-    if old["tags"]:
-        title, summary = old["title"], old["summary"]
-        if card_hash(title, old["tags"], summary, [summary]) == fingerprint:
-            return card_hash(title, [], summary, [summary])
-    return fingerprint
 
 
 def date_text(text: str | None) -> str:
@@ -59,7 +43,7 @@ def canonical(url: str) -> str:
         key = unquote_plus(part.partition("=")[0]).lower()
         if not key.startswith("utm_") and key not in {"gclid", "fbclid", "mc_cid", "mc_eid"}:
             query.append(part)
-    # Many changelogs use fragments as the only way to distinguish versions.
+    # Dates on policy and system prompt pages have separate anchors.
     return urlunsplit((parts.scheme, parts.netloc.lower(), parts.path.rstrip("/") or "/",
                        "&".join(query), parts.fragment))
 
@@ -76,11 +60,11 @@ class Item:
     updated: str = ""
     content_hash: str = ""
     short_summary: str = ""
-    subsection: str = ""
-    other_headings: tuple[str, ...] = ()
-    page_hash: str = ""
-    # Temporary input for checking legacy hashes, never part of the stored record.
-    version_body: str = field(default="", compare=False, repr=False)
+
+    @classmethod
+    def from_record(cls, record: dict) -> "Item":
+        """Earlier databases include extra fields from discontinued listing types."""
+        return cls(**{f.name: record[f.name] for f in fields(cls) if f.name in record})
 
     @property
     def date_label(self) -> str:
@@ -96,13 +80,6 @@ class Item:
     def key(self) -> str:
         return "id:" + self.uid if self.uid else "url:" + self.link
 
-    @property
-    def story_id(self) -> str:
-        # A day without its own deep link still has to survive cross-feed deduplication.
-        if self.uid.startswith("day:"):
-            return f"{self.uid}|{self.link}"
-        return self.link
-
     def with_card_details(self, other: "Item") -> "Item":
         """Featured cards can omit the time, lead or secondary topics of the same article."""
         if self.title != other.title or self.link != other.link:
@@ -117,8 +94,6 @@ class Item:
 
     @property
     def fingerprint(self) -> str:
-        if self.page_hash:
-            return sha256(f"{self.content_hash}|{self.page_hash}".encode()).hexdigest()
         if self.content_hash:
             return self.content_hash
         # Date-only corrections and tag reordering should not generate news.
@@ -129,23 +104,7 @@ class Item:
         if self.fingerprint == fingerprint:
             return True
         old = json.loads(previous)
-        if self.version_body and old.get("published") and old.get("content_hash") == fingerprint:
-            # Older Muse Code records included the date paragraph. Compare the
-            # full text against that exact hash even if the date has since moved.
-            try:
-                stamp = datetime.fromisoformat(old["published"])
-            except ValueError:
-                return False
-            for month in (stamp.strftime("%B"), stamp.strftime("%b")):
-                legacy = f"{month} {stamp.day}, {stamp.year} {self.version_body}"
-                if sha256(legacy.encode()).hexdigest() == fingerprint:
-                    return True
         # On upgrade compare only fields actually available to the old reader.
-        if self.page_hash and not old.get("page_hash"):
-            return replace(self, page_hash="").matches(fingerprint, previous)
-        if self.page_hash and not old.get("content_hash"):
-            # A version first recovered from the archive may later enter the feed.
-            return self.page_hash == old["page_hash"]
         if self.content_hash and not old.get("content_hash"):
             summary = self.summary if old.get("summary") else ""
             return replace(self, content_hash="", summary=summary).matches(fingerprint, previous)
@@ -163,8 +122,6 @@ class Page:
     note: str = ""
     extra: tuple[Item, ...] = ()
     number: int | None = None
-    panels: dict[str, list[str]] | None = None
-    announcement_panels: dict[str, set[str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -207,12 +164,7 @@ def select(source: Source, entries: list[Item], note: str = "") -> Batch:
             unique[item.key] = prior.with_card_details(item)
         if prior is item or not item.uid:
             continue
-        if source.selectors and source.selectors.tabs:
-            if item.published != prior.published:
-                raise CollectionError("同一发布标识的日期不一致")
-            # Use a stable, actually listed card irrespective of tab order.
-            unique[item.key] = min(prior, item, key=lambda i: (i.tags, i.link))
-        elif prior.link != item.link:
+        if prior.link != item.link:
             raise CollectionError("同一批次中一个条目标识对应多个原文地址，没能核实是否重复")
     return Batch(list(unique.values()), len(entries), filtered,
                  len(entries) - filtered - len(unique), note)

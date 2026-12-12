@@ -12,7 +12,7 @@ from lxml import etree, html
 
 from .catalog import Source
 from .http import CollectionError
-from .items import Item, Page, canonical, card_hash, clean, date_text
+from .items import Item, Page, canonical, clean, date_text
 
 
 def _plain_text(value: str) -> str:
@@ -35,20 +35,6 @@ def _excerpt(value: str) -> str:
 
 def snippet(value: str) -> str:
     return _excerpt(_plain_text(value))
-
-
-def _section_day(source: Source, title: str, url: str) -> str:
-    # In this changelog Atom's updated timestamp is distinct from the section date.
-    months = ("January February March April May June July August September October "
-              "November December").split()
-    match = re.fullmatch(r"([A-Za-z]+) (\d{2}), (\d{4})", title)
-    if (not match or match[1] not in months or
-            url != source.url + "#" + title.replace(",", "").replace(" ", "_")):
-        raise CollectionError("日志标题与日期锚点不一致")
-    try:
-        return date(int(match[3]), months.index(match[1]) + 1, int(match[2])).isoformat()
-    except ValueError as exc:
-        raise CollectionError("日志标题日期无效") from exc
 
 
 def feed_page(source: Source, data: bytes, *,
@@ -75,14 +61,8 @@ def feed_page(source: Source, data: bytes, *,
         uid = field("guid") or field("id")
         if uid.startswith(("https://", "http://")):
             uid = ""  # Normalize tracking parameters on permalink IDs.
-        if source.identity == "version":
-            match = re.search(r"\b\d+\.\d+\.\d+(?:-[\w.-]+)?\b", title)
-            if not match:
-                raise CollectionError("版本号格式变化，无法确认条目标识")
-            uid = match.group()
         tags = tuple(filter(None, (clean(e.get("term") or e.text) for e in entry.findall("{*}category"))))
-        published = (_section_day(source, title, url) if source.dated_sections else
-                     date_text(field("pubDate") or field("published") or field("date")))
+        published = date_text(field("pubDate") or field("published") or field("date"))
         description = _plain_text(field("description") or field("summary"))
         summary = _excerpt(description)
         short = body = ""
@@ -101,63 +81,15 @@ def feed_page(source: Source, data: bytes, *,
                     short_summary=short)
         if source.track_details:
             if not summary or summary in title:
-                raise CollectionError("订阅条目缺少更新说明，未推进进度")
-            # Hash all visible release text but retain only the short excerpt.
+                raise CollectionError("订阅条目缺少可比对的正文，未推进进度")
+            # Hash the visible text but retain only the short excerpt.
             details = json.dumps([item.fingerprint, description, body], ensure_ascii=False)
             item = replace(item, content_hash=sha256(details.encode()).hexdigest())
         if inspect_entry:
             inspect_entry(item, description, body)
         items.append(item)
     nxt = root.find(".//{*}link[@rel='next']")
-    note = "按订阅所列小节日期记录，网页另有的小节未计入" if source.dated_sections else ""
-    return Page(items, nxt.get("href", "") if nxt is not None else "", note)
-
-
-def _version_sections(content) -> str:
-    """Count top-level changes, checking the totals declared by collapsed panels."""
-    labels = {"improvement": "改进", "improvements": "改进", "bug fix": "修复", "bug fixes": "修复"}
-    groups = []
-    for panel in content.xpath(".//details"):
-        headings = panel.xpath("./summary")
-        label = text(headings[0]) if len(headings) == 1 else ""
-        match = re.fullmatch(r"Show (\d+) (.+)", label)
-        rows = panel.xpath(".//ul[not(ancestor::li)]/li")
-        if not match or len(rows) != int(match[1]) or any(not text(row) for row in rows):
-            raise CollectionError("折叠区的变更说明与标注数量不符")
-        groups.append(f"{labels.get(match[2], match[2])} {len(rows)} 项")
-    if not groups:
-        return ""
-    total = len(content.xpath(".//ul[not(ancestor::li)]/li"))
-    return f"网页共 {total} 项，折叠区含" + "、".join(groups)
-
-
-def mintlify_versions(source: Source, data: bytes):
-    """Read the public changelog in order, only as far as the last checkpoint."""
-    document = html.fromstring(data.decode("utf-8"))
-    last = None
-    for row in document.xpath('//*[@id="content"]/*[contains(@class,"update-container")]'):
-        def part(name):
-            values = row.xpath('.//*[@data-component-part=$part]', part="update-" + name)
-            if len(values) != 1 or not (value := text(values[0])):
-                raise CollectionError("版本历史缺少唯一的版本、日期或正文")
-            return values[0], value
-
-        _, version = part("label")
-        if not re.fullmatch(r"\d+\.\d+\.\d+", version):
-            raise CollectionError("版本历史的版本号格式变化")
-        number = tuple(map(int, version.split(".")))
-        if last is not None and number >= last:
-            raise CollectionError("版本历史顺序异常或有重复")
-        last = number
-        anchor = version.replace(".", "-")
-        if row.get("id") != anchor or "#" + anchor not in row.xpath(".//a/@href"):
-            raise CollectionError("版本历史与页面锚点不对应")
-        _, stamp = part("description")
-        published = date.fromisoformat(listing_date(stamp)).isoformat()
-        content, body = part("content")
-        yield Item(version, urljoin(source.url, "#" + anchor), published,
-                   snippet(body), uid=version, subsection=_version_sections(content),
-                   page_hash=sha256(body.encode()).hexdigest())
+    return Page(items, nxt.get("href", "") if nxt is not None else "")
 
 
 def read_page(source: Source, data: bytes) -> Page:
@@ -167,10 +99,6 @@ def read_page(source: Source, data: bytes) -> Page:
         return _anthropic(source, data)
     if source.rule in ("html", "openai-signals", "cursor-blog", "anchored-log"):
         return _listing(source, data)
-    if source.rule == "daily":
-        return _daily(source, data)
-    if source.rule == "gemini-log":
-        return _gemini_log(source, data)
     if source.rule == "meta-research":
         return _meta_research(source, data)
     if source.rule == "meta-blog":
@@ -473,49 +401,6 @@ def _cursor_directory(source: Source, document, visible: list[Item], has_more: b
     return Page(visible, extra=archive)
 
 
-def _panels(document, tabs, rows, items) -> Page:
-    """Pair nested tab controls with their panels and the cards inside them."""
-    controls, labels = {}, {}
-    for tab in document.xpath(tabs):
-        panel = tab.get("aria-controls", "")
-        if not re.fullmatch(r"[\w-]+", panel) or panel in controls or not tab.get("id"):
-            raise CollectionError("产品分栏的按钮标识缺失或重复")
-        controls[panel] = tab.get("id")
-        labels[panel] = text(tab)
-    areas = document.xpath("//*[@role='tabpanel']")
-    if (not controls or len(controls) != len(areas) or len(set(controls.values())) != len(controls) or
-            {el.get("id"): el.get("aria-labelledby") for el in areas} != controls):
-        raise CollectionError("产品分栏和按钮无法一一对应")
-    if any(not row.get("id") for row in rows) or len({row.get("id") for row in rows}) != len(rows):
-        raise CollectionError("产品分栏中有缺失或重复的卡片锚点")
-    present, groups, announcements, annotated = set(), {}, {}, []
-    for row, item in zip(rows, items):
-        path = [el.get("id") for el in row.iterancestors() if el.get("role") == "tabpanel"]
-        if not path:
-            raise CollectionError("变更卡片不在产品分栏内")
-        present.update(path)
-        # A shared model announcement can be repeated in every product.
-        # Only product-specific versions can prove continuity of each list.
-        versions = groups.setdefault(path[0], [])
-        if item.uid:
-            if not labels[path[0]]:
-                raise CollectionError("模型公告所在的产品栏目缺少名称")
-            announcements.setdefault(item.key, set()).add(path[0])
-            item = replace(item, subsection=labels[path[0]])
-        else:
-            versions.append(item.key)
-            if len(path) > 1:
-                # The editor name is navigation context. Renaming a tab
-                # doesn't change the contents of its releases.
-                if not labels[path[0]]:
-                    raise CollectionError("产品子栏目缺少名称")
-                item = replace(item, subsection=labels[path[0]])
-        annotated.append(item)
-    if present != set(controls) or any(not keys or len(keys) != len(set(keys)) for keys in groups.values()):
-        raise CollectionError("产品分栏为空、缺少独立版本或有重复")
-    return Page(annotated, panels=groups, announcement_panels=announcements)
-
-
 def _listing(source: Source, data: bytes) -> Page:
     selectors = source.selectors
     document = html.fromstring(data.decode("utf-8"))
@@ -531,7 +416,6 @@ def _listing(source: Source, data: bytes) -> Page:
     items = []
     extra = []
     anchors = set()
-    shared = {}
     rows = document.xpath(selectors.rows)
     for row in rows:
         title = first(row, selectors.title)
@@ -545,24 +429,12 @@ def _listing(source: Source, data: bytes) -> Page:
         uid = first(row, selectors.uid)
         stamp = first(row, selectors.date)
         published = listing_date(stamp)
-        digest = version_body = ""
+        digest = ""
         summary = first(row, selectors.summary)
-        if selectors.details:
-            parts = [text(node) for node in row.xpath(selectors.details)]
-            if not summary or not parts or not all(parts):
-                raise CollectionError("更新卡片缺少摘要或变更明细")
-            if selectors.tabs and uid:
-                # A model announcement has one release ID across different
-                # products. Its text must agree before we combine listings.
-                content = title, summary, parts
-                if shared.setdefault(uid, content) != content:
-                    raise CollectionError("同一发布标识的标题或说明不一致")
-            digest = card_hash(title, () if selectors.tabs and uid else tags, summary, parts)
-        if source.rule == "anchored-log" or source.identity == "version":
+        if source.rule == "anchored-log":
             if not row.get("id") or link != "#" + row.get("id") or link in anchors:
                 raise CollectionError("更新小节锚点缺失、重复或与标题不一致")
             anchors.add(link)
-        if source.rule == "anchored-log":
             blocks = [title]
             # Some sites wrap just the heading in a span. Stop before
             # the next section or a new date, including wrapped headings.
@@ -577,39 +449,12 @@ def _listing(source: Source, data: bytes) -> Page:
             if len(blocks) == 1 or not summary:
                 raise CollectionError("更新小节缺少说明")
             digest = sha256("\n".join(blocks).encode()).hexdigest()
-        if source.identity == "version":
-            if not re.fullmatch(r"\d+\.\d+\.(?:\d+|x)", title):
-                raise CollectionError("版本标题格式变化，无法确认条目标识")
-            uid = title
-            blocks = []
-            for block in row.itersiblings():
-                if block.tag == row.tag:
-                    break
-                if isinstance(block.tag, str) and block.tag not in ("script", "style"):
-                    blocks.append(text(block))
-            # Only a standalone, valid date is metadata. An emphasized
-            # warning in the same position is part of the release notes.
-            if stamp:
-                try:
-                    date.fromisoformat(published)
-                except ValueError:
-                    published = ""
-                if published and blocks and blocks[0] == stamp:
-                    blocks.pop(0)
-            version_body = clean(" ".join(blocks))
-            if not version_body:
-                raise CollectionError("版本小节缺少内容")
-            digest = sha256(version_body.encode()).hexdigest()
-            if summary not in version_body:
-                summary = ""
         in_section = (source.browser_section
                       and next(row.iterancestors(source.browser_section), None) is not None)
         target = extra if in_section else items
         target.append(Item(selectors.prefix + title, urljoin(source.listing_url or source.url, link),
                            published, summary[:280], tags, uid, review=source.review_only,
-                           content_hash=digest, version_body=version_body))
-    if selectors.tabs:
-        return _panels(document, selectors.tabs, rows, items)
+                           content_hash=digest))
     next_url = first(document, selectors.next)
     number = None
     if selectors.current_page:
@@ -653,51 +498,6 @@ def _listing(source: Source, data: bytes) -> Page:
     return Page(items, next_url, note, tuple(extra), number)
 
 
-def _daily(source: Source, data: bytes) -> Page:
-    """Group by day only where the publisher provides no permanent section URLs."""
-    selectors = source.selectors
-    document = html.fromstring(data.decode("utf-8"))
-    days = {}
-    for row in document.xpath(selectors.rows):
-        raw = row.xpath(selectors.date)
-        value = clean(raw) if isinstance(raw, str) else text(raw[0])
-        day = date.fromisoformat(listing_date(value.replace(".", "-"))).isoformat()
-        headings = [text(el) for el in row.xpath(selectors.title)]
-        body = text(row).removeprefix(value).strip()
-        headings = [h for h in headings if h]
-        if not headings or not body:
-            raise CollectionError("日志缺少小节标题或内容")
-        days.setdefault(day, []).append((headings, body))
-    return _day_items(source, days)
-
-
-def _gemini_log(source: Source, data: bytes) -> Page:
-    """AI Studio publishes Markdown in a pre element, including a non-news preamble."""
-    document = html.fromstring(data.decode("utf-8"))
-    blocks = document.xpath("//pre")
-    if len(blocks) != 1:
-        raise CollectionError("找不到唯一的 Gemini API 更新日志")
-    days = {}
-    for section in re.split(r"^##\s+", blocks[0].text_content(), flags=re.M)[1:]:
-        heading, _, raw = section.partition("\n")
-        # The embedded id can disagree with the date shown to the reader.
-        label = heading.partition("{%")[0].strip()
-        day = date.fromisoformat(listing_date(label)).isoformat()
-        body = clean(raw)
-        if not body:
-            raise CollectionError("Gemini API 日志有空白小节")
-        titles = []
-        for part in re.split(r"^\*\s+", raw, flags=re.M):
-            line = clean(part)
-            if line:
-                title = line[2:].split("**", 1)[0] if line.startswith("**") else line.split(". ", 1)[0]
-                titles.append(_plain_markdown(title))
-        if not titles or not all(titles):
-            raise CollectionError("Gemini API 日志缺少可显示的标题")
-        days.setdefault(day, []).append((titles, body))
-    return _day_items(source, days, markdown=True)
-
-
 def _plain_markdown(value: str) -> str:
     value = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", value)
     return value.replace("**", "").replace("`", "").removeprefix("* ")
@@ -736,33 +536,3 @@ def prompt_dates(model: str, url: str, data: bytes) -> list[Item]:
     if not dates or len({d.url for d in dates}) != len(dates):
         raise CollectionError(f"{model} 没有可区分的日期小节")
     return sorted(dates, key=lambda d: d.published, reverse=True)
-
-
-def _headline(value: str) -> str:
-    if len(value) <= 160:
-        return value
-    return value[:157].rsplit(" ", 1)[0] + "…"
-
-
-def _day_items(source: Source, days: dict, *, markdown: bool = False) -> Page:
-    items = []
-    for day, blocks in days.items():
-        titles = [title for headings, _ in blocks for title in headings]
-        # Treat reordering as a no-op. Hash complete text, store only a short excerpt.
-        digest = sha256("\n".join(sorted(body for _, body in blocks)).encode()).hexdigest()
-        title = " · ".join(titles)
-        others = ()
-        if len(title) > 160 and len(titles) > 1:
-            # Retain a short heading per change even if the first alone
-            # fills the preview. The publisher still has one link per day.
-            title = titles[0]
-            others = tuple(_headline(t) for t in titles[1:])
-        summary = blocks[0][1] if others else " ".join(body for _, body in blocks)
-        if markdown:
-            summary = _plain_markdown(summary)
-        summary = summary.removeprefix(titles[0]).lstrip(" :")
-        if others:
-            summary = "" if summary.endswith(title) else summary.partition(titles[1])[0].rstrip()
-        items.append(Item(_headline(title), source.url, day, _excerpt(summary),
-                          uid="day:" + day, content_hash=digest, other_headings=others))
-    return Page(items, note="页面没有独立条目链接，按天合并，同日追加内容列为修订")

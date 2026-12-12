@@ -77,11 +77,12 @@ class TestState(TestCase):
             self.assertEqual(run(db, data).new, 0)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM changes").fetchone()[0], 2)
 
-    def test_same_version_with_conflicting_links_does_not_advance_the_checkpoint(self):
-        source = replace(SOURCE, identity="version")
+    def test_same_guid_with_conflicting_links_does_not_advance_the_checkpoint(self):
+        source = SOURCE
         base = feed("1.1.0", "1.0.0")
-        good = feed("1.2.0", "1.1.0", "1.0.0")
-        duplicate = feed("1.2.0", "1.2.0", "1.1.0", "1.0.0")
+        title, stable = b"<title>1.2.0", b"<guid>article</guid><title>1.2.0"
+        good = feed("1.2.0", "1.1.0", "1.0.0").replace(title, stable)
+        duplicate = feed("1.2.0", "1.2.0", "1.1.0", "1.0.0").replace(title, stable)
         with database(self.path) as db:
             run(db, base, source)
             broken = duplicate.replace(b"/1.2.0<", b"/1.2.0#other<", 1)
@@ -93,44 +94,6 @@ class TestState(TestCase):
             tracked = duplicate.replace(b"/1.2.0<", b"/1.2.0?utm_source=copy<", 1)
             result = run(db, tracked, source)
             self.assertEqual((result.status, result.new, result.revised), ("ok", 0, 0))
-
-    def test_folded_changes_upgrade_feed_only_history_and_detect_a_late_edit(self):
-        from datetime import datetime
-        from my_ai_news.report import render
-
-        old = replace(SOURCE, identity="version", track_details=True)
-        source = replace(old, version_archive="mintlify")
-        rss = b"""<rss><channel><item><title>1.0.1</title><link>/#1-0-1</link>
-            <pubDate>Sun, 01 Feb 2026 00:05:00 +0000</pubDate>
-            <description>Added a setting</description></item></channel></rss>"""
-        page = b"""<div id="content"><div class="update-container" id="1-0-1">
-            <a href="#1-0-1"></a><span data-component-part="update-label">1.0.1</span>
-            <div data-component-part="update-description">January 31, 2026</div>
-            <div data-component-part="update-content"><ul><li>Added a setting</li></ul>
-            <details><summary>Show 1 bug fix</summary><div><ul>
-            <li>Fixed one thing<ul><li>Details</li></ul></li></ul></div></details>
-            </div></div></div>"""
-        changed = page.replace(b"Details", b"Correction")
-        client = Mock()
-        with database(self.path) as db:
-            self.assertEqual(run(db, rss, old).status, "baseline")
-            for body, status, revisions in [
-                (page, "ok", 0),
-                (page.replace(b"Show 1", b"Show 2"), "error", 0),
-                (page.replace(b"#1-0-1", b"#1-0-2"), "error", 0),
-                (changed, "ok", 1),
-                (changed, "ok", 0),
-            ]:
-                client.get.side_effect = [rss, body]
-                result = update(db, source, client, NOW)
-                self.assertEqual((result.status, result.new, result.revised), (status, 0, revisions))
-            message = render(db, [source], datetime.fromisoformat(NOW))
-            self.assertIn("2026-02-01T00:05:00+00:00", message)
-            self.assertIn("网页标注 2026-01-31", message)
-            self.assertIn("网页共 2 项，折叠区含修复 1 项", message)
-            self.assertIn("网页版本说明有修改", message)
-            self.assertNotIn("Correction", db.execute("SELECT item FROM entries").fetchone()[0])
-            self.assertEqual(db.execute("SELECT count(*) FROM changes").fetchone()[0], 1)
 
     def test_partial_failure_keeps_checkpoint_and_other_source(self):
         with database(self.path) as db:
@@ -160,79 +123,6 @@ class TestState(TestCase):
             run(db, feed("a", "b"))
             caught_up = update(db, SOURCE, client, NOW)
             self.assertEqual((caught_up.new, caught_up.revised), (1, 1))
-
-    def test_new_feed_channel_only_baselines_unambiguous_history(self):
-        app = replace(SOURCE, rule="channels", feed="", channels={"App": "https://example.org/app"})
-        both = replace(app, channels={"CLI": "https://example.org/cli", **app.channels})
-
-        def dated(*names):
-            data = feed(*names)
-            for key in names:
-                stamp = {"old": "2025-12-01", "edge": "2026-01-31", "next": "2026-02-01"}.get(key)
-                if stamp:
-                    data = data.replace(f"<title>{key}</title>".encode(),
-                                        f"<title>{key}</title><date>{stamp}T00:00:00Z</date>".encode())
-            return data
-
-        cli = dated("next", "edge", "old", "unknown", "shared").replace(
-            b"<title>shared</title>", b"<title>shared</title><date>2025-11-01</date><guid>cli</guid>")
-        established = dated("shared", "a")
-        client = Mock()
-        client.get.side_effect = [dated("a"), cli, established, cli, established,
-                                  cli.replace(b">old<", b">revised<"), established]
-        with database(self.path) as db:
-            self.assertEqual(update(db, app, client, NOW).status, "baseline")
-            added = update(db, both, client, NOW)
-            self.assertEqual((added.status, added.new, added.revised), ("ok", 4, 0))
-            titles = {r[0] for r in db.execute("SELECT json_extract(item, '$.title') FROM changes")}
-            self.assertEqual(titles, {"next", "edge", "unknown", "shared"})
-            self.assertEqual(update(db, both, client, NOW).new, 0)
-            self.assertEqual(update(db, both, client, NOW).revised, 1)
-
-    def test_channel_catchup_keeps_history_and_counts_before_deduplication(self):
-        source = replace(SOURCE, rule="channels", feed="", channels={
-            "App": "https://example.org/app", "CLI": "https://example.org/cli",
-        })
-        for with_id in (True, False):
-            def page(*names):
-                data = feed(*names)
-                if with_id:
-                    for name in names:
-                        marker = f"<title>{name}</title>".encode()
-                        data = data.replace(marker, marker + f"<guid>{name}</guid>".encode())
-                return data
-
-            def more(*names):
-                return page(*names).replace(b"<channel>", b'<channel><link rel="next" href="/more"/>')
-
-            second = page("a", "b", "history")
-            client = Mock()
-            client.get.side_effect = [page("a", "b"), page("cli"), more("new", "a"), second, page("cli"),
-                                      more("new"), second.replace(b">history</title>", b">edited</title>"),
-                                      page("cli")]
-            with self.subTest(with_id=with_id), database(self.path / str(with_id)) as db:
-                update(db, source, client, NOW)
-                caught_up = update(db, source, client, NOW)
-                self.assertEqual((caught_up.count, caught_up.new), (5, 1))
-                self.assertEqual(db.execute("SELECT link FROM changes").fetchone()[0], "https://example.org/new")
-                totals = db.execute("SELECT scanned, duplicates, accepted FROM runs ORDER BY id DESC LIMIT 1")
-                self.assertEqual(tuple(totals.fetchone()), (6, 1, 5))
-                again = update(db, source, client, NOW)
-                self.assertEqual((again.new, again.revised), (0, 1))
-
-    def test_history_in_one_channel_cannot_hide_a_new_link_in_another(self):
-        source = replace(SOURCE, rule="channels", feed="", channels={
-            "App": "https://example.org/app", "CLI": "https://example.org/cli",
-        })
-        first = feed("a").replace(b"<channel>", b'<channel><link rel="next" href="/more"/>')
-        client = Mock()
-        client.get.side_effect = [feed("a", "b"), feed("cli"),
-                                  first, feed("b", "shared"), feed("shared", "cli")]
-        with database(self.path) as db:
-            update(db, source, client, NOW)
-            result = update(db, source, client, NOW)
-            self.assertEqual((result.count, result.new), (4, 1))
-            self.assertEqual(db.execute("SELECT link FROM changes").fetchone()[0], "https://example.org/shared")
 
     def test_improved_excerpts_do_not_report_an_old_version_as_edited(self):
         base = b"""<rss xmlns:c="urn:test"><channel><item>
@@ -351,26 +241,3 @@ class TestState(TestCase):
         with database(self.path):
             with self.assertRaises(OSError), database(self.path):
                 pass
-
-    def test_shared_changelog_url_retains_new_days_and_late_edits(self):
-        source = Source("log", "Lab", "Log", "https://example.org/releases", rule="daily",
-                        selectors=Selectors(rows="//section", title="h2", date="h1"))
-
-        def day(number, heading, body=""):
-            return f"<section><h1>May {number}, 2026</h1><h2>{heading}</h2><p>{body}</p></section>".encode()
-
-        original = day(1, "First", "a" * 600)
-        yesterday = day(2, "Yesterday")
-        with database(self.path) as db:
-            run(db, yesterday + original, source)
-            added = day(3, "New") + day(3, "Another")
-            result = run(db, added + yesterday + original, source)
-            self.assertEqual((result.new, result.revised), (1, 0))
-            flip = day(3, "Another") + day(3, "New")
-            self.assertEqual(run(db, flip + yesterday + original, source).revised, 0)
-            updated = flip + day(3, "Extra") + yesterday + day(1, "First", "a" * 601)
-            self.assertEqual(run(db, updated, source).revised, 2)
-            retitled = run(db, updated.replace(b"Yesterday", b"Edited heading"), source)
-            self.assertEqual((retitled.new, retitled.revised), (0, 1))
-            self.assertEqual(db.execute("SELECT count(*) FROM entries").fetchone()[0], 3)
-            self.assertEqual(run(db, day(33, "Bad date"), source).status, "error")

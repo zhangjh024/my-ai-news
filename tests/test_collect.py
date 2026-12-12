@@ -215,16 +215,3 @@ class TestContinuity(TestCase):
             client.get.return_value = data
             with self.assertRaises(CollectionError):
                 collect(SOURCE, client)
-
-    def test_one_product_cannot_mask_a_gap_in_another(self):
-        from dataclasses import replace
-        from test_state import feed
-        source = replace(SOURCE, rule="channels", channels={
-            "App": "https://example.org/a", "CLI": "https://example.org/b"
-        })
-        client = Mock()
-        client.get.side_effect = [feed("a"), feed("b"), feed("a"), feed("c")]
-        first = collect(source, client)
-        self.assertEqual([item.tags for item in first.batch.items], [("App",), ("CLI",)])
-        with self.assertRaisesRegex(CollectionError, "CLI 分栏失败"):
-            collect(source, client, first.anchors)

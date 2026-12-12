@@ -640,7 +640,6 @@ class TestCLI(TestCase):
         from urllib.error import HTTPError
         clock.now.return_value = datetime(2026, 3, 1, 8, tzinfo=timezone.utc)
         third = replace(OTHER, id="c", feed="https://different.example.org/news")
-        blocked = replace(SOURCE, rule="channels", feed="", channels={"First": SOURCE.feed})
         fetch = Mock(side_effect=[HTTPError(SOURCE.feed, 429, "stop", {}, BytesIO()),
                                   *(BytesIO(feed("a")) for _ in range(4))])
 
@@ -649,7 +648,7 @@ class TestCLI(TestCase):
             instance._open = fetch
             return instance
 
-        with patch("my_ai_news.catalog.load", return_value=[blocked, OTHER, third]), \
+        with patch("my_ai_news.catalog.load", return_value=[SOURCE, OTHER, third]), \
                 patch("my_ai_news.http.Client", side_effect=reader):
             self.assertEqual(self.call("collect", "--source", "a")[0], 1)
             archive = Path(self.directory) / "news.sqlite3"

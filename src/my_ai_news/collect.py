@@ -1,14 +1,14 @@
 """Bounded, same-origin pagination. Continuity is checked before filtering."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 
 from lxml import etree
 
 from .catalog import RETIRED_LOGS, Source, is_changelog
-from .http import Client, CollectionError, Restricted
+from .http import Client, CollectionError
 from .items import Batch, canonical, select
-from .readers import expanded_articles, mintlify_versions, prompt_dates, prompt_models, read_page
+from .readers import expanded_articles, prompt_dates, prompt_models, read_page
 
 
 @dataclass(frozen=True)
@@ -19,7 +19,6 @@ class Snapshot:
     baseline_keys: frozenset[str] = frozenset()
     partial: bool = False
     partial_tag_keys: frozenset[str] = frozenset()
-    new_section_keys: frozenset[str] = frozenset()
 
 
 def _older_keys(items, previous) -> frozenset[str]:
@@ -33,8 +32,6 @@ def collect(source: Source, client: Client, previous: tuple[str, ...] = (),
             *, max_pages: int = 5) -> Snapshot:
     if source.id in RETIRED_LOGS or is_changelog(source.name, source.url):
         raise CollectionError("官网不收更新日志和版本说明")
-    if source.channels:
-        return _channels(source, client, previous, max_pages)
     if source.rule == "prompts":
         try:
             return _prompts(source, client, previous)
@@ -73,8 +70,6 @@ def collect(source: Source, client: Client, previous: tuple[str, ...] = (),
             raise CollectionError("返回的页码与请求不符，未推进进度")
         if not page.items:
             raise CollectionError("未解析到任何条目，请核对页面结构")
-        if page.panels:
-            return _panel_snapshot(source, page, previous)
         if number == 1 and source.browser_section and client.browser is True and not page.extra:
             raise CollectionError("未能识别动态栏目里的文章，未推进进度")
         items.extend(page.items)
@@ -85,10 +80,6 @@ def collect(source: Source, client: Client, previous: tuple[str, ...] = (),
             # Keep the recent boundary, not the oldest items read during catch-up.
             anchors = tuple(dict.fromkeys(keys))[:12]
             extra = page.extra
-            if source.version_archive:
-                if max_pages < 2:
-                    raise CollectionError("需要同时核对版本页和订阅")
-                return _version_snapshot(source, client, previous, page.items, anchors)
         seen.update(keys)
         # An archive belongs to the main timeline. An independent dynamic
         # section must establish continuity separately from the pinned cards.
@@ -126,70 +117,6 @@ def collect(source: Source, client: Client, previous: tuple[str, ...] = (),
     raise CollectionError(f"读取 {max_pages} 页仍未接上上次记录，可能漏收")
 
 
-def _panel_snapshot(source, page, previous):
-    prior = {}
-    for key in previous:
-        if key.startswith("tab:"):
-            panel, _, version = key[4:].partition("|")
-            prior.setdefault(panel, set()).add(version)
-    if previous and not prior:
-        # Older databases only recorded the beginning of the first product.
-        if len(set(previous) & {item.key for item in page.items}) < min(2, len(previous)):
-            raise CollectionError("产品分栏与原列表重叠不足，可能漏收")
-    for panel, versions in prior.items():
-        if len(versions.intersection(page.panels.get(panel, []))) < min(2, len(versions)):
-            raise CollectionError(f"产品分栏 {panel} 缺失或未接上旧版本，可能漏收")
-    anchors = tuple(f"tab:{panel}|{key}" for panel, keys in page.panels.items() for key in keys[:12])
-    # A newly introduced product can bring its entire release history.
-    # Keep announcements also present in an established tab on its normal timeline.
-    introduced = set()
-    if prior:
-        for panel in page.panels.keys() - prior.keys():
-            introduced.update(page.panels[panel])
-        introduced.update(key for key, panels in page.announcement_panels.items() if panels.isdisjoint(prior))
-    # Choose the same representative link as before, then show all the
-    # product tabs where the publisher actually displayed the announcement.
-    locations = {}
-    for item in page.items:
-        if item.uid:
-            locations.setdefault(item.key, set()).add(item.subsection)
-    batch = select(source, page.items)
-    items = [replace(item, tags=(), subsection="出现栏目 · " + "、".join(sorted(locations[item.key])))
-             if item.uid else item for item in batch.items]
-    return Snapshot(replace(batch, items=items), anchors, 1, new_section_keys=frozenset(introduced))
-
-
-def _version_snapshot(source, client, previous, feed, anchors):
-    # The feed carries timestamps but omits collapsed improvements and fixes.
-    history = mintlify_versions(source, client.get(source.url))
-    items = []
-    seen = set()
-    try:
-        for index, item in enumerate(history):
-            if index < len(feed):
-                entry = feed[index]
-                if (item.key, item.link) != (entry.key, entry.link):
-                    raise CollectionError("版本历史开头与订阅不一致，未推进进度")
-                notes = [item.subsection] if item.subsection else []
-                if item.published != entry.published[:10]:
-                    notes.append(f"网页标注 {item.published}")
-                items.append(replace(entry, page_hash=item.page_hash, subsection="，".join(notes)))
-            elif item.key not in previous:
-                items.append(item)
-            if item.key in previous:
-                seen.add(item.key)
-            if index + 1 >= len(feed) and len(seen) >= min(2, len(previous)):
-                note = ""
-                if index >= len(feed):
-                    note = "已从官网版本历史接上旧记录"
-                    if len(items) > len(feed):
-                        note += f"，补入 {len(items) - len(feed)} 个版本，补录日期按网页标注"
-                return Snapshot(select(source, items, note), anchors, 2)
-    except (ValueError, etree.LxmlError) as exc:
-        raise CollectionError("版本历史的日期或页面结构异常") from exc
-    raise CollectionError("版本历史未能接上上次记录，可能漏收")
-
-
 def _catch_up(source, client, previous, first_page, anchors, max_pages):
     data = client.get(source.url, until_ids=tuple(k.removeprefix("id:") for k in previous),
                       max_pages=max_pages)
@@ -208,49 +135,6 @@ def _catch_up(source, client, previous, first_page, anchors, max_pages):
     batch = select(source, first_page + older, "首屏不足，已通过公开页面展开并接上旧记录")
     return Snapshot(batch, anchors, pages, _older_keys(expanded, previous),
                     partial_tag_keys=frozenset(item.key for item in older))
-
-
-def _channels(source, client, previous, max_pages):
-    """A busy product must not hide a gap in another product's list."""
-    anchors, items = [], []
-    history, current = set(), set()
-    existing_links = set()
-    introduced = set()
-    pages = scanned = filtered = 0
-    for name, feed in source.channels.items():
-        prefix = name + "|"
-        prior = tuple(k[len(prefix):] for k in previous if k.startswith(prefix))
-        part = replace(source, rule="feed", channels=None, feed=feed)
-        try:
-            result = collect(part, client, prior, max_pages=max_pages)
-        except CollectionError as exc:
-            message = f"{name} 分栏失败，未推进这组进度。{exc}"
-            if isinstance(exc, Restricted):
-                raise Restricted(message, host=exc.host) from exc
-            raise CollectionError(message) from exc
-        anchors.extend(prefix + k for k in result.anchors)
-        for item in result.batch.items:
-            tagged = replace(item, tags=(name, *item.tags), uid=prefix + item.uid if item.uid else "")
-            items.append(tagged)
-            # IDs are scoped to the product. A URL without an ID can also
-            # appear as a current update in a different product.
-            keys = history if item.key in result.baseline_keys else current
-            keys.add(tagged.key)
-            if prior:
-                existing_links.add(tagged.story_id)
-            elif previous:
-                introduced.add(tagged.key)
-        scanned += result.batch.scanned
-        filtered += result.batch.filtered
-        pages += result.pages
-    items.sort(key=lambda i: i.published, reverse=True)
-    batch = select(source, items)
-    filtered += batch.filtered
-    batch = replace(batch, scanned=scanned, filtered=filtered,
-                    duplicates=scanned - filtered - len(batch.items))
-    exclusive = frozenset(item.key for item in batch.items
-                          if item.key in introduced and item.story_id not in existing_links)
-    return Snapshot(batch, tuple(anchors), pages, frozenset(history - current), new_section_keys=exclusive)
 
 
 def _prompts(source, client, previous):

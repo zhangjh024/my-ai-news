@@ -141,31 +141,20 @@ def _story(item: dict, labels: list[str], source: Source | None, previous: dict 
     url = source.reader_url(item["url"]) if source else item["url"]
     link = quote(url, safe=":/#?&=%+,;@~-._")
     when = item["published"] or ("更新于 " + item["updated"] if item.get("updated") else "日期未知")
-    meta = " · ".join(filter(None, [*labels, when, item.get("subsection"), *item["tags"]]))
+    meta = " · ".join(filter(None, [*labels, when, *item["tags"]]))
     lines = [f"- [{_safe(item['title'])}]({link})", f"  - {_safe(meta)}"]
     if item.get("reverted"):
         lines.append("  - 本期曾有改动，采集到的内容已恢复到本期首次修订前的版本。")
     elif previous and previous["title"] != item["title"]:
         lines.append(f"  - 原标题为「{_safe(previous['title'])}」")
-    if (previous and previous.get("page_hash") and item.get("page_hash")
-            and previous["page_hash"] != item["page_hash"] and previous["summary"] == item["summary"]):
-        lines.append("  - 摘录未变，网页版本说明有修改，请展开原文核对。")
-    elif (previous and (item["summary"] or item.get("other_headings")) and
+    if (previous and item["summary"] and
             previous.get("content_hash") and item.get("content_hash") and
             previous["content_hash"] != item["content_hash"] and
             previous["summary"] == item["summary"] and previous["title"] == item["title"] and
-            previous.get("other_headings", []) == item.get("other_headings", []) and
             sorted(previous["tags"]) == sorted(item["tags"])):
         lines.append("  - 摘录未变，完整内容有修改，请打开原文核对。")
     if item["summary"] and item["summary"] != item["title"]:
-        excerpt = _safe(item["summary"])
-        if source and source.dated_sections:
-            feed = quote(source.feed, safe=":/#?&=%+,;@~-._")
-            excerpt = f"[订阅摘录]({feed}) · {excerpt}"
-        lines.append("  - " + excerpt)
-    if others := item.get("other_headings"):
-        lines.append(f"  - 同日还有 {len(others)} 项")
-        lines.extend("    - " + _safe(heading) for heading in others)
+        lines.append(f"  - {_safe(item['summary'])}")
     return lines
 
 
@@ -360,7 +349,7 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *,
         initial, _ = events[row["source"], row["key"]]
         previous = initial["previous"] if first["previous"] else None
         old = json.loads(previous) if previous else None
-        if old and initial["run"] != row["run"] and Item(**old).fingerprint == row["fingerprint"]:
+        if old and initial["run"] != row["run"] and Item.from_record(old).fingerprint == row["fingerprint"]:
             item["reverted"] = True
         groups[first["kind"]].append((row["source"], item, bylines, old))
 
