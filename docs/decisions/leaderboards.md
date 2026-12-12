@@ -33,7 +33,15 @@
 - **Hot**：[页面](https://www.skills.sh/hot)简介写明把最近一小时与昨天同一小时作比较。初始页面读取 174 个未折叠条目，带加号的数值依次持平或下降。第 17 名两列为 18 和 +16，第 18 名为 39 和 +15。只看前一列会把这两行顺序排反。
 - **边界**：[官方说明](https://www.skills.sh/docs)提到统计依据是命令行工具的匿名安装数据。此处只核对页面指标和本次已显示的名次，未核实折叠项或真实安装行为。
 
+## 2026-12-12 同一个榜单出现空表和共用链接
+
+- **复查**：再读 [Terminal-Bench 首页](https://www.tbench.ai/)，这次直接请求得到两张只有占位行的表。未登录的 Chrome 加载后显示 4.1 版和 59 行成绩。逐一比较名次、各列文字、模型和 agent 的链接，与前一次直接请求取得的 59 行完全一致。两张空表不能当成项目全部下榜。
+- **重名和共用地址**：按完整模型栏与 agent 栏配对有 59 组，按模型链接与 agent 链接配对只有 58 组。第 19 名 Muse Ember 1.1 和第 32 名 Muse Ember 都用 Muse Code，推理设置都为 xhigh，指向同一[模型页](https://dev.meta.ai/models/muse-ember)和同一[工具文档](https://dev.meta.ai/docs/muse-code)。模型页当前标题是 Muse Ember 1.1。
+- **日期**：两行的 Release Date 分别是 2026-12-07 和 2026-11-09，与 [1.1 版公告](https://dev.meta.ai/resources/blog/build-with-muse-ember-1-1)和[早期版本公告](https://dev.meta.ai/resources/blog/build-with-muse-ember)的日期相符。没能核实首次上榜时间，不能按这列日期判断今日新上榜。
+
 ## 待定
+
+- **Terminal-Bench 怎么判新增**：可按榜上的发布日期，或比较同一版榜单两次实际观察到的完整模型名、推理设置和 agent。建议比较实值表，空表或榜单换版时不判上下榜，模型地址仅供回查。
 
 - 对只标网站的 skill，可以先按完整详情地址保留，也可在核实仓库后才计入项目数。建议榜单保留详情地址，同 GitHub 对照时只合并有明确仓库依据的项。同一网站也有多个不同的 skill。
 
