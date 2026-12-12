@@ -936,7 +936,15 @@
 - **回放**：用实际卡片模拟落后 0 到 19 篇，共 20 种情况。落后 19 篇时在第 2 页只接上 1 个旧链接，翻到第 3 页后才确认连续。每次新增的链接都与预期相同，重跑只读首页且不重复新增。
 - **边界**：保留按不同旧链接确认重叠的做法。增加负例，末页里只重复同一篇旧文章仍报可能漏收。没能核实这批页面之外有无遗漏。
 
+## 2026-12-12 Google 开发者博客按标签筛选会漏掉什么
+
+- **怎么试的**：只在本地给列表前 20 篇加上 AI、Gemini 标签白名单，保留 14 篇，另 6 篇逐一打开核对。当前配置没有启用这个白名单。
+- **漏掉的内容**：Cloud 下有 [AX 的 agent 工作负载](https://developers.googleblog.com/run-ai-agents-on-kubernetes-with-ax/)、[TensorFlow 2.22 的发布文章](https://developers.googleblog.com/whats-new-in-tensorflow-222/)、[连接 Cloud Run 上的 MCP 服务](https://developers.googleblog.com/how-to-securely-connect-internal-cloud-run-mcp-servers-to-gemini-enterprise/)和 [Gemini Enterprise 的身份管理](https://developers.googleblog.com/how-to-handle-user-connector-and-agent-auth-in-gemini-enterprise-with-a-custom-ui/)。Mobile 下有 [Google AI Edge Gallery 的端侧决策](https://developers.googleblog.com/on-device-structured-decisions-in-google-ai-edge-gallery/)。这些文章都与 AI 有关，其中也有操作指南。
+- **噪音**：Pay 下的 [PayerMax 文章](https://developers.googleblog.com/how-payermax-lifted-checkout-conversion-by-63-and-payment-success-rate-by-38-with-the-dynamic-google-pay-button/)重点是结账转化和支付成功率，属于客户案例。只根据这篇还不能判断整个 Pay 栏目。
+
 ## 待定
+
+- Google 开发者博客可以沿用全栏目、只收 AI 和 Gemini，或保留全栏目并单列疑似客户案例复核。建议选最后一种。抽查时白名单会漏掉 5 篇与 AI 相关的文章，不能把标签外的内容一概排除。
 
 - **Google Cloud 的开发者实践文章怎么筛**：可维持排除、取消排除，或只把含明确发布用语的条目列入复核。建议先单列复核。Looker 插件的正式发布夹在实践文章中，直接取消排除也会带回教程。仅验证过本次样本，暂不把关键词命中算作新增。
 
