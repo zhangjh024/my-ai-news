@@ -34,6 +34,11 @@
 - [站点统计](https://forum.cursor.com/about)里近 7 天有 420 个主题。[公开分类数据](https://forum.cursor.com/categories.json)的顶层分类按周相加为 278，其中 Support 为 197。页面说明这里也收设置和使用问题，分类合计也和站点统计对不上，没能核实故障报告占比。
 - [公告订阅](https://forum.cursor.com/c/announcements/11.rss)里 25 个不同链接均能在[公告区首页](https://forum.cursor.com/c/announcements/11)找到，分类一一相符。其中 Announcements 有 12 条，Release Discussions 有 13 条。
 
+## 2026-12-12 核对 OpenAI 社区的主题数和公告时间
+
+- [社区首页](https://community.openai.com/)可以直接读取。[站点统计](https://community.openai.com/about)近 7 天有 1426 个主题、10476 篇发言。[分类数据](https://community.openai.com/categories.json)中 ChatGPT 的周主题数为 1138，顶层分类合计 1236。分类与全站的统计范围是否一致没能核实，清单不据此推算全站占比。
+- 首页的公告区指向官网清单已接入的[同一页面](https://community.openai.com/c/announcements/6)。页面最后一列是 Activity。抽查首条，这列显示 2026-12-12，[公告订阅](https://community.openai.com/c/announcements/6.rss)的发布时间按 UTC 为 2026-12-11。活动时间不能直接当作新主题发布时间。
+
 ## 待定
 
 - 论坛公告可以全收，也可区分正式公告和发布讨论。建议按网页分类区分，后者只作社区线索。两类都出现在同一订阅里，单按订阅地址无法区分。
