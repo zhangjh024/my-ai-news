@@ -428,6 +428,26 @@ class TestCLI(TestCase):
         self.client.get.assert_not_called()
 
     @patch("my_ai_news.__main__.datetime")
+    def test_rollback_rechecks_a_future_success_once_and_keeps_earlier_results(self, clock):
+        clock.now.return_value = datetime(2026, 3, 1, 8, 10, tzinfo=timezone.utc)
+        self.client.get.return_value = feed("known")
+        self.assertEqual(self.call("collect", "--source", OTHER.id)[0], 0)
+        clock.now.return_value = datetime(2026, 3, 2, 8, 10, tzinfo=timezone.utc)
+        self.assertEqual(self.call("collect")[0], 0)
+        clock.now.return_value = datetime(2026, 3, 1, 8, 20, tzinfo=timezone.utc)
+        self.assertIn("核对时钟", self.call("report")[1])
+        self.assertIn("待采集 1 个", self.call("run", "--dry-run")[1])
+        self.assertEqual(self.client.get.call_count, 3)
+        self.client.get.return_value = feed("new", "known")
+        self.assertIn("本轮 1 个来源", self.call("run")[1])
+        self.assertEqual(self.client.get.call_args.args[0], SOURCE.feed)
+        self.assertIn("本轮 0 个来源", self.call("run")[1])
+        self.assertEqual(self.client.get.call_count, 4)
+        saved = self.call("report", "--saved", "2026-03-01")[1]
+        self.assertIn("[new]", saved)
+        self.assertIn("核对时钟", saved)
+
+    @patch("my_ai_news.__main__.datetime")
     def test_dry_run_predicts_due_sources_failures_and_report_recovery(self, clock):
         clock.now.return_value = datetime(2026, 3, 1, 11, 10, tzinfo=timezone.utc)
         args = ("--hour", "5", "--interval", "6")

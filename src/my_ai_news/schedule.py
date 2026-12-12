@@ -23,14 +23,19 @@ def due(db: sqlite3.Connection | None, sources: list[Source], now: datetime,
     if db is None:
         return sources, now.hour >= hour, {}
     start = slot_start(now, hour, interval)
-    # A completed error consumes its slot, but stays visible until recovery.
+    # After a clock correction, a future success cannot stand in for today's
+    # check. Keep earlier results in this slot and never discard a restriction.
     # An interrupted attempt has no result and can be resumed.
     recent = {row["source"]: row for row in db.execute("""
         SELECT source, status, note FROM runs
-        WHERE id IN (SELECT max(id) FROM runs GROUP BY source)
+        WHERE id IN (
+            SELECT max(id) FROM runs
+            WHERE status NOT IN ('baseline','ok') OR julianday(observed) <= julianday(?)
+            GROUP BY source
+        )
           AND julianday(observed) >= julianday(?)
           AND status != 'running' AND note != '上次采集中断'
-    """, (start.isoformat(),))}
+    """, (now.astimezone(timezone.utc).isoformat(), start.isoformat()))}
     failures = {s.id: recent[s.id]["note"] for s in sources
                 if s.id in recent and recent[s.id]["status"] in ("error", "partial")}
     reported = db.execute("SELECT 1 FROM reports WHERE day=?", (now.date().isoformat(),)).fetchone()
@@ -53,6 +58,14 @@ def preview(db: sqlite3.Connection | None, directory: Path, sources: list[Source
              f"本时段从 {start:%Y-%m-%d %H:%M %z} 开始，间隔 {interval} 小时，每天 {hour:02d}:00 出报。"]
     if db is None:
         lines.append("尚无采集库，首次成功时只建基线。")
+    else:
+        future = {r[0] for r in db.execute("""
+            SELECT source FROM runs WHERE id IN (SELECT max(id) FROM runs GROUP BY source)
+            AND julianday(observed) > julianday(?)
+        """, (now.astimezone(timezone.utc).isoformat(),))}
+        affected = [s.id for s in sources if s.id in future]
+        if affected:
+            lines.append("最近记录的时间在未来，请核对时钟。未来的成功记录不算本时段已查 · " + "、".join(affected))
     lines.append(f"已接入 {len(sources)} 个，本时段成功 {completed} 个，失败或部分失败 {len(failures)} 个，"
                  f"尚未完成 {len(unfinished)} 个，待采集 {len(todo)} 个。")
     if todo:

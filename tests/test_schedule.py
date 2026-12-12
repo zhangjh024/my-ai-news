@@ -7,7 +7,7 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from my_ai_news.report import save
-from my_ai_news.schedule import due, slot_start
+from my_ai_news.schedule import due, preview, slot_start
 from my_ai_news.state import database, update
 from test_state import SOURCE, OTHER, feed
 
@@ -35,6 +35,31 @@ class TestSchedule(TestCase):
     def test_late_night_slot_begins_previous_day(self):
         midnight = MORNING.replace(hour=0)
         self.assertEqual(slot_start(midnight, 8, 6), midnight - timedelta(hours=4))
+
+    def test_future_success_is_not_proof_of_a_check_but_an_earlier_one_still_counts(self):
+        with TemporaryDirectory() as tmp, database(Path(tmp)) as db:
+            sources = [SOURCE, OTHER]
+            client = Mock()
+            client.get.return_value = feed("same")
+            future = (MORNING + timedelta(seconds=1)).astimezone(timezone.utc)
+            update(db, OTHER, client, MORNING.isoformat())
+            for s in sources:
+                update(db, s, client, future.isoformat())
+            self.assertEqual(due(db, sources, MORNING, 8, 6), ([SOURCE], True, {}))
+            plan = preview(db, Path(tmp), sources, MORNING, 8, 6)
+            self.assertIn("本时段成功 1 个", plan)
+            self.assertIn("核对时钟", plan)
+            self.assertEqual(due(db, sources, MORNING + timedelta(seconds=1), 8, 6), ([], True, {}))
+            self.assertNotIn("核对时钟", preview(db, Path(tmp), sources, future, 8, 6))
+
+    def test_rolling_clock_back_does_not_retry_a_restricted_source(self):
+        from my_ai_news.http import Restricted
+        with TemporaryDirectory() as tmp, database(Path(tmp)) as db:
+            later = MORNING + timedelta(minutes=1)
+            client = Mock()
+            client.get.side_effect = Restricted("需要验证")
+            update(db, SOURCE, client, later.isoformat())
+            self.assertEqual(due(db, [SOURCE], MORNING, 8, 6), ([], True, {SOURCE.id: "需要验证"}))
 
     def test_latest_interruption_supersedes_an_earlier_completed_check(self):
         with TemporaryDirectory() as tmp:

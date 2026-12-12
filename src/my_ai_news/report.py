@@ -286,6 +286,7 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *, edit
     running = [r for r in latest.values() if r["status"] == "running"]
     stale = [labels.get(sid, sid) for sid, r in latest.items()
              if r["status"] in ("baseline", "ok") and _elapsed(now, r["observed"]) > timedelta(days=1)]
+    future = [labels.get(sid, sid) for sid, r in latest.items() if _elapsed(now, r["observed"]) < timedelta(0)]
     gaps = _collection_gaps(db, current, after)
     checked = len(latest) - len(failures) - len(running)
     pending = [s.label + (f"（{s.deferred}）" if s.deferred else "") for s in sources if not s.rule]
@@ -347,7 +348,7 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *, edit
         lines.extend(["", "**本期只有部分页面可核实，仍可能漏收。**"])
     elif not checked:
         lines.extend(["", "**本期没有成功采集的来源，无法判断是否有更新。**"])
-    if failures or notes or missed or recovered or running or stale or gaps or partial or inactive or empty:
+    if failures or notes or missed or recovered or running or stale or future or gaps or partial or inactive or empty:
         lines.extend(["", "## 覆盖提醒", ""])
         for r in empty:
             lines.append(f"- {_safe(labels[r['source']])} · 本次解析的 {r['scanned']} 条全部被筛掉，请核对分类")
@@ -356,6 +357,8 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *, edit
             lines.append("- 已停用来源不计入本期覆盖，先前采到的变更仍保留 · " + _safe(names))
         if stale:
             lines.append("- 超过 24 小时未成功采集 · " + _safe("、".join(stale)))
+        if future:
+            lines.append("- 采集时间在未来，请核对时钟 · " + _safe("、".join(future)))
         if gaps:
             names = "、".join(labels.get(sid, sid) for sid in sorted(gaps))
             lines.append("- 两次成功采集间隔超过 24 小时，短列表可能漏收 · " + _safe(names))
