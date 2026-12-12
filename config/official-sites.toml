@@ -159,7 +159,7 @@ feed = "https://claude.com/changelog/rss.xml"
 company = "Anthropic"
 name = "Changelog"
 url = "https://claude.com/changelog"
-notes = "Claude 应用的更新记录。2026-12-12 核对时，官方订阅未覆盖页面首条更新"
+notes = "Claude 应用的更新记录。2026-12-12 复查时，订阅已补上先前缺少的首条公告。网页和订阅各取前 50 条，只有 47 条原文相同，发布日期也有差异"
 [source.selectors]
 rows = "//article[@data-post]"
 title = ".//h2/a"
