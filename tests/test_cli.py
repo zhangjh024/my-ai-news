@@ -206,6 +206,28 @@ class TestCLI(TestCase):
         self.assertEqual(self.call("report"), before)
         self.assertEqual(db.read_bytes(), content)
 
+    def test_discussions_ignore_retired_sources_and_mixed_feed_release_notes(self):
+        from my_ai_news.state import database
+        from test_discussions import DAY, result, story
+        args = ("discussions", "--date", str(DAY))
+        self.client.get.return_value = feed("old")
+        self.assertEqual(self.call("collect")[0], 0)
+        with database(Path(self.directory)) as db, db:
+            db.execute("UPDATE entries SET source='claude-code' WHERE source=?", (OTHER.id,))
+        self.client.get.return_value = result(story(1))
+        code, body, _ = self.call(*args)
+        self.assertEqual(code, 0)
+        self.assertIn("Lab · News", body)
+        self.assertNotIn("claude-code", body)
+        with database(Path(self.directory)) as db, db:
+            db.execute("UPDATE entries SET item=json_set(item, '$.title', 'Release Notes') "
+                       "WHERE source=?", (SOURCE.id,))
+        self.client.get.reset_mock()
+        code, _, error = self.call(*args)
+        self.assertEqual(code, 1)
+        self.assertIn("没有官网条目", error)
+        self.client.get.assert_not_called()
+
     def test_repository_discussions_join_dated_snapshots_without_registering_news(self):
         from my_ai_news.state import database
         from test_discussions import DAY, result, story

@@ -37,7 +37,7 @@ def run_collection(entries, args, parser):
                 archive = repository_evidence(db)
                 if not archive:
                     raise CollectionError("本地没有可供核对的 GitHub 或论文榜仓库")
-            elif not db.execute("SELECT 1 FROM entries LIMIT 1").fetchone():
+            elif not db.execute("SELECT 1 FROM entries WHERE eligible_news(source,item) LIMIT 1").fetchone():
                 raise CollectionError("本地没有官网条目可供核对")
         posts = lookup(Client(), day)
         observed = datetime.now(timezone.utc)

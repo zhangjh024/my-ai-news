@@ -445,8 +445,10 @@ def render_discussions(db: sqlite3.Connection, sources: list[Source], day: date,
         if not post.link:
             continue
         if post.link not in groups:
-            rows = db.execute("SELECT source, item FROM entries WHERE link=? ORDER BY source",
-                              (post.link,)).fetchall()
+            rows = db.execute("""
+                SELECT source, item FROM entries
+                WHERE link=? AND eligible_news(source,item) ORDER BY source
+            """, (post.link,)).fetchall()
             if not rows:
                 continue
             groups[post.link] = rows, []
