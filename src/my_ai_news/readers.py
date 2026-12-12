@@ -109,6 +109,24 @@ def _feed(source: Source, data: bytes) -> Page:
     return Page(items, nxt.get("href", "") if nxt is not None else "", note)
 
 
+def _version_sections(content) -> str:
+    """Count top-level changes, checking the totals declared by collapsed panels."""
+    labels = {"improvement": "改进", "improvements": "改进", "bug fix": "修复", "bug fixes": "修复"}
+    groups = []
+    for panel in content.xpath(".//details"):
+        headings = panel.xpath("./summary")
+        label = text(headings[0]) if len(headings) == 1 else ""
+        match = re.fullmatch(r"Show (\d+) (.+)", label)
+        rows = panel.xpath(".//ul[not(ancestor::li)]/li")
+        if not match or len(rows) != int(match[1]) or any(not text(row) for row in rows):
+            raise CollectionError("折叠区的变更说明与标注数量不符")
+        groups.append(f"{labels.get(match[2], match[2])} {len(rows)} 项")
+    if not groups:
+        return ""
+    total = len(content.xpath(".//ul[not(ancestor::li)]/li"))
+    return f"网页共 {total} 项，折叠区含" + "、".join(groups)
+
+
 def mintlify_versions(source: Source, data: bytes):
     """Read the public changelog in order, only as far as the last checkpoint."""
     document = html.fromstring(data.decode("utf-8"))
@@ -118,9 +136,9 @@ def mintlify_versions(source: Source, data: bytes):
             values = row.xpath('.//*[@data-component-part=$part]', part="update-" + name)
             if len(values) != 1 or not (value := text(values[0])):
                 raise CollectionError("版本历史缺少唯一的版本、日期或正文")
-            return value
+            return values[0], value
 
-        version = part("label")
+        _, version = part("label")
         if not re.fullmatch(r"\d+\.\d+\.\d+", version):
             raise CollectionError("版本历史的版本号格式变化")
         number = tuple(map(int, version.split(".")))
@@ -130,9 +148,12 @@ def mintlify_versions(source: Source, data: bytes):
         anchor = version.replace(".", "-")
         if row.get("id") != anchor or "#" + anchor not in row.xpath(".//a/@href"):
             raise CollectionError("版本历史与页面锚点不对应")
-        published = date.fromisoformat(listing_date(part("description"))).isoformat()
+        _, stamp = part("description")
+        published = date.fromisoformat(listing_date(stamp)).isoformat()
+        content, body = part("content")
         yield Item(version, urljoin(source.url, "#" + anchor), published,
-                   snippet(part("content")), uid=version)
+                   snippet(body), uid=version, subsection=_version_sections(content),
+                   page_hash=sha256(body.encode()).hexdigest())
 
 
 def read_page(source: Source, data: bytes) -> Page:

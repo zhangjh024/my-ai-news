@@ -145,7 +145,10 @@ def _story(item: dict, labels: list[str], source: Source | None, previous: dict 
     lines = [f"- [{_safe(item['title'])}]({link})", f"  - {_safe(meta)}"]
     if previous and previous["title"] != item["title"]:
         lines.append(f"  - 原标题为「{_safe(previous['title'])}」")
-    if (previous and (item["summary"] or item.get("other_headings")) and
+    if (previous and previous.get("page_hash") and item.get("page_hash")
+            and previous["page_hash"] != item["page_hash"] and previous["summary"] == item["summary"]):
+        lines.append("  - 摘录未变，网页版本说明有修改，请展开原文核对。")
+    elif (previous and (item["summary"] or item.get("other_headings")) and
             previous.get("content_hash") and item.get("content_hash") and
             previous["content_hash"] != item["content_hash"] and
             previous["summary"] == item["summary"] and previous["title"] == item["title"] and

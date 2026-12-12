@@ -63,6 +63,44 @@ class TestState(TestCase):
             result = run(db, tracked, source)
             self.assertEqual((result.status, result.new, result.revised), ("ok", 0, 0))
 
+    def test_folded_changes_upgrade_feed_only_history_and_detect_a_late_edit(self):
+        from datetime import datetime
+        from my_ai_news.report import render
+
+        old = replace(SOURCE, identity="version", track_details=True)
+        source = replace(old, version_archive="mintlify")
+        rss = b"""<rss><channel><item><title>1.0.1</title><link>/#1-0-1</link>
+            <pubDate>Sun, 01 Feb 2026 00:05:00 +0000</pubDate>
+            <description>Added a setting</description></item></channel></rss>"""
+        page = b"""<div id="content"><div class="update-container" id="1-0-1">
+            <a href="#1-0-1"></a><span data-component-part="update-label">1.0.1</span>
+            <div data-component-part="update-description">January 31, 2026</div>
+            <div data-component-part="update-content"><ul><li>Added a setting</li></ul>
+            <details><summary>Show 1 bug fix</summary><div><ul>
+            <li>Fixed one thing<ul><li>Details</li></ul></li></ul></div></details>
+            </div></div></div>"""
+        changed = page.replace(b"Details", b"Correction")
+        client = Mock()
+        with database(self.path) as db:
+            self.assertEqual(run(db, rss, old).status, "baseline")
+            for body, status, revisions in [
+                (page, "ok", 0),
+                (page.replace(b"Show 1", b"Show 2"), "error", 0),
+                (page.replace(b"#1-0-1", b"#1-0-2"), "error", 0),
+                (changed, "ok", 1),
+                (changed, "ok", 0),
+            ]:
+                client.get.side_effect = [rss, body]
+                result = update(db, source, client, NOW)
+                self.assertEqual((result.status, result.new, result.revised), (status, 0, revisions))
+            message = render(db, [source], datetime.fromisoformat(NOW))
+            self.assertIn("2026-02-01T00:05:00+00:00", message)
+            self.assertIn("网页标注 2026-01-31", message)
+            self.assertIn("网页共 2 项，折叠区含修复 1 项", message)
+            self.assertIn("网页版本说明有修改", message)
+            self.assertNotIn("Correction", db.execute("SELECT item FROM entries").fetchone()[0])
+            self.assertEqual(db.execute("SELECT count(*) FROM changes").fetchone()[0], 1)
+
     def test_partial_failure_keeps_checkpoint_and_other_source(self):
         with database(self.path) as db:
             run(db, feed("x", "y"))

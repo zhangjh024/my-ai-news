@@ -144,7 +144,7 @@ class TestContinuity(TestCase):
         feed = releases(8, 7)
         page = archive(8, 7, 5, 4, 3, 2, 1)
         client = Mock()
-        client.get.side_effect = [feed, page, feed]
+        client.get.side_effect = [feed, page, feed, page]
         recovered = collect(source, client, prior)
         self.assertEqual(recovered.pages, 2)
         self.assertEqual([i.uid for i in recovered.batch.items], ["1.0.8", "1.0.7", "1.0.5", "1.0.4"])
@@ -153,8 +153,8 @@ class TestContinuity(TestCase):
         self.assertEqual(item.url, source.url + "#1-0-5")
         self.assertEqual(recovered.anchors, ("id:1.0.8", "id:1.0.7"))
         client.get.assert_called_with(source.url)
-        self.assertEqual(collect(source, client, recovered.anchors).pages, 1)
-        self.assertEqual(client.get.call_count, 3)
+        self.assertEqual(collect(source, client, recovered.anchors).pages, 2)
+        self.assertEqual(client.get.call_count, 4)
         client.get.side_effect = [feed, page]
         between = collect(source, client, ("id:1.0.5", "id:1.0.3"))
         self.assertEqual([i.uid for i in between.batch.items], ["1.0.8", "1.0.7", "1.0.4"])

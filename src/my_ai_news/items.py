@@ -62,6 +62,7 @@ class Item:
     short_summary: str = ""
     subsection: str = ""
     other_headings: tuple[str, ...] = ()
+    page_hash: str = ""
 
     @property
     def date_label(self) -> str:
@@ -86,6 +87,8 @@ class Item:
 
     @property
     def fingerprint(self) -> str:
+        if self.page_hash:
+            return sha256(f"{self.content_hash}|{self.page_hash}".encode()).hexdigest()
         if self.content_hash:
             return self.content_hash
         # Date-only corrections and tag reordering should not generate news.
@@ -97,6 +100,11 @@ class Item:
             return True
         old = json.loads(previous)
         # On upgrade compare only fields actually available to the old reader.
+        if self.page_hash and not old.get("page_hash"):
+            return replace(self, page_hash="").matches(fingerprint, previous)
+        if self.page_hash and not old.get("content_hash"):
+            # A version first recovered from the archive may later enter the feed.
+            return self.page_hash == old["page_hash"]
         if self.content_hash and not old.get("content_hash"):
             summary = self.summary if old.get("summary") else ""
             return replace(self, content_hash="", summary=summary).matches(fingerprint, previous)

@@ -79,6 +79,10 @@ def collect(source: Source, client: Client, previous: tuple[str, ...] = (),
             # Keep the recent boundary, not the oldest items read during catch-up.
             anchors = tuple(dict.fromkeys(keys))[:12]
             extra = page.extra
+            if source.version_archive:
+                if max_pages < 2:
+                    raise CollectionError("需要同时核对版本页和订阅")
+                return _version_snapshot(source, client, previous, page.items, anchors)
         seen.update(keys)
         # An archive belongs to the main timeline. An independent dynamic
         # section must establish continuity separately from the pinned cards.
@@ -108,8 +112,6 @@ def collect(source: Source, client: Client, previous: tuple[str, ...] = (),
             batch = select(source, items, "；".join(dict.fromkeys(notes)))
             return Snapshot(batch, anchors + extra_prior, number, initial)
         if not page.next_url:
-            if source.version_archive and number == 1 and max_pages > 1:
-                return _version_gap(source, client, previous, page.items, anchors)
             if (source.rule == "anthropic" and page.note and client.browser is True
                     and number == 1 and max_pages > 1):
                 return _catch_up(source, client, previous, page.items, anchors, max_pages)
@@ -135,25 +137,32 @@ def _panel_snapshot(source, page, previous):
     return Snapshot(select(source, page.items), anchors, 1)
 
 
-def _version_gap(source, client, previous, feed, anchors):
-    # A site update between the two requests must not silently skip versions.
+def _version_snapshot(source, client, previous, feed, anchors):
+    # The feed carries timestamps but omits collapsed improvements and fixes.
     history = mintlify_versions(source, client.get(source.url))
-    missing = []
+    items = []
     seen = set()
     try:
         for index, item in enumerate(history):
             if index < len(feed):
-                if (item.key, item.link) != (feed[index].key, feed[index].link):
+                entry = feed[index]
+                if (item.key, item.link) != (entry.key, entry.link):
                     raise CollectionError("版本历史开头与订阅不一致，未推进进度")
+                notes = [item.subsection] if item.subsection else []
+                if item.published != entry.published[:10]:
+                    notes.append(f"网页标注 {item.published}")
+                items.append(replace(entry, page_hash=item.page_hash, subsection="，".join(notes)))
             elif item.key not in previous:
-                missing.append(item)
+                items.append(item)
             if item.key in previous:
                 seen.add(item.key)
-                if len(seen) >= min(2, len(previous)):
+            if index + 1 >= len(feed) and len(seen) >= min(2, len(previous)):
+                note = ""
+                if index >= len(feed):
                     note = "已从官网版本历史接上旧记录"
-                    if missing:
-                        note += f"，补入 {len(missing)} 个版本，补录日期按网页标注"
-                    return Snapshot(select(source, feed + missing, note), anchors, 2)
+                    if len(items) > len(feed):
+                        note += f"，补入 {len(items) - len(feed)} 个版本，补录日期按网页标注"
+                return Snapshot(select(source, items, note), anchors, 2)
     except (ValueError, etree.LxmlError) as exc:
         raise CollectionError("版本历史的日期或页面结构异常") from exc
     raise CollectionError("版本历史未能接上上次记录，可能漏收")
