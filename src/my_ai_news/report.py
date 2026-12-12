@@ -439,6 +439,20 @@ def _recover(db: sqlite3.Connection, directory: Path, only: str | None = None) -
                 db.execute("DELETE FROM report_drafts WHERE day=?", (day,))
 
 
+def saved_copy(db: sqlite3.Connection, day: date) -> str | None:
+    """Read the original, even if the user has since edited the local file."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='report_copies'").fetchone():
+        return None
+    row = db.execute("SELECT markdown FROM report_copies JOIN reports USING(day) WHERE day=?",
+                     (day.isoformat(),)).fetchone()
+    return row[0] if row else None
+
+
+def file_differs(db: sqlite3.Connection, directory: Path, day: date) -> bool:
+    copy = saved_copy(db, day)
+    return copy is not None and not _matches(directory / report_path(day), copy)
+
+
 def restore(db: sqlite3.Connection, directory: Path, day: date) -> Path:
     """Recover only the original edition, never rerender against today's state."""
     key = day.isoformat()
@@ -447,10 +461,10 @@ def restore(db: sqlite3.Connection, directory: Path, day: date) -> Path:
         raise ValueError(f"没有这一天的出报记录：{key}")
     path = directory / report_path(day)
     if not path.is_file():
-        copy = db.execute("SELECT markdown FROM report_copies WHERE day=?", (key,)).fetchone()
-        if not copy:
+        copy = saved_copy(db, day)
+        if copy is None:
             raise OSError(f"日报文件丢失，旧记录没有保存副本：{key}")
-        _publish(path, copy[0])
+        _publish(path, copy)
     return path
 
 

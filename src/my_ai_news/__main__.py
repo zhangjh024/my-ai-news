@@ -10,11 +10,17 @@ from .http import CollectionError
 
 def run_collection(entries, args, parser):
     from .http import Client
-    from .report import published_on, render, report_path, restore, save, status
+    from .report import file_differs, published_on, render, report_path, restore, save, saved_copy, status
     from .schedule import due
     from .state import DEFAULT_DIR, database, read_database, update
 
     directory = args.data_dir or DEFAULT_DIR
+
+    def verify_report(db, day):
+        if file_differs(db, directory, day):
+            print(f"{day} 日报文件与出报副本不一致，原文件已保留。"
+                  f"使用相同数据目录执行 ./news report --saved {day} 可查看原版。", file=sys.stderr)
+
     if args.command == "discussions":
         from .discussions import lookup, render_discussions, render_repositories, repository_evidence
         now = datetime.now(timezone.utc)
@@ -70,14 +76,21 @@ def run_collection(entries, args, parser):
         connection = database if writing else read_database
         with connection(directory) as db:
             now = datetime.now().astimezone()
-            if args.published_on:
+            if args.saved:
+                body = saved_copy(db, args.saved)
+                if body is None:
+                    raise ValueError(f"没有这一天的日报副本：{args.saved}")
+                print(body, end="")
+            elif args.published_on:
                 print(published_on(db, entries, args.published_on), end="")
             elif args.restore:
                 print(restore(db, directory, args.restore))
+                verify_report(db, args.restore)
             elif args.save:
                 if not db.execute("SELECT 1 FROM runs LIMIT 1").fetchone():
                     parser.error("尚无采集记录，先运行 ./news collect")
                 print(save(db, entries, directory, now))
+                verify_report(db, now.date())
             else:
                 print(render(db, entries, now), end="")
         return 0
@@ -117,6 +130,8 @@ def run_collection(entries, args, parser):
                 print(f"  {item.date_label}  {item.title}  {source.reader_url(item.url)}", flush=True)
         if write_report:
             print(save(db, entries, directory, datetime.now().astimezone(), scheduled=started))
+        if args.command == "run" and started.hour >= args.hour:
+            verify_report(db, started.date())
     return int(failed)
 
 
@@ -169,6 +184,8 @@ def main() -> int:
     report.add_argument("--data-dir", type=Path, help="与采集命令使用同一个目录")
     mode = report.add_mutually_exclusive_group()
     mode.add_argument("--save", action="store_true", help="保存并登记当天日报，同一天只出一次")
+    mode.add_argument("--saved", type=date.fromisoformat, metavar="YYYY-MM-DD",
+                      help="只读查看指定日期出报时保存的原始副本")
     mode.add_argument("--restore", type=date.fromisoformat, metavar="YYYY-MM-DD",
                       help="从本机采集库补回丢失的日报文件，不覆盖已有文件")
     mode.add_argument("--published-on", type=date.fromisoformat, metavar="YYYY-MM-DD",
@@ -181,7 +198,7 @@ def main() -> int:
             print(check(Client(), args.account), end="")
             return 0
         independent = (args.command in ("trending", "github-search", "papers")
-                       or (args.command == "report" and args.restore)
+                       or (args.command == "report" and (args.restore or args.saved))
                        or (args.command == "discussions" and args.repositories))
         entries = [] if independent else catalog.load()
         if args.command in ("collect", "report", "run", "status", "trending", "github-search", "papers",

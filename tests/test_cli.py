@@ -252,7 +252,7 @@ class TestCLI(TestCase):
 
     def test_report_queries_cannot_create_an_empty_archive(self):
         path = Path(self.directory) / "unknown"
-        for args in [(), ("--published-on", "2026-01-02")]:
+        for args in [(), ("--published-on", "2026-01-02"), ("--saved", "2026-01-02")]:
             code, _, err = self.call("report", "--data-dir", str(path), *args)
             self.assertEqual(code, 1)
             self.assertIn("没有采集库", err)
@@ -388,6 +388,36 @@ class TestCLI(TestCase):
         self.assertEqual(Path(second[1].splitlines()[-1]).read_text().count("[later]"), 1)
         self.assertEqual(self.client.get.call_count, 6)
         self.assertNotIn("[later]", self.call("report")[1])
+
+    @patch("my_ai_news.__main__.datetime")
+    def test_read_original_digest_without_replacing_edits_or_changing_progress(self, clock):
+        clock.now.return_value = datetime(2026, 3, 1, 8, tzinfo=timezone.utc)
+        self.client.get.side_effect = [feed("base"), feed("other"), feed("later", "base")]
+        _, out, err = self.call("run")
+        self.assertEqual(err, "")
+        path = Path(out.splitlines()[-1])
+        first = path.read_text()
+        self.call("collect", "--source", SOURCE.id)
+        day = "2026-03-01"
+        path.write_text("my notes")
+        for cmd in [("run",), ("report", "--save"), ("report", "--restore", day)]:
+            code, _, err = self.call(*cmd)
+            self.assertEqual(code, 0)
+            self.assertIn("--saved " + day, err)
+            self.assertEqual(path.read_text(), "my notes")
+        db = Path(self.directory) / "news.sqlite3"
+        before = db.read_bytes()
+        with patch("my_ai_news.catalog.load", side_effect=ValueError("broken config")):
+            self.assertEqual(self.call("report", "--saved", day), (0, first, ""))
+        self.assertEqual(path.read_text(), "my notes")
+        path.unlink()
+        self.assertEqual(self.call("report", "--saved", day), (0, first, ""))
+        self.assertFalse(path.exists())
+        self.assertEqual(self.call("report", "--saved", "2026-02-28")[0], 1)
+        self.assertEqual(self.call("report", "--saved", day, "--save")[0], 2)
+        self.assertEqual(db.read_bytes(), before)
+        self.assertIn("[later]", self.call("report")[1])
+        self.assertEqual(self.client.get.call_count, 3)
 
     @patch("my_ai_news.__main__.datetime")
     def test_restoring_a_missing_digest_never_consumes_later_entries(self, clock):
