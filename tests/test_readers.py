@@ -102,3 +102,12 @@ class TestPublicLists(TestCase):
                     if key != "prefix" and expr:
                         with self.subTest(source=s.id, key=key):
                             etree.XPath(expr)
+
+    def test_cards_do_not_imply_a_dynamic_listing_was_read(self):
+        from my_ai_news.catalog import load
+        source = next(s for s in load() if s.id == "google-innovation")
+        page = read_page(source, b"""<main><uni-flex-card headline="Test" cta-url="/story"
+                    data-ga4-analytics-lead-click='{"publish_date":"2026-01-02|12:00"}'>
+                    </uni-flex-card><uni-latest-news-feed></uni-latest-news-feed></main>""")
+        self.assertIn("动态加载", page.note)
+        self.assertEqual(page.items[0].published, "2026-01-02")

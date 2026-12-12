@@ -124,6 +124,11 @@
 - [Google Research 论文库](https://research.google/pubs/)两次打开首屏，15 个原文链接和顺序都相同。这次没复现旧记录中的乱序，不能证明长期排序稳定。年份筛选器仍显示 2026 年 698 篇，首屏已有标为 2027 年、注明待刊的论文。
 - **处理**：按原文链接去重，首次出现的论文单列待核对。期刊年份不能说明哪天发布，直接报新会混入旧论文和预告。[会议列表](https://research.google/conferences-and-events/)有 15 个不同活动链接，举办时间和地点留作说明。两页的翻页按钮都没有可直接跟随的页面地址，日报提示覆盖限制。
 
+## 2026-12-12 Google 两个博客入口有重合
+
+- [Innovation & AI](https://blog.google/innovation-and-ai/) 页面直接提供 10 张带链接的文章卡片，最新日期为 2026-12-10。另有动态加载的 All the Latest 区块，本次没能核实该区块的完整内容，程序在日报里提示。
+- 将卡片链接和 [AI 栏目订阅](https://blog.google/innovation-and-ai/technology/ai/rss/) 的 20 条比对，发现[同一篇文章](https://blog.google/innovation-and-ai/infrastructure-and-cloud/global-network/american-farm-bureau-federation-partnership/)，打开原文核对了日期。更正清单中“和上面那个不重合”的备注，保留两个入口，按原文去重。
+
 ## 待定
 
 - 是否安装系统定时任务、采用本机通知或其他送达方式。建议先看本地日报，确认内容和漏收提示有用后再开通知。

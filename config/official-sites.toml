@@ -228,6 +228,15 @@ company = "Google"
 name = "Google 博客 · Innovation & AI（主发布渠道）"
 url = "https://blog.google/innovation-and-ai/"
 notes = "汇总 AI 板块的各个栏目：Google DeepMind、Google Research、Google Labs、Gemini models、Gemini app、Gemini Notebook、Developer tools、Safety & Security、Health、Google Cloud 等。板块的 RSS 不全（缺模型发布），以页面为准。Quantum computing 栏目不属于 AI，可以排除"
+rule = "html"
+exclude = ["Quantum computing"]
+[source.selectors]
+rows = "//main//uni-flex-card[@headline]"
+title = "@headline"
+href = "@cta-url"
+date = "@data-ga4-analytics-lead-click"
+summary = "@body-text"
+tags = "@category-tag"
 
 [[source]]
 id = "google-ai"
@@ -236,7 +245,7 @@ company = "Google"
 name = "Google 博客 · AI 栏目"
 url = "https://blog.google/innovation-and-ai/technology/ai/"
 feed = "https://blog.google/innovation-and-ai/technology/ai/rss/"
-notes = "收 Search、Maps、Android 等产品栏目里带 AI 标签的文章，和上面那个不重合"
+notes = "收 Search、Maps、Android 等产品栏目里带 AI 标签的文章，和 Innovation & AI 有部分重合"
 
 [[source]]
 id = "deepmind-news"

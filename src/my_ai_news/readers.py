@@ -127,6 +127,9 @@ _MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
 
 
 def listing_date(value: str) -> str:
+    if value.startswith("{"):
+        # Google Blog cards expose the publication date as JSON metadata.
+        return json.loads(value).get("publish_date", "").partition("|")[0]
     european = re.fullmatch(r"(\d{1,2}) ([a-zA-Z]{3,}) (\d{4})", value)
     if european:
         value = f"{european[2]} {european[1]}, {european[3]}"
@@ -165,6 +168,8 @@ def _listing(source: Source, data: bytes) -> Page:
     has_more = any(text(b).casefold() in {"load more", "see more", "view more"} for b in buttons)
     has_more = has_more or bool(document.xpath('//nav[@aria-label="pagination"]//a'))
     note = "页面有更多内容，当前只核对首屏" if has_more and not next_url else ""
+    if document.xpath("//uni-latest-news-feed[not(*)]"):
+        note = "已检查网页卡片，未覆盖动态加载的最新消息"
     if source.review_only:
         note = "；".join(filter(None, (note, "无法确认发布时间，首次出现的条目只列为待核对")))
     return Page(items, next_url, note)
