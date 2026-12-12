@@ -97,7 +97,15 @@
 - Ryo Lu 个人页触发验证或登录提示，已停。另从官网试跑库找到 [Cursor 设计模式文章](https://cursor.com/blog/design-mode)和[早期团队介绍](https://cursor.com/blog/team)，两处都能确认他和 Cursor 的关系。没能核实更名后的职务与当前账号。
 - **合计**：把二级清单的 23 个账号与本次打开的个人页、机构页上的实际链接逐一对照。忽略大小写，只有路径直接对应账号或关注按钮明确带有该账号才计入。11 个一致，另有 2 个仅有媒体记录，余下 10 个没能核实账号入口。没访问 X，不能据此推断是否活跃。
 
+## 2026-12-12 核对 AI 教育和论文账号
+
+- [Andrej Karpathy 的个人页](https://karpathy.ai/)给出 @karpathy，也说明他参与创立 OpenAI、制作 AI 教学视频。X 简介现状没能核实，清单改为记录可确认的工作。[吴恩达的个人页](https://www.andrewng.org/)给出 @AndrewYNg，说明他创办 DeepLearning.AI、共同创办 Coursera。
+- [swyx 的介绍](https://swyx.io/about)给出 @swyx，列有 Latent Space、AI Engineer 和 Cognition。他另有[加入 Cognition 的说明](https://swyx.io/cognition)。清单补上该任职关系，没有改级别。
+- [AK 的个人页](https://huggingface.co/akhaliq)给出 @_akhaliq，并链接到他整理的 [Daily Papers](https://huggingface.co/collections/akhaliq/daily-papers)。能确认他整理过论文，没能核实他的所有 X 发帖都属于转述。以上都只读公开资料，没有访问 X 或 Twitter。
+
 ## 待定
+
+- **兼有媒体与产品团队身份时怎么分级**：例如 swyx 可以按 Cognition 团队成员转到二级，也可先保留三级，等可核对具体发帖后再决定。建议先保留三级。任职关系已确认，是否经常发布自己团队的一手消息还没能核实。
 
 - Grok 照新说明跑，搜索能不能按赞数筛。做不到的话，全站搜索要不要改用浏览器加小号，见 [how-to-collect-x.md](../sources/x/how-to-collect-x.md) 第 4 节。
 - 转发数要不要包括引用转发。

@@ -60,9 +60,9 @@
 
 | 名称 | 地址 | 备注 |
 |---|---|---|
-| Andrej Karpathy | https://x.com/karpathy | 简介是空的 |
-| swyx | https://x.com/swyx | Latent Space 播客、AI Engineer 大会 |
-| 吴恩达 | https://x.com/AndrewYNg | Coursera 联合创始人 |
+| Andrej Karpathy | https://x.com/karpathy | 做 AI 教学视频，OpenAI 创始成员 |
+| swyx | https://x.com/swyx | Latent Space 播客、AI Engineer 大会，也在 Cognition 工作 |
+| 吴恩达 | https://x.com/AndrewYNg | DeepLearning.AI 创办人、Coursera 联合创始人 |
 | AK | https://x.com/_akhaliq | AI 论文速览，都是转述，没有一手消息 |
 | Rowan Cheung | https://x.com/rowancheung | AI 日报 The Rundown 创始人 |
 | Peter Yang | https://x.com/petergyang | AI 教程和访谈 |
