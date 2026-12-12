@@ -586,7 +586,7 @@ channels = { Grok = "https://grok.com/product/grok/changelog/rss.xml", Bot = "ht
 company = "xAI"
 name = "Grok Release notes"
 url = "https://grok.com/product/changelog"
-notes = "Grok、Grok Bot、Grok Build、Grok API 的版本更新，条目带产品标签，页面只显示最近 24 条。Grok Build 几乎每天发小版本，多是细节改动。总页没有 RSS，分产品页有：/product/grok/changelog/rss.xml，bot、build、api 同理"
+notes = "Grok、Grok Bot、Grok Build、Grok API 的版本更新，条目带产品标签，页面只显示最近 24 条。2026-11-12 至 2026-12-11（UTC）共 30 天，Grok Build 有 16 天发布更新，合计 22 条，多是细节改动。总页没有 RSS，分产品页有：/product/grok/changelog/rss.xml，bot、build、api 同理"
 
 [[source]]
 id = "grok-api"

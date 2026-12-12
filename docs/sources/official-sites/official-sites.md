@@ -79,7 +79,7 @@
 |---|---|---|---|
 | SpaceXSI News（主发布渠道） | https://spacexsi.com/news | 直接请求 | xAI 现在叫 SpaceX Super Intelligence，旧地址 x.ai/news 跳到这里。Grok 模型发布和公司新闻，分类：Product、Company、API |
 | Grok News（主发布渠道） | https://grok.com/news | 直接请求 | Grok 各产品的发布：Grok、Grok Bot、Grok Build、Voice、Image & Video、API，可按产品筛选。有一部分是公司内部用 Grok Bot 的案例 |
-| Grok Release notes | https://grok.com/product/changelog | 直接请求 | Grok、Grok Bot、Grok Build、Grok API 的版本更新，条目带产品标签，页面只显示最近 24 条。Grok Build 几乎每天发小版本，多是细节改动。总页没有 RSS，分产品页有：/product/grok/changelog/rss.xml，bot、build、api 同理 |
+| Grok Release notes | https://grok.com/product/changelog | 直接请求 | Grok、Grok Bot、Grok Build、Grok API 的版本更新，条目带产品标签，页面只显示最近 24 条。2026-11-12 至 2026-12-11（UTC）共 30 天，Grok Build 有 16 天发布更新，合计 22 条，多是细节改动。总页没有 RSS，分产品页有：/product/grok/changelog/rss.xml，bot、build、api 同理 |
 | Grok API Release notes | https://docs.grok.com/developers/release-notes | 直接请求 | API 的新模型、新功能和下线通知，按月记录。docs.x.ai 已跳到 docs.grok.com |
 | Cursor Blog | https://cursor.com/blog | 直接请求 | 价值主要在研究和工程文章，产品文章和 Cursor Changelog 多有重复。去掉 Customers 分类（客户案例）。Cursor 被 SpaceX 收购，11-30 改名 Grok Build，之后的发布多发在 Grok News |
 | Cursor Changelog | https://cursor.com/changelog | 直接请求 | 原 Cursor 编辑器（现在的 Grok Build 桌面端）的功能更新 |
