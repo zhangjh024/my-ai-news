@@ -8,7 +8,7 @@ from lxml import etree
 from .catalog import Source
 from .http import Client, CollectionError
 from .items import Batch, canonical, select
-from .readers import prompt_dates, prompt_models, read_page
+from .readers import expanded_articles, prompt_dates, prompt_models, read_page
 
 
 @dataclass(frozen=True)
@@ -83,9 +83,31 @@ def collect(source: Source, client: Client, previous: tuple[str, ...] = (),
             batch = select(source, items, "；".join(dict.fromkeys(notes)))
             return Snapshot(batch, anchors + extra_prior, number, initial)
         if not page.next_url:
+            if (source.rule == "anthropic" and page.note and client.browser is True
+                    and number == 1 and max_pages > 1):
+                return _catch_up(source, client, previous, page.items, anchors, max_pages)
             raise CollectionError("与上次成功列表重叠不足，未找到可继续的下一页，可能漏收")
         url = urljoin(url, page.next_url)
     raise CollectionError(f"读取 {max_pages} 页仍未接上上次记录，可能漏收")
+
+
+def _catch_up(source, client, previous, first_page, anchors, max_pages):
+    data = client.get(source.url, until_ids=tuple(k.removeprefix("id:") for k in previous),
+                      max_pages=max_pages)
+    try:
+        expanded = expanded_articles(source, data)
+    except (ValueError, etree.LxmlError) as exc:
+        raise CollectionError("无法读取浏览器展开的文章") from exc
+    links = {item.key: item.link for item in expanded}
+    if any(links.get(item.key) != item.link for item in first_page):
+        raise CollectionError("展开后与首次读取的文章标识或链接不符")
+    if len(set(previous).intersection(links)) < min(2, len(previous)):
+        raise CollectionError("展开后仍未接上上次记录，可能漏收")
+    known = {item.key for item in first_page}
+    older = [item for item in expanded if item.key not in known]
+    pages = 1 + (len(older) + len(first_page) - 1) // len(first_page)
+    batch = select(source, first_page + older, "首屏不足，已通过公开页面展开并接上旧记录")
+    return Snapshot(batch, anchors, pages)
 
 
 def _channels(source, client, previous, max_pages):

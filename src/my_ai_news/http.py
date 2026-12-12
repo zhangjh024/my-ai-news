@@ -54,14 +54,15 @@ class Client:
         self.pause = pause
         self.browser = browser
 
-    def get(self, url: str, *, section: str = "") -> bytes:
+    def get(self, url: str, *, section: str = "", until_ids: tuple[str, ...] = (),
+            max_pages: int = 1) -> bytes:
         host = urlsplit(url).hostname or ""
         if host in self._blocked:
             raise Restricted("同域名本轮已遇到访问限制，跳过")
         try:
-            if section and self.browser:
+            if self.browser and (section or until_ids):
                 _check_url(url, host)
-                return _render(url, host, section, self.timeout)
+                return _render(url, host, section, self.timeout, until_ids, max_pages)
             return self._fetch(url, host)
         except Restricted:
             self._blocked.add(host)
@@ -115,7 +116,8 @@ class Client:
             time.sleep(1)
 
 
-def _render(url: str, host: str, section: str, timeout: float) -> bytes:
+def _render(url: str, host: str, section: str, timeout: float,
+            until_ids: tuple[str, ...], max_pages: int) -> bytes:
     """Use a fresh Chrome context. A blocked visit is never retried by another client."""
     try:
         from playwright.sync_api import Error, sync_playwright
@@ -149,10 +151,24 @@ def _render(url: str, host: str, section: str, timeout: float) -> bytes:
                 page = browser.new_page(accept_downloads=False, service_workers="block")
                 page.set_default_timeout(timeout * 1000)
                 page.route("**/*", readonly)
-                response = page.goto(url, wait_until="domcontentloaded")
+                response = page.goto(url, wait_until="load" if until_ids else "domcontentloaded")
                 if not response or not response.ok:
                     raise Restricted("浏览器未能打开公开页面，已停止")
                 check(page)
+                if until_ids:
+                    rows = page.locator("main [data-listing-row]")
+                    more = page.get_by_role("button", name="See more", exact=True)
+                    for _ in range(1, max_pages):
+                        if more.count() != 1 or not more.is_visible():
+                            break
+                        before = rows.count()
+                        more.click()
+                        rows.nth(before).wait_for(state="attached")
+                        check(page)
+                        seen = rows.evaluate_all("nodes => nodes.map(node => node.dataset.listingRow)")
+                        if len(set(until_ids).intersection(seen)) >= min(2, len(until_ids)):
+                            break
+                    return check(page)
                 feed = page.locator(section)
                 feed.scroll_into_view_if_needed()
                 feed.locator("article a[href]").first.wait_for(state="attached")

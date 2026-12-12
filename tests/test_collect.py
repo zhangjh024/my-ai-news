@@ -85,6 +85,26 @@ class TestContinuity(TestCase):
         self.assertEqual(result.batch.duplicates, 1)
         client.get.assert_called_with("https://example.org/news?page=2")
 
+    def test_expand_only_when_public_first_page_cannot_reach_checkpoint(self):
+        def article(key):
+            return f"""<li data-listing-row="{key}"><a class="example_title-link"
+                       href="/news/{key}">Article {key}</a><time>Jan 2, 2026</time></li>"""
+
+        client = Mock(browser=True)
+        initial = listing("pin", "new", more=True)
+        html = "".join(article(i) for i in ["pin", "new", "old", "older"])
+        client.get.side_effect = [initial, html.encode()]
+        result = collect(SOURCE, client, ("id:pin", "id:old"), max_pages=2)
+        self.assertEqual((result.pages, result.anchors), (2, ("id:pin", "id:new")))
+        self.assertEqual([i.uid for i in result.batch.items], ["pin", "new", "old", "older"])
+        client.get.assert_called_with(SOURCE.url, until_ids=("pin", "old"), max_pages=2)
+        client.get.side_effect = [initial]
+        self.assertEqual(collect(SOURCE, client, result.anchors).pages, 1)
+        for broken in (html.replace("/news/pin", "/news/wrong"), article("pin") + article("new")):
+            client.get.side_effect = [initial, broken.encode()]
+            with self.assertRaises(CollectionError):
+                collect(SOURCE, client, ("id:old", "id:older"))
+
     def test_do_not_follow_other_hosts_or_loop(self):
         for link in ("https://other.example.org/next", "/news", ""):
             client = Mock()

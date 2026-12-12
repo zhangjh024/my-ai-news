@@ -134,6 +134,23 @@ def _anthropic(source: Source, data: bytes) -> Page:
     return Page(items, note=note)
 
 
+def expanded_articles(source: Source, data: bytes) -> list[Item]:
+    """Read only the article rows revealed by the public See more button."""
+    document = html.fromstring(data.decode("utf-8"))
+    items = []
+    for row in document.xpath("//*[@data-listing-row]"):
+        link = row.xpath('.//a[contains(@class,"_title-link") or contains(@class,"_metaTitleLink")]')
+        dates = row.xpath(".//time")
+        if len(link) != 1 or not link[0].get("href") or not dates or not row.get("data-listing-row"):
+            raise CollectionError("展开的文章缺少可核实的标题、链接、日期或标识")
+        summary = row.xpath('.//a[contains(@class, "_above-link")]/p | .//p[contains(@class,"_metaDescription")]')
+        tags = tuple(dict.fromkeys(text(a) for a in row.xpath('.//a[contains(@class,"_link")]')))
+        items.append(Item(text(link[0]), urljoin(source.url, link[0].get("href")),
+                          listing_date(text(dates[0])), text(summary[0])[:280] if summary else "",
+                          tags, row.get("data-listing-row")))
+    return items
+
+
 def _openai_library(source: Source, data: bytes) -> Page:
     document = html.fromstring(data.decode("utf-8"))
     cards = {canonical(urljoin(source.url, link)) for link in document.xpath("//main//a[.//time]/@href")}
