@@ -129,9 +129,15 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime) -> str:
     recovered = {r["source"] for r in rows if r["status"] == "error"
                  and latest[r["source"]]["status"] != "error"}
 
-    # Only the most recent wording goes out. Keep the first kind and old title.
+    # A corrected URL or date alone doesn't trigger a revision. Use live metadata
+    # for pending items without modifying the history or an already saved report.
     events = {}
-    for row in db.execute("SELECT * FROM changes WHERE run>? ORDER BY run, rowid", (after,)):
+    for row in db.execute("""
+        SELECT c.run, c.source, c.key, c.kind, c.previous,
+               coalesce(e.link, c.link) AS link, coalesce(e.item, c.item) AS item
+        FROM changes c LEFT JOIN entries e ON e.source=c.source AND e.key=c.key
+        WHERE c.run>? ORDER BY c.run, c.rowid
+    """, (after,)):
         key = (row["source"], row["key"])
         first = events.get(key, (row, row))[0]
         events[key] = first, row

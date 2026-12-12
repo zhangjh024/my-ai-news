@@ -93,6 +93,27 @@ class TestDigest(TestCase):
         run(self.db, data)
         self.assertIn("[top]", render(self.db, self.sources, TODAY))
 
+    def test_pre_delivery_metadata_updates_do_not_create_a_revision(self):
+        run(self.db, feed("base"))
+        article = feed("current", "base").replace(
+            b"<link>/current", b"<guid>stable</guid><link>/temporary")
+        run(self.db, article)
+        updated = article.replace(b"/temporary", b"/final").replace(
+            b"</item>", b"<date>2026-01-31</date></item>", 1)
+        result = run(self.db, updated)
+        self.assertEqual((result.new, result.revised), (0, 0))
+        text = render(self.db, self.sources, TODAY)
+        self.assertIn("[current](https://example.org/final)", text)
+        self.assertIn("2026-01-31", text)
+        self.assertNotIn("/temporary", text)
+        self.assertEqual(text.count("[current]"), 1)
+        path = save(self.db, self.sources, self.path, TODAY)
+        run(self.db, updated.replace(b"/final", b"/new-url"))
+        self.assertEqual(path.read_text(), text)
+        self.assertNotIn("[current]", render(self.db, self.sources, TOMORROW))
+        self.assertEqual(self.db.execute("SELECT link FROM changes").fetchone()[0],
+                         "https://example.org/temporary")
+
     def test_borrow_dates_only_for_matching_titles_and_consistent_dates(self):
         from dataclasses import replace
         from my_ai_news.report import _publication_dates
