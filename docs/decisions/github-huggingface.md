@@ -136,6 +136,11 @@
 - **文章页**：[Swarms](https://huggingface.co/blog/training-swarms-part-2)、[Phonon](https://huggingface.co/blog/phonon-15-languages) 和 [评估报告](https://huggingface.co/blog/evaleval-eu-ai-office) 分别有 2、5、4 位作者。首页和文章页的个人标识、顺序及标记相符。[NVIDIA 那篇](https://huggingface.co/blog/nvidia/open-data-behind-nemotron-models)首页只列 1 个机构，文章页有 7 位作者，不能按首页头像数统计作者。
 - **先前未核实的两位作者**：Phonon 署名里未显示机构的 [Eric Bezzam](https://huggingface.co/bezzam) 和 [Eustache Le Bihan](https://huggingface.co/eustlb)，个人主页的 Organizations 都有 Hugging Face，文章网页数据的 `isHf` 也均为真。这可以佐证作者与平台有关，没能核实该字段是否代表机构正式发稿。继续把联合署名与归属不明的稿件分开。
 
+## 2026-12-12 只读试跑博客署名核对
+
+- **实跑**：`./news hf-blog` 只请求英文博客首页。14 张主列表卡片的标题、链接和日期均与页面数据匹配，页面另列的 20 篇社区推荐未计入。按作者标记分为 5 篇全部带 HF 标记、3 篇混合署名、6 篇只列机构。对照本次先后读取的两份首页，链接顺序与分类一致。
+- **限制**：首页显示的个人头像会折叠。只在可见账号与作者列表一致、作者总数对得上、每位作者的标记都明确时才给出比例。模拟署名不一致、人数不符和标记缺失，均提示未核实。实际未逐篇核实首页所有文章的机构归属。命令不额外请求作者主页，不写入采集库，不进入日报。
+
 ## 待定
 
 - **热门模型的关系不明确时**：可按名字猜基座，或只在关系树与页面数据都确认量化且指向同一个基座时归组，其他标为待核对。建议选后者。同一基座还可能有适配器，硬件区出现量化字样不足以确认关系。

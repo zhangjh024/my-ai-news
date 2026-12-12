@@ -186,6 +186,7 @@ def main() -> int:
     thread.add_argument("--id", required=True, type=int, help="主帖编号")
     models = commands.add_parser("models", help="只读抽查 Hugging Face 热门模型的量化关系")
     models.add_argument("--rank", type=int, action="append", help="首页名次，可重复指定，最多三项，默认前三")
+    commands.add_parser("hf-blog", help="只读核对 Hugging Face 博客首页的署名")
     bench = commands.add_parser("terminal-bench", help="只读核对 Terminal-Bench 首页当前显示的成绩")
     bench.add_argument("--browser", action="store_true", help="使用未登录的 Chrome 等待成绩表显示")
     skills = commands.add_parser("skills", help="只读核对 skills.sh Trending 的可见项和折叠项")
@@ -241,6 +242,11 @@ def main() -> int:
             from .http import Client
             from .terminal_bench import check
             print(check(Client(browser=args.browser)), end="")
+            return 0
+        if args.command == "hf-blog":
+            from .hf_blog import check
+            from .http import Client
+            print(check(Client()), end="")
             return 0
         if args.command == "models":
             from .http import Client

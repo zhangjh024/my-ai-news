@@ -20,7 +20,7 @@ class TestCLI(TestCase):
 
     def call(self, cmd, *args):
         out, err = StringIO(), StringIO()
-        target = [] if cmd in ("audit", "thread", "models") else ["--data-dir", self.directory]
+        target = [] if cmd in ("audit", "thread", "models", "hf-blog") else ["--data-dir", self.directory]
         with patch("sys.argv", ["news", cmd, *target, *args]), \
                 redirect_stdout(out), redirect_stderr(err):
             try:
@@ -88,6 +88,17 @@ class TestCLI(TestCase):
         self.assertEqual((code, error), (0, ""))
         self.client.get.assert_called_once_with("https://news.ycombinator.com/item?id=7")
         self.assertIn("本页读到 1 条评论正文", output)
+
+    def test_blog_checks_one_public_page_without_opening_the_database(self):
+        from test_hf_blog import listing, article
+        self.client.get.return_value = listing([article("story", [True, False])])
+        with patch("my_ai_news.state.database") as db, patch("my_ai_news.catalog.load") as load:
+            code, body, errors = self.call("hf-blog")
+        db.assert_not_called()
+        load.assert_not_called()
+        self.client.get.assert_called_once_with("https://huggingface.co/blog")
+        self.assertEqual((code, errors), (0, ""))
+        self.assertIn("1 / 2 · 混合署名", body)
 
     def test_model_sample_does_not_need_a_catalog_or_database(self):
         from test_models import home, detail
