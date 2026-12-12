@@ -326,6 +326,16 @@ def _meta_research(source: Source, data: bytes) -> Page:
     return Page(items)
 
 
+def _meta_created(post: dict) -> str:
+    stamp = post.get("creation_time")
+    if type(stamp) is not int or stamp <= 0:
+        return ""
+    try:
+        return datetime.fromtimestamp(stamp, timezone.utc).date().isoformat()
+    except (ValueError, OverflowError, OSError):
+        return ""
+
+
 def _meta_blog(source: Source, data: bytes) -> Page:
     document = html.fromstring(data.decode("utf-8"))
     posts = next((group for group in next_data(document, "posts")
@@ -340,11 +350,14 @@ def _meta_blog(source: Source, data: bytes) -> Page:
         if match:
             archive[match[1]] = (href, {text(e) for e in card.xpath(".//span")})
     items = []
-    skipped = reviews = 0
+    skipped = reviews = undated = 0
+    last_missing = ""
     for post in posts:
         if post.get("portal_href"):
             url = urljoin(source.url, post["portal_href"])
-            when = datetime.fromtimestamp(post["creation_time"], timezone.utc).date().isoformat()
+            when = _meta_created(post)
+            if not when:
+                raise CollectionError("开发者博客的站内文章缺少有效创建日")
         elif post.get("slug") in archive:
             url, labels = archive[post["slug"]]
             if clean(post["title"]) not in labels:
@@ -353,6 +366,11 @@ def _meta_blog(source: Source, data: bytes) -> Page:
             reviews += 1
         else:
             skipped += 1
+            # Creation dates describe directory records, not verified articles.
+            if created := _meta_created(post):
+                last_missing = max(last_missing, created)
+            else:
+                undated += 1
             continue
         items.append(Item(clean(post["title"]), url, when, snippet(post.get("description")),
                           tuple(post["categories"]), str(post["cms_id"]), review=not when))
@@ -361,7 +379,14 @@ def _meta_blog(source: Source, data: bytes) -> Page:
     items.sort(key=lambda i: i.published, reverse=True)
     notes = []
     if skipped:
-        notes.append(f"另有 {skipped} 条在当前页面未找到原文链接，未采集")
+        note = f"另有 {skipped} 条在当前页面未找到原文链接，未采集"
+        if last_missing:
+            note += f"。其中可核实的目录创建日最晚为 {last_missing}（UTC）"
+            if items and items[0].published and last_missing >= items[0].published:
+                note += "，有记录不早于已收最新文章，请核对是否漏收"
+        if undated:
+            note += f"。{undated} 条目录创建日没能核实"
+        notes.append(note)
     if reviews:
         notes.append(f"旧博客卡片 {reviews} 条，首次出现只列为待核对")
     return Page(items, note="；".join(notes))

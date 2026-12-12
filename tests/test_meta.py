@@ -56,8 +56,27 @@ class TestMeta(TestCase):
         item, = page.items
         self.assertEqual((item.published, item.tags), ("1970-01-02", ("Tools",)))
         self.assertIn("1 条", page.note)
+        self.assertIn("1 条目录创建日没能核实", page.note)
         with self.assertRaises(CollectionError):
             read_page(source, cards(visible, [older]))
+
+    def test_unlinked_blog_posts_expose_age_without_creating_articles(self):
+        source = Source("b", "Lab", "Blog", "https://example.org/", rule="meta-blog")
+        known = {"collection": "blog", "cms_id": "1", "title": "News",
+                 "portal_href": "/resources/blog/a", "creation_time": 172800, "categories": []}
+        visible = '<main><a href="/resources/blog/a">News</a></main>'
+        for stamp, expected, warn in [(86400, "1970-01-02", False), (172800, "1970-01-03", True),
+                                      (259200, "1970-01-04", True)]:
+            posts = [known, {"creation_time": stamp}, {"creation_time": 1},
+                     {"creation_time": True}, {"creation_time": 10**30}]
+            page = read_page(source, cards(visible, posts))
+            self.assertEqual([i.title for i in page.items], ["News"])
+            self.assertIn("另有 4 条", page.note)
+            self.assertIn(f"目录创建日最晚为 {expected}（UTC）", page.note)
+            self.assertIn("2 条目录创建日没能核实", page.note)
+            self.assertEqual("请核对是否漏收" in page.note, warn)
+        with self.assertRaisesRegex(CollectionError, "有效创建日"):
+            read_page(source, cards(visible, [dict(known, creation_time=False)]))
 
     def test_blog_accepts_archive_links_only_when_visible_and_matching(self):
         source = Source("b", "Lab", "Blog", "https://example.org/", rule="meta-blog")
