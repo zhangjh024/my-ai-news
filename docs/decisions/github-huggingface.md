@@ -12,6 +12,12 @@
 - **结果**：页面显示 372 个结果，首页只有 10 个。首页有两个不同仓库均显示 2.7k，但各自的 star 链接上有不同的精确计数。抽查的仓库与搜索页精确计数一致。
 - **影响**：只看首屏会漏候选，按缩写计算涨幅还会漏掉小幅变化。没有前一天的同口径快照，没能核实跨日增量。
 
+## 2026-12-12 用 Trendshift 回查上榜历史
+
+- **怎么试的**：从 [Trendshift 首页](https://trendshift.io/)和 [GitHub 历史榜](https://trendshift.io/github-trending-repositories)各打开一个仓库的统计页，核对 GitHub trending history 中 All languages 的日期和名次。
+- **两种榜单**：同一时段，日榜榜首在 Trendshift 首页排第 8。[该仓库的历史图](https://trendshift.io/repositories/24012)当天的点是第 1，和 GitHub 日榜一致。首页标明是自有榜单。
+- **计数不一致**：历史榜列表给 [obra/superpowers](https://trendshift.io/repositories/17415) 标了 120 次。详情页默认图里能读到 119 个不同日期的排名点，其中 5 天排第 1，与图上标注的榜首天数一致。总数差异的原因没能核实。保留现有只作参考的处理。
+
 ## 待定
 
 - 搜索快照可只存首页，也可以逐页取全并检查是否有缺页。建议按页核对唯一仓库数，记录页面提供的精确 star 数。没有精确值或缺少前一天记录时将增量留空，避免把首次看到的总量当成当天新增。
