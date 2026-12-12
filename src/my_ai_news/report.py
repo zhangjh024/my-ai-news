@@ -209,8 +209,15 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime) -> str:
     missed = [s.label for s in sources if s.rule and s.id not in latest]
     baseline = [r["source"] for r in rows if r["status"] == "baseline"]
     notes = [r for r in latest.values() if r["status"] in ("baseline", "ok") and r["note"]]
-    recovered = {r["source"] for r in rows if r["status"] == "error"
-                 and latest[r["source"]]["status"] in ("baseline", "ok")}
+    # A failure may have been the final observation in an earlier edition.
+    failed = {r["source"] for r in rows if r["status"] == "error"}
+    if after:
+        failed.update(r[0] for r in db.execute("""
+            SELECT source FROM runs WHERE status='error'
+              AND id IN (SELECT max(id) FROM runs WHERE id<=? GROUP BY source)
+        """, (after,)))
+    recovered = {sid for sid, r in latest.items()
+                 if sid in failed and r["status"] in ("baseline", "ok")}
 
     # A corrected URL or date alone doesn't trigger a revision. Use live metadata
     # for pending items without modifying the history or an already saved report.

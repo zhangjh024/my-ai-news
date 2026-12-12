@@ -49,6 +49,22 @@ class TestDigest(TestCase):
         self.assertIn("[later]", next_day)
         self.assertNotIn("[new]", next_day)
 
+    def test_recovery_after_an_earlier_edition_is_reported_once(self):
+        run(self.db, feed("base"))
+        run(self.db, Restricted("验证页"))
+        run(self.db, Restricted("验证页"), OTHER)
+        first = save(self.db, self.sources, self.path, TODAY)
+        self.assertIn("失败 2 个", first.read_text())
+        run(self.db, feed("later", "base"))
+        run(self.db, feed("later", "base"))
+        second = save(self.db, self.sources, self.path, TOMORROW).read_text()
+        self.assertIn("新增 **1**", second)
+        self.assertIn("曾失败，已恢复 · Lab · News", second)
+        self.assertNotIn("已恢复 · Lab · Blog", second)
+        self.assertNotIn("已恢复", first.read_text())
+        run(self.db, feed("later", "base"))
+        self.assertNotIn("已恢复", render(self.db, self.sources, TOMORROW + timedelta(days=1)))
+
     def test_same_day_recovery_uses_saved_text_and_keeps_later_news(self):
         run(self.db, feed("base"))
         run(self.db, feed("new", "base"))
