@@ -36,7 +36,14 @@
 - **结果**：[unsloth 的版本](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF)和 [ISTA-DASLab 的版本](https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF)都标为 Quantized，Base model 均指向[榜首的 Qwen 原模型](https://huggingface.co/Qwen/Qwen4-35B-A3B)。按清单的合并规则，这里只留下一个原模型。
 - **限制**：原模型的树上也列有微调、合并和适配器分支。只看 Base model 而不看关系会把这些分支一起折叠。本次只验证了有明确量化标记的情况，没能核实缺失关系时能否可靠合并。
 
+## 2026-12-12 对照 Hugging Face 博客主列表和订阅
+
+- **怎么试的**：打开[博客首页](https://huggingface.co/blog)和页面声明的[订阅](https://huggingface.co/blog/feed.xml)。主列表的 14 个不同链接都在订阅的 937 个链接中。首页另有 Community Blog & Articles 推荐区，这次没有把该区计入主列表。
+- **署名**：[主列表首篇](https://huggingface.co/blog/training-swarms-part-2)标为 2026-12-11，有指向 Hugging Face 博客仓库的编辑入口。[另一篇](https://huggingface.co/blog/nvidia/open-data-behind-nemotron-models)标为 2026-12-10，署名包含 NVIDIA 团队，在主列表和订阅都能找到。清单已注明来源混合，仅排除社区推荐区不足以判断文章归属。
+
 ## 待定
+
+- 博客入口可按原范围只收 Hugging Face 自己的发布，也可将外部团队署名的文章一起收。建议先维持原范围，遇到署名不清的保留待核对，避免把外部团队的发布归给平台。仅凭链接路径能否区分所有稿件还没能核实。
 
 - 月刊可以按页面日期或期号去重。建议按期号识别新一期，再按仓库核对补漏。同一个页面有不同的日期显示，按日期可能重复。
 

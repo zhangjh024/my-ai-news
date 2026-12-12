@@ -15,4 +15,4 @@
 | 名称 | 地址 | 获取方式 | 备注 |
 |---|---|---|---|
 | 热门模型 | https://huggingface.co/models?sort=trending | 直接请求；有公开 JSON 接口 | 补上官网那 6 家以外厂商的开源模型。量化版、去审查版、FP8 版这类衍生版本合并到原模型下，只看原模型。官网 6 家自己的模型以官网的消息为准，这里不重复 |
-| 官方博客 | https://huggingface.co/blog | 直接请求；RSS：https://huggingface.co/blog/feed.xml | Hugging Face 自己的博客：新功能、开源发布、技术文章 |
+| 官方博客 | https://huggingface.co/blog | 直接请求；RSS：https://huggingface.co/blog/feed.xml | 关注 Hugging Face 自己的新功能、开源发布和技术文章。主列表和订阅也包含外部团队署名的文章 |
