@@ -35,6 +35,34 @@ class TestCLI(TestCase):
         self.assertFalse(list(Path(self.directory).iterdir()))
 
     @patch("my_ai_news.__main__.datetime")
+    def test_repeating_a_slot_does_not_refetch_or_consume_later_news(self, clock):
+        morning = datetime(2026, 3, 1, 8, tzinfo=timezone.utc)
+        instant = morning
+        local = Mock()
+        local.astimezone.side_effect = lambda: instant
+        clock.now.side_effect = lambda *args: instant if args else local
+        self.client.get.side_effect = [feed("a"), feed("b"), feed("later", "a"), feed("b"),
+                                       feed("later", "a"), feed("b")]
+
+        first = self.call("run")
+        self.assertEqual(first[0], 0)
+        path = Path(first[1].splitlines()[-1])
+        original = path.read_bytes()
+        instant += timedelta(minutes=30)
+        self.assertIn("本轮 0 个来源", self.call("run")[1])
+        self.assertEqual(self.client.get.call_count, 2)
+        instant = morning + timedelta(hours=6)
+        self.assertIn("新增 1", self.call("run")[1])
+        self.assertEqual(path.read_bytes(), original)
+        self.assertIn("[later]", self.call("report")[1])
+        instant = morning + timedelta(days=1)
+        second = self.call("run")
+        self.assertEqual(second[0], 0)
+        self.assertEqual(Path(second[1].splitlines()[-1]).read_text().count("[later]"), 1)
+        self.assertEqual(self.client.get.call_count, 6)
+        self.assertNotIn("[later]", self.call("report")[1])
+
+    @patch("my_ai_news.__main__.datetime")
     def test_late_collection_cannot_consume_next_mornings_report(self, clock):
         start = datetime(2026, 3, 1, 23, 59, tzinfo=timezone.utc)
         end = start + timedelta(minutes=3)
