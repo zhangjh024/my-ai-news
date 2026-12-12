@@ -85,6 +85,12 @@
 - [Clem 的 Hugging Face 个人页](https://huggingface.co/clem)链接指向 @clementdelangue，大小写之外和清单相同。[AMD 的对谈介绍](https://www.amd.com/en/corporate/events/advancing-ai/sessions-catalog/shaping-the-future-of-ai-through-openness--a-fireside-chat-with-lisa-su-and-clem-delangue.html)称他为 Hugging Face CEO。只确认活动时的称谓。
 - 微软新闻站的 Satya Nadella 介绍页返回 HTTP 403，已停止访问。也没找到能直接确认 Madhu Guru 职位和账号的个人页或机构资料。这两项没能核实。没有通过镜像进入 X 或核验发帖。
 
+## 2026-12-12 核实工具公司的创始人与账号
+
+- [Amjad Masad 的介绍](https://amasad.me/about)确认他创办 Replit 并担任 CEO，账号链接在[个人主页](https://amasad.me/)，指向 @amasad。[Guillermo Rauch](https://rauchg.com/about)自述为 Vercel CEO，X 和 Twitter 两个入口都指向 @rauchg。
+- [LangChain 公司介绍](https://www.langchain.com/about)区分了 Harrison Chase 个人发起的开源项目和后来与 Ankush Gola 一起创办的公司。[公司活动页](https://www.langchain.com/blog/join-langchain-at-google-cloud-next-2026)也列他为联合创始人兼 CEO。清单已区分项目发起与公司创办。两页的社交链接都是团队账号，没能核实其个人账号。
+- Box 的讲者资料返回 HTTP 403，已停止，没能核实 Aaron Levie 的账号及现任职务。未进入 X 或 Twitter。
+
 ## 待定
 
 - Grok 照新说明跑，搜索能不能按赞数筛。做不到的话，全站搜索要不要改用浏览器加小号，见 [how-to-collect-x.md](../sources/x/how-to-collect-x.md) 第 4 节。

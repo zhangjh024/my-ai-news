@@ -51,7 +51,7 @@
 | 李飞飞 | https://x.com/drfeifei | AMD 执行副总裁兼首席科学家。AMD 于 2026-11-16 宣布完成对 World Labs 的收购 |
 | Amjad Masad | https://x.com/amasad | Replit CEO |
 | Guillermo Rauch | https://x.com/rauchg | Vercel CEO |
-| Harrison Chase | https://x.com/hwchase17 | LangChain 创始人 |
+| Harrison Chase | https://x.com/hwchase17 | LangChain 开源项目发起人、公司联合创始人 |
 | Ryo Lu | <https://x.com/ryolu_> | Grok Build（原 Cursor）的设计师 |
 | Simon Willison | https://x.com/simonw | Datasette 作者、Django 共同作者，按开源项目作者算 |
 | Aaron Levie | https://x.com/levie | Box CEO |
