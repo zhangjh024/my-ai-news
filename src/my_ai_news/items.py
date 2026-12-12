@@ -85,6 +85,18 @@ class Item:
             return f"{self.uid}|{self.link}"
         return self.link
 
+    def with_card_details(self, other: "Item") -> "Item":
+        """Featured cards can omit the time, lead or secondary topics of the same article."""
+        if self.title != other.title or self.link != other.link:
+            return self
+        published = self.published
+        if len(published) == 10 and other.published.startswith(published + "T"):
+            published = other.published
+        tags = self.tags
+        if len(tags) == 1 and len(other.tags) > 1 and tags[0] in other.tags:
+            tags = tuple(other.tags)
+        return replace(self, tags=tags, published=published, summary=self.summary or other.summary)
+
     @property
     def fingerprint(self) -> str:
         if self.page_hash:
@@ -159,6 +171,8 @@ def select(source: Source, entries: list[Item], note: str = "") -> Batch:
             filtered += 1
             continue
         prior = unique.setdefault(item.key, item)
+        if source.browser_section and prior is not item:
+            unique[item.key] = prior.with_card_details(item)
         if prior is item or not item.uid:
             continue
         if source.selectors and source.selectors.tabs:

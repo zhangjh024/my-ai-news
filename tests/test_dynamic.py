@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -20,6 +21,48 @@ def sample(*names):
 
 
 class TestDynamic(TestCase):
+    def test_moving_between_featured_and_latest_keeps_detail_without_false_edits(self):
+        featured = b"""<uni-flex-card headline="a" cta-url="/a" category-tag="AI"
+            data-ga4-analytics-lead-click='{"publish_date":"2026-02-01"}'></uni-flex-card>"""
+        full = sample("a", "b").replace(
+            b">AI</a></article>", b'>AI</a><a class="uni-news-topics__link">Health</a></article>'
+        ).replace(b"<article>", b"""<article data-ga4-analytics-lead-click='{
+            "publish_date":"2026-02-01T12:00:00Z"}'>""")
+        both = full.replace(b"<uni-latest-news-feed>", featured + b"<uni-latest-news-feed>")
+        plain = sample().replace(b"<uni-latest-news-feed>", featured + b"<uni-latest-news-feed>")
+        stable = b'<uni-flex-card headline="fixed" cta-url="/fixed" category-tag="AI"></uni-flex-card>'
+        client = Mock()
+        with TemporaryDirectory() as tmp, database(Path(tmp)) as db:
+            def check(data, browser=True):
+                client.browser = browser
+                client.get.return_value = data.replace(b"<main>", b"<main>" + stable)
+                return update(db, SOURCE, client, NOW)
+
+            self.assertEqual(check(plain, False).status, "baseline")
+            for page, mode in ((both, True), (full, True), (plain, False), (full, True)):
+                result = check(page, mode)
+                self.assertEqual((result.status, result.new, result.revised), ("ok", 0, 0), result.note)
+                data = json.loads(db.execute(
+                    "SELECT item FROM entries WHERE link='https://blog.google/a'"
+                ).fetchone()[0])
+                self.assertEqual(data["tags"], ["AI", "Health"])
+                self.assertEqual(data["published"], "2026-02-01T12:00:00Z")
+            edited = full.replace(b"-->a</h3>", b"-->updated</h3>")
+            self.assertEqual(check(edited).revised, 1)
+            self.assertEqual(check(edited).revised, 0)
+            self.assertEqual(check(edited.replace(b"Health", b"Science", 1)).revised, 1)
+
+    def test_optional_card_lead_does_not_hide_an_actual_edit(self):
+        client = Mock(browser=False)
+        with TemporaryDirectory() as tmp, database(Path(tmp)) as db:
+            for lead, expected in (("first", 0), ("", 0), ("changed", 1), ("changed", 0)):
+                client.get.return_value = sample().replace(
+                    b'headline="Pin"', f'headline="Pin" body-text="{lead}"'.encode()
+                )
+                result = update(db, SOURCE, client, NOW)
+                self.assertIn(result.status, ("baseline", "ok"))
+                self.assertEqual(result.revised, expected)
+
     def test_dynamic_scope_is_taken_from_the_page(self):
         from my_ai_news.readers import read_page
         data = sample("a").replace(b"<uni-latest-news-feed>",

@@ -156,14 +156,21 @@ class Result:
     preview: tuple[Item, ...] = ()
 
 
-def _save(db: sqlite3.Connection, run: int, source: str, now: str,
+def _save(db: sqlite3.Connection, run: int, config: Source, now: str,
           snapshot: Snapshot, baseline: bool) -> Result:
+    source = config.id
     counts = {"new": 0, "revised": 0, "review": 0}
     batch = snapshot.batch
     status = "partial" if snapshot.partial else "baseline" if baseline else "ok"
     for item in batch.items:
         old = db.execute("SELECT fingerprint, item FROM entries WHERE source=? AND key=?",
                          (source, item.key)).fetchone()
+        fingerprint = old["fingerprint"] if old else None
+        if old and config.browser_section:
+            # Compare like-for-like when the same link moves between kinds of cards.
+            prior = Item(**json.loads(old["item"]))
+            item = item.with_card_details(prior)
+            fingerprint = prior.with_card_details(item).fingerprint
         if old and item.key in snapshot.partial_tag_keys:
             # The expanded listing may only show the first category.
             tags = tuple(json.loads(old["item"])["tags"])
@@ -171,7 +178,7 @@ def _save(db: sqlite3.Connection, run: int, source: str, now: str,
                 item = replace(item, tags=tags)
         payload = json.dumps(asdict(item), ensure_ascii=False)
         if (not baseline and (old or item.key not in snapshot.baseline_keys)
-                and (not old or not item.matches(old["fingerprint"], old["item"]))):
+                and (not old or not item.matches(fingerprint, old["item"]))):
             kind = "revised" if old else "new"
             if item.review:
                 kind = "review"
@@ -210,7 +217,7 @@ def update(db: sqlite3.Connection, source: Source, client: Client, now: str) -> 
         snapshot = collect(source, client, previous)
         # No partial batch or progress marker survives a failed write.
         with db:
-            return _save(db, run, source.id, now, snapshot, last is None)
+            return _save(db, run, source, now, snapshot, last is None)
     except (CollectionError, ValueError, OverflowError) as exc:
         with db:
             db.execute("UPDATE runs SET status='error', note=? WHERE id=?", (str(exc), run))
