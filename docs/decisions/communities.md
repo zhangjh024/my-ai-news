@@ -68,6 +68,12 @@
 - **对照网页**：[Crush 讨论](https://news.ycombinator.com/item?id=50856699)从 214 分、129 条评论变为 226 分、134 条评论。[第一处减少](https://news.ycombinator.com/item?id=50857365)从 68 条变为 67 条，[另一处](https://news.ycombinator.com/item?id=50852885)从 136 条变为 135 条。当前网页与第二次查询一致。没能核实减少原因。
 - **去重风险**：有[一篇主帖](https://news.ycombinator.com/item?id=50850750)在两次查询间更换了外链，页面与后一次一致。用外链标识讨论会重复计数。热度、外链和评论数都应保留观察时间，不能据此改变发帖时间。这次没有发现新过线的主帖。
 
+## 2026-12-12 主帖直接指向已采集的官网文章
+
+- **怎么试的**：把同一查询返回的 51 个主帖外链与官网库里的规范化原文地址逐一比对，不用标题推测。命中 4 个帖子。逐篇打开讨论页和官网原文，外链都与查询结果一致。
+- **发布时间**：这几篇讨论都发在 12 月 11 日 UTC。[TensorFlow 讨论](https://news.ycombinator.com/item?id=50860741)对应的 [Google 原文](https://developers.googleblog.com/whats-new-in-tensorflow-222/)标为 12 月 9 日。[预训练讨论](https://news.ycombinator.com/item?id=50847451)对应的[署名区](https://alignment.anthropic.com/2026/pretraining-misalignment/)也写 12 月 9 日，目录只标到月。[风险评估讨论](https://news.ycombinator.com/item?id=50850547)对应的[公告](https://www.anthropic.com/news/risk-report-updates)标为 12 月 10 日。另有 [Astra 讨论](https://news.ycombinator.com/item?id=50857431)指向 [OpenAI 的发布页](https://openai.com/index/introducing-gpt-6-3-astra/)。
+- **局限**：只用发帖日回看同日发布的原文会漏掉前三篇关联。另有 2 个主帖没有外链，没把它们当作没有讨论价值。这次未比较正文和评论涉及的其他文章。
+
 ## 待定
 
 - V2EX 可以按列表显示时间找近期讨论，或另查详情页的发帖时间来数新帖。建议用主题编号去重，另外记录发帖和最后回复时间。否则旧帖有新回复时会被当作新帖，回复数变化还会改变列表链接。
