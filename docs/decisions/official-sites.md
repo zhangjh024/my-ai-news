@@ -82,6 +82,12 @@
 - [Workspace 更新页](https://workspaceupdates.googleblog.com/)原订阅返回 302，目标使用 HTTP。单独打开[目标的 HTTPS 地址](https://feeds.feedburner.com/GoogleAppsUpdates)，订阅标题和首页开头两条链接一致。清单改记该地址。25 条里按原有 Gemini 标签规则留下 5 条。
 - [Google Cloud AI](https://cloud.google.com/blog/products/ai-machine-learning) 的 20 条里去掉 4 条带客户或开发者实践标签的文章。[Antigravity 博客](https://antigravity.google/blog) 的 38 条链接均能在网页找到。以上来源的重复回放均无新增。
 
+## 2026-12-12 Meta 新闻总订阅会挤掉带 AI 标签的消息
+
+- **核对**：[新闻总订阅](https://about.fb.com/feed/)的 10 条中没有一条带 AI 标签。换成清单备注已有的 [AI 分类订阅](https://about.fb.com/news/tag/ai/feed/)，10 条都带 AI 标签，全部能在 [AI 分类页](https://about.fb.com/news/tag/ai/)找到相同链接。地区版 Muse 消息仍有漏标。
+- **处理**：维持只收 AI 标签的范围，改用分类订阅，避免总订阅被其他新闻占满。没有把标题提到 Muse 的文章直接算成带 AI 标签。
+- **工程博客**：[Engineering at Meta](https://engineering.fb.com/) 的 9 条链接均能对应网页，按清单指出的 ML Applications 和 AI Research 分类留下 5 条。先用这两个分类并排除播客，可能漏掉其他分类里的 AI 实践文章。
+
 ## 待定
 
 - 是否安装系统定时任务、采用本机通知或其他送达方式。建议先看本地日报，确认内容和漏收提示有用后再开通知。

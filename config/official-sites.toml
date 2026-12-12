@@ -330,11 +330,13 @@ notes = "Muse 系列模型的发布、研究和安全文章。2026 年 8 月起�
 
 [[source]]
 id = "meta-news"
+rule = "feed"
+include = ["AI"]
 company = "Meta"
 name = "Newsroom（主发布渠道）"
 url = "https://about.fb.com/news/"
-feed = "https://about.fb.com/feed/"
-notes = "只收带 AI 标签的条目，标签页是 /news/tag/ai/（RSS：/news/tag/ai/feed/）。各地区 Newsroom 发的 Muse 上线新闻有时不带 AI 标签"
+feed = "https://about.fb.com/news/tag/ai/feed/"
+notes = "只收带 AI 标签的条目，标签页是 /news/tag/ai/。总订阅 /feed/ 和各地区 Newsroom 里的 Muse 新闻有时不带 AI 标签"
 
 [[source]]
 id = "meta-developers"
@@ -367,6 +369,9 @@ notes = "论文库，可按研究方向、标签、年份过滤"
 
 [[source]]
 id = "meta-engineering"
+rule = "feed"
+include = ["ML Applications","AI Research"]
+exclude = ["Meta Tech Podcast"]
 company = "Meta"
 name = "Engineering at Meta"
 url = "https://engineering.fb.com/"

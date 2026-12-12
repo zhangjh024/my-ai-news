@@ -66,7 +66,7 @@
 | 名称 | 地址 | 获取方式 | 备注 |
 |---|---|---|---|
 | AI Research（主发布渠道） | https://research.meta.ai/ | 直接请求 | Muse 系列模型的发布、研究和安全文章。2026 年 8 月起模型发布都在这里，ai.meta.com/blog 7 月之后没再更新。个别条目链接到 muse.ai 和 ai.meta.com 上的原文 |
-| Newsroom（主发布渠道） | https://about.fb.com/news/ | 直接请求；RSS：https://about.fb.com/feed/ | 只收带 AI 标签的条目，标签页是 /news/tag/ai/（RSS：/news/tag/ai/feed/）。各地区 Newsroom 发的 Muse 上线新闻有时不带 AI 标签 |
+| Newsroom（主发布渠道） | https://about.fb.com/news/ | 直接请求；RSS：https://about.fb.com/news/tag/ai/feed/ | 只收带 AI 标签的条目，标签页是 /news/tag/ai/。总订阅 /feed/ 和各地区 Newsroom 里的 Muse 新闻有时不带 AI 标签 |
 | AI Developer blog | https://dev.meta.ai/resources/blog | 直接请求 | 模型上线 API、Muse Code 新功能、开发者活动。列表页不显示日期，日期在文章页里 |
 | Muse Code Changelog | https://dev.meta.ai/docs/muse-code/changelog | 直接请求 | Muse Code 是 Meta 的编程 agent。按版本记录，页面上没有日期。也有 Markdown 版 /docs/muse-code/changelog.md |
 | Muse blog | https://muse.ai/blog | 直接请求 | Muse（Meta 的个人 AI agent）的产品博客 |
