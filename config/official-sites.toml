@@ -289,6 +289,13 @@ company = "Google"
 name = "Google Research Publications"
 url = "https://research.google/pubs/"
 notes = "论文库，量大（2026 年 698 篇）"
+rule = "html"
+review_only = true
+[source.selectors]
+rows = "//main//a[contains(@class,\"row-card__heading\") and contains(@href,\"/pubs/\")]"
+title = "."
+href = "@href"
+summary = "../div[@class=\"row-card__subheading\"]/div[contains(@class,\"__item\")][last()]"
 
 [[source]]
 id = "google-events"
@@ -296,6 +303,12 @@ company = "Google"
 name = "Google Research Conferences & Events"
 url = "https://research.google/conferences-and-events/"
 notes = "会议和活动"
+rule = "html"
+[source.selectors]
+rows = "//main//a[contains(@class,\"row-card \") and contains(@href,\"/conferences-and-events/\")]"
+title = ".//div[contains(@class,\"row-card__heading\")]"
+href = "@href"
+summary = ".//div[@class=\"row-card__subheading\"]"
 
 [[source]]
 id = "google-developers"

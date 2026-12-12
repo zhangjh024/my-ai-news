@@ -36,6 +36,7 @@ class Source:
     deferred: str = ""
     identity: str = "auto"
     require_tags: bool = False
+    review_only: bool = False
     exclude: tuple[str, ...] = ()
     include: tuple[str, ...] = ()
     selectors: Selectors | None = None
@@ -71,9 +72,10 @@ def load(path: Path = CONFIG) -> list[Source]:
         except TypeError as exc:
             raise ValueError(f"信源配置字段错误：{exc}") from exc
         if not all(isinstance(v, str) and v.strip() for k, v in row.items()
-                   if k not in ("require_tags", "include", "exclude", "selectors")):
+                   if k not in ("require_tags", "review_only", "include", "exclude", "selectors")):
             raise ValueError(f"字段值无效：{source.id}")
-        if not isinstance(source.require_tags, bool) or source.identity not in ("version", "auto"):
+        if (not isinstance(source.require_tags, bool) or not isinstance(source.review_only, bool)
+                or source.identity not in ("version", "auto")):
             raise ValueError(f"分类或标识配置无效：{source.id}")
         if source.rule and source.deferred:
             raise ValueError(f"不能同时启用和暂缓：{source.id}")
