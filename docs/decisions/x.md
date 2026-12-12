@@ -34,6 +34,12 @@
 - [Cursor 博客](https://cursor.com/blog)和[更新日志](https://cursor.com/changelog)页脚仍指向旧账号 @cursor_ai。未登录的 Chrome 打开该链接时返回 `ERR_HTTP_RESPONSE_CODE_FAILURE`，已停止。没能核实旧账号状态或是否跳转到新账号。不能据旧页脚改回清单地址。
 - 这次只核对公开入口，未使用登录账号、List 或全站搜索。Grok Build 能否直接读 X 和按赞数筛选仍没能核实。
 
+## 2026-12-12 核对开发者文档里的账号入口
+
+- 打开 [OpenAI API 更新日志](https://developers.openai.com/api/docs/changelog)和 [ChatGPT 与 Codex 更新日志](https://learn.chatgpt.com/docs/changelog)，在开发者社区导航里逐项检查标为 X 的链接。两处都写的是 @OpenAIDevs，不能据第二处的页面标题归给 @ChatGPT。
+- [DeepSeek 新闻](https://api-docs.deepseek.com/news/news261113/)和[变更记录](https://api-docs.deepseek.com/updates/)页脚都标为 Twitter，使用旧域名，路径都是 @deepseek_ai。清单里的账号名与其一致。
+- 仅核对官网实际给出的账号名。没有访问 X 或 Twitter，没能核实旧域名跳转、账号状态和最近发帖时间。
+
 ## 待定
 
 - Grok 照新说明跑，搜索能不能按赞数筛。做不到的话，全站搜索要不要改用浏览器加小号，见 [how-to-collect-x.md](../sources/x/how-to-collect-x.md) 第 4 节。
