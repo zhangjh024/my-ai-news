@@ -472,10 +472,21 @@ def _listing(source: Source, data: bytes) -> Page:
                            listing_date(first(row, selectors.date)),
                            summary[:280], tags, uid, review=source.review_only, content_hash=digest))
     next_url = first(document, selectors.next)
+    number = None
+    if selectors.current_page:
+        current = document.xpath(selectors.current_page)
+        if len(current) != 1 or not re.fullmatch(r"[1-9][0-9]*", text(current[0])):
+            raise CollectionError("当前页码缺失或不唯一")
+        number = int(text(current[0]))
+        if next_url:
+            if next_url != str(number + 1):
+                raise CollectionError("下一页页码不连续")
+            next_url = "?page=" + next_url
     buttons = document.xpath("//main//button")
     has_more = any(text(b).casefold().rstrip(" ↓→›") in {"load more", "see more", "view more"}
                    for b in buttons)
-    has_more = has_more or bool(document.xpath('//nav[@aria-label="pagination"]//a'))
+    if number is None:
+        has_more = has_more or bool(document.xpath('//nav[@aria-label="pagination"]//a'))
     if source.rule == "cursor-blog":
         has_more = has_more or bool(document.xpath(
             '//main//*[contains(@class,"blog-directory__item")]//button[starts-with(normalize-space(.),"View ")]'
@@ -500,7 +511,7 @@ def _listing(source: Source, data: bytes) -> Page:
                 note += "；动态栏目仅指定 " + clean(topics[0]["name"]) + " 标签"
     if source.review_only:
         note = "；".join(filter(None, (note, "无法确认发布时间，首次出现的条目只列为待核对")))
-    return Page(items, next_url, note, tuple(extra))
+    return Page(items, next_url, note, tuple(extra), number)
 
 
 def _daily(source: Source, data: bytes) -> Page:

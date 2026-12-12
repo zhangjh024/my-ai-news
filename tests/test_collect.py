@@ -23,6 +23,40 @@ def listing(*slugs, nxt="", more=False, omit=False):
 
 
 class TestContinuity(TestCase):
+    def test_numbered_event_pages_only_fetch_until_the_previous_listing(self):
+        from my_ai_news.catalog import load
+        from my_ai_news.readers import read_page
+        source = next(s for s in load() if s.id == "google-events")
+
+        def events(number, name, next_number, disabled=False):
+            state = 'aria-disabled="true"' if disabled else ""
+            return f"""<main><a class="row-card event" href="/conferences-and-events/{name}/">
+                <div class="row-card__heading">{name}</div></a>
+                <nav aria-label="pagination"><li class="pagination__item--current">
+                <a data-page="{number}">{number}</a></li>
+                <a class="pagination__next-button" data-page="{next_number}" {state}
+                   href="javascript(0):void">Next</a></nav></main>""".encode()
+
+        first = events(1, "one", 2)
+        second = events(2, "two", 3)
+        last = events(3, "three", 4, disabled=True)
+        self.assertFalse(read_page(source, last).next_url)
+        client = Mock()
+        client.get.side_effect = [first, first, second, last, first]
+        initial = collect(source, client)
+        self.assertEqual(client.get.call_count, 1)
+        prior = ("url:" + source.url.rstrip("/") + "/three",)
+        result = collect(source, client, prior)
+        self.assertEqual([item.title for item in result.batch.items], ["one", "two", "three"])
+        self.assertEqual([call.args[0] for call in client.get.call_args_list[2:]],
+                         [source.url + "?page=2", source.url + "?page=3"])
+        self.assertEqual(collect(source, client, initial.anchors).pages, 1)
+        for bad in [[first.replace(b"--current", b"--missing")], [events(1, "one", 3)],
+                    [first, last], [first, first]]:
+            client.get.side_effect = bad
+            with self.assertRaisesRegex(CollectionError, "页码"):
+                collect(source, client, prior)
+
     def test_cursor_directory_skips_press_and_handles_a_gap_during_upgrade(self):
         from my_ai_news.catalog import load
 

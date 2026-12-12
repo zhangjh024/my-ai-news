@@ -111,6 +111,7 @@ class Page:
     next_url: str = ""
     note: str = ""
     extra: tuple[Item, ...] = ()
+    number: int | None = None
 
 
 @dataclass(frozen=True)

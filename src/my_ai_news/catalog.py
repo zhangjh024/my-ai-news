@@ -22,6 +22,7 @@ class Selectors:
     next: str = ""
     prefix: str = ""
     uid: str = ""
+    current_page: str = ""  # When present, next names a page number for ?page=N.
 
 
 @dataclass(frozen=True)
@@ -108,6 +109,8 @@ def load(path: Path = CONFIG) -> list[Source]:
             raise ValueError(f"HTML 规则需要选择器：{source.id}")
         if source.rule in listings and not source.selectors.href:
             raise ValueError(f"HTML 规则缺少文章链接：{source.id}")
+        if source.selectors and source.selectors.current_page and not source.selectors.next:
+            raise ValueError(f"页码规则需要下一页选择器：{source.id}")
         if source.listing_url and (source.rule != "html" or
                                    urlsplit(source.listing_url).netloc != urlsplit(source.url).netloc):
             raise ValueError(f"需要同站的列表页：{source.id}")

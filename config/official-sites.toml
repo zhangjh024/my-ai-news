@@ -328,6 +328,8 @@ rows = "//main//a[contains(@class,\"row-card \") and contains(@href,\"/conferenc
 title = ".//div[contains(@class,\"row-card__heading\")]"
 href = "@href"
 summary = ".//div[@class=\"row-card__subheading\"]"
+current_page = "//nav[@aria-label='pagination']//li[contains(@class,'pagination__item--current')]/a/@data-page"
+next = "//nav[@aria-label='pagination']//a[contains(@class,'pagination__next-button') and not(@aria-disabled='true')]/@data-page"
 
 [[source]]
 id = "google-developers"

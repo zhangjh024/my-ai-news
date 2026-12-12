@@ -62,6 +62,8 @@ def collect(source: Source, client: Client, previous: tuple[str, ...] = (),
             page = read_page(source, data)
         except (ValueError, KeyError, IndexError, TypeError, AttributeError, etree.LxmlError) as exc:
             raise CollectionError(f"页面结构异常：{type(exc).__name__}") from exc
+        if page.number is not None and page.number != number:
+            raise CollectionError("返回的页码与请求不符，未推进进度")
         if not page.items:
             raise CollectionError("未解析到任何条目，请核对页面结构")
         if number == 1 and source.browser_section and client.browser is True and not page.extra:
