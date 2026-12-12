@@ -195,6 +195,30 @@ class OpenAIThreadTests(TestCase):
 
 
 class ForumThreadTests(TestCase):
+    def test_media_only_reply_does_not_hide_unlinked_issue_mention(self):
+        image = b"""<div id="post_6" class="topic-body crawler-post">
+            <div class="crawler-post-meta"><time datetime="2026-02-02T00:01:00Z"></time></div>
+            <div class="post"><p><img src="https://example.org/demo.gif"></p></div></div>"""
+        data = (forum_page().replace(b"community.openai.com", b"discuss.ai.google.dev")
+                .replace(b'</div><a href="https://github.com/ignore', image + b'</div><a href="https://github.com/ignore')
+                .replace(b'>app</a>', b'>app</a><code>github.com/org/other/issues/7</code>'))
+        client = Mock()
+        client.get.return_value = data
+        result = forum_links(client, 7, "google")
+        client.get.assert_called_once_with("https://discuss.ai.google.dev/t/7")
+        self.assertIn("本页读到 2 条回复", result)
+        self.assertIn("1 个仓库名、2 个不同", result)
+        self.assertIn("只有图片", result)
+        self.assertIn("回复 6", result)
+        self.assertIn("没能核实是否完整", result)
+        self.assertIn("文字地址", result)
+        self.assertNotIn("org/other", result)
+        self.assertNotIn("example.org", result)
+        self.assertNotIn("回复 6 · 0 赞", result)
+        client.get.return_value = data.replace(b'<p><img', b'<p>no metadata<img')
+        with self.assertRaises(CollectionError):
+            forum_links(client, 7, "google")
+
     def test_discussion_card_counts_once_and_uses_post_time(self):
         def block(pid, likes):
             return f"""<div id="post_{pid}" class="topic-body crawler-post">

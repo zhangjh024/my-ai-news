@@ -259,6 +259,7 @@ def v2ex_links(client: Client, story_id: int) -> str:
 FORUMS = {
     "openai": ("https://community.openai.com", "OpenAI 开发者社区"),
     "grok": ("https://forum.cursor.com", "Grok 论坛"),
+    "google": ("https://discuss.ai.google.dev", "Google AI 开发者论坛"),
 }
 
 
@@ -285,6 +286,7 @@ def forum_links(client: Client, story_id: int, site: str) -> str:
         return int(value)
 
     groups = {}
+    pictures, unlinked = [], []
     try:
         page = html.fromstring(data.decode("utf-8"))
         url, = page.xpath('//link[@rel="canonical"]/@href')
@@ -316,6 +318,12 @@ def forum_links(client: Client, story_id: int, site: str) -> str:
             posted = datetime.fromisoformat(stamp)
             if not posted.tzinfo:
                 raise CollectionError("社区发帖时间缺少时区")
+            # Some image-only replies are visible but lack answer metadata.
+            # Count the reply, never fetch its image or invent votes and links.
+            if (index and question and not row.get("itemprop") and not clean(body.text_content())
+                    and body.xpath(".//img") and not body.xpath(".//a[@href]")):
+                pictures.append(f"回复 {pid}")
+                continue
             if question:
                 votes = number(row if index else topic, "upvoteCount")
             else:
@@ -336,6 +344,9 @@ def forum_links(client: Client, story_id: int, site: str) -> str:
                 location = f"回复 {pid} · {votes} 赞"
             for address in body.xpath(".//a/@href"):
                 _collect_link(groups, address, location, context=True)
+            texts = body.xpath(".//text()[not(ancestor::a or ancestor::script or ancestor::style)]")
+            if any(re.search(r"(?<![\w.-])github\.com/[a-z0-9-]+/[\w.-]+", t, re.I | re.ASCII) for t in texts):
+                unlinked.append(f"回复 {pid}" if index else "主帖")
     except (ValueError, OverflowError, etree.LxmlError) as exc:
         raise CollectionError(f"没能核实{label}的公开帖子结构") from exc
 
@@ -345,10 +356,14 @@ def forum_links(client: Client, story_id: int, site: str) -> str:
         posted_at += f" · 主题创建 {created.astimezone(timezone.utc).isoformat()}"
     lines = [f"# {label}单帖中的 GitHub 线索", "",
              f"[{_safe(title)}]({url}) · {posted_at} · 主帖 {first_votes} 赞",
-             "", f"截至 {observed}，本页读到 {len(rows) - 1} 条回复正文，"
-             f"找到 {len(groups)} 个仓库名、{count} 个不同的 GitHub 链接。"]
+             "", f"截至 {observed}，本页读到 {len(rows) - 1} 条回复，"
+             f"从超链接识别到 {len(groups)} 个仓库名、{count} 个不同的 GitHub 链接。"]
     if len(rows) - 1 != total or page.xpath('//*[@rel="next"]'):
         lines.extend(["", "**回复只核对了当前页，没能核实是否完整。**"])
+    if pictures:
+        lines.extend(["", "、".join(pictures) + " 只有图片，未读取图片，没能核实赞数。"])
+    if unlinked:
+        lines.extend(["", "以下位置有未加链接的 GitHub 文字地址，未计数，请在原帖核对 · " + "、".join(unlinked)])
     lines.extend(["", "赞数属于发言。正文中出现的链接可能只是举例，项目与发布状态仍需核实。"])
     return _render_links(lines, groups)
 

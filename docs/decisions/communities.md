@@ -147,6 +147,11 @@
 - **纯文字线索**：后一篇的代码片段实际写有 `github.com/google-antigravity/antigravity-sdk-python/issues/205`，对照[公开仓库](https://github.com/google-antigravity/antigravity-sdk-python)和 [issue](https://github.com/google-antigravity/antigravity-sdk-python/issues/205)确认对应同一反馈，issue 已关闭。关闭状态不能说明产品问题已解决。
 - **计数**：后一篇正文区有主帖和 3 条回复，和[主题数据](https://discuss.ai.google.dev/t/bug-report-lack-of-discoverable-or-functional-bug-reporting-channels-for-antigravity-ide-vs-code-extension-broken-product-json-package-json/191483.json)的 4 条发言逐一对应。网页的 `answerCount` 为 2。最后一条只有图片，没有回答标记、分数或回复链接。未读取图片内容，也没能核实这条发言的赞数。
 
+## 2026-12-12 试跑 Google AI 开发者论坛单帖命令
+
+- **联网**：`./news thread --site google --id 191483` 查到主帖和 3 条回复，没有 GitHub 超链接。命令指出主帖有文字地址需要核对，第 4 楼只有图片，没把缺少赞数写成零。网页回答数和实际回复数不同，输出提醒没能核实整帖覆盖。未请求图片或外部项目，采集库校验值不变。
+- **边界**：回放 Google、OpenAI、Grok 共 8 个已读主题页，逐一对照公开回复数、可点链接和分页提示。文字地址只提示出现位置，不自动拼网址。另用合成页面核实普通文字回复缺失出处时仍会报错。
+
 ## 待定
 
 - 讨论里明确写出但不可点击的 GitHub 地址，可忽略，也可按原样单列给人核对。建议先单列，不推测不完整的仓库名，也不将文字引用计入已核实项目数。上面 Google 论坛的 issue 只出现在代码片段里。
