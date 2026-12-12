@@ -21,6 +21,33 @@ class TestDigest(TestCase):
         self.db = self.enterContext(database(self.path))
         self.sources = [SOURCE, OTHER]
 
+    def test_long_changelog_day_keeps_all_headlines_without_splitting_original(self):
+        from dataclasses import replace
+        from my_ai_news.catalog import Selectors
+        from my_ai_news.report import published_on
+
+        source = replace(SOURCE, rule="daily", feed="",
+                         selectors=Selectors(rows="//section", title="h2", date="h1"))
+        base = b"<section><h1>2026-01-31</h1><h2>Base</h2></section>"
+        long = "Long feature " * 40
+
+        def section(title):
+            return f"<section><h1>2026-02-01</h1><h2>{title}</h2><p>{'Detail ' * 80}</p></section>".encode()
+
+        run(self.db, base, source)
+        first = section(long) + section("Another feature") + section("Retirement [date]")
+        self.assertEqual(run(self.db, first + base, source).new, 1)
+        for body in (render(self.db, [source], TODAY), published_on(self.db, [source], TODAY.date())):
+            self.assertIn("Another feature", body)
+            self.assertIn(r"Retirement \[date\]", body)
+            self.assertNotIn(long, body)
+        save(self.db, [source], self.path, TODAY)
+        changed = first.replace(b"Another feature", b"Updated deadline")
+        self.assertEqual(run(self.db, changed + base, source).revised, 1)
+        report = render(self.db, [source], TOMORROW)
+        self.assertIn("Updated deadline", report)
+        self.assertNotIn("摘录未变", report)
+
     def test_marks_revision_that_is_not_visible_in_the_excerpt(self):
         from dataclasses import replace
 

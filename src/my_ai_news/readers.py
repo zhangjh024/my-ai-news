@@ -612,7 +612,7 @@ def _gemini_log(source: Source, data: bytes) -> Page:
             if line:
                 title = line[2:].split("**", 1)[0] if line.startswith("**") else line.split(". ", 1)[0]
                 titles.append(_plain_markdown(title))
-        if not titles or not titles[0]:
+        if not titles or not all(titles):
             raise CollectionError("Gemini API 日志缺少可显示的标题")
         days.setdefault(day, []).append((titles, body))
     return _day_items(source, days, markdown=True)
@@ -658,6 +658,12 @@ def prompt_dates(model: str, url: str, data: bytes) -> list[Item]:
     return sorted(dates, key=lambda d: d.published, reverse=True)
 
 
+def _headline(value: str) -> str:
+    if len(value) <= 160:
+        return value
+    return value[:157].rsplit(" ", 1)[0] + "…"
+
+
 def _day_items(source: Source, days: dict, *, markdown: bool = False) -> Page:
     items = []
     for day, blocks in days.items():
@@ -665,12 +671,18 @@ def _day_items(source: Source, days: dict, *, markdown: bool = False) -> Page:
         # Treat reordering as a no-op. Hash complete text, store only a short excerpt.
         digest = sha256("\n".join(sorted(body for _, body in blocks)).encode()).hexdigest()
         title = " · ".join(titles)
-        summary = " ".join(body for _, body in blocks)
+        others = ()
+        if len(title) > 160 and len(titles) > 1:
+            # Retain a short heading per change even if the first alone
+            # fills the preview. The publisher still has one link per day.
+            title = titles[0]
+            others = tuple(_headline(t) for t in titles[1:])
+        summary = blocks[0][1] if others else " ".join(body for _, body in blocks)
         if markdown:
             summary = _plain_markdown(summary)
         summary = summary.removeprefix(titles[0]).lstrip(" :")
-        if len(title) > 160:
-            title = title[:157].rsplit(" ", 1)[0] + "…"
-        items.append(Item(title, source.url, day, summary[:280],
-                          uid="day:" + day, content_hash=digest))
+        if others:
+            summary = "" if summary.endswith(title) else summary.partition(titles[1])[0].rstrip()
+        items.append(Item(_headline(title), source.url, day, _excerpt(summary),
+                          uid="day:" + day, content_hash=digest, other_headings=others))
     return Page(items, note="页面没有独立条目链接，按天合并，同日追加内容列为修订")

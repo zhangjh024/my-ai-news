@@ -244,6 +244,8 @@ class TestPublicLists(TestCase):
         self.assertNotEqual(first.fingerprint, revised.fingerprint)
         with self.assertRaises(CollectionError):
             read_page(source, b"<main>Missing listing</main>")
+        with self.assertRaises(CollectionError):
+            read_page(source, raw.replace(b"**Release**", b"****"))
 
     def test_signals_visible_and_expanded_reports_use_the_same_original(self):
         import json

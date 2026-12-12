@@ -119,9 +119,11 @@ def _story(item: dict, labels: list[str], source: Source | None, previous: dict 
     lines = [f"- [{_safe(item['title'])}]({link})", f"  - {_safe(meta)}"]
     if previous and previous["title"] != item["title"]:
         lines.append(f"  - 原标题为「{_safe(previous['title'])}」")
-    if (previous and item["summary"] and previous.get("content_hash") and item.get("content_hash") and
+    if (previous and (item["summary"] or item.get("other_headings")) and
+            previous.get("content_hash") and item.get("content_hash") and
             previous["content_hash"] != item["content_hash"] and
             previous["summary"] == item["summary"] and previous["title"] == item["title"] and
+            previous.get("other_headings", []) == item.get("other_headings", []) and
             sorted(previous["tags"]) == sorted(item["tags"])):
         lines.append("  - 摘录未变，完整内容有修改，请打开原文核对。")
     if item["summary"] and item["summary"] != item["title"]:
@@ -130,6 +132,9 @@ def _story(item: dict, labels: list[str], source: Source | None, previous: dict 
             feed = quote(source.feed, safe=":/#?&=%+,;@~-._")
             excerpt = f"[订阅摘录]({feed}) · {excerpt}"
         lines.append("  - " + excerpt)
+    if others := item.get("other_headings"):
+        lines.append(f"  - 同日还有 {len(others)} 项")
+        lines.extend("    - " + _safe(heading) for heading in others)
     return lines
 
 

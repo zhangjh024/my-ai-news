@@ -61,6 +61,7 @@ class Item:
     content_hash: str = ""
     short_summary: str = ""
     subsection: str = ""
+    other_headings: tuple[str, ...] = ()
 
     @property
     def date_label(self) -> str:
