@@ -83,9 +83,9 @@ def load(path: Path = CONFIG) -> list[Source]:
             raise ValueError(f"分类或标识配置无效：{source.id}")
         if source.rule and source.deferred:
             raise ValueError(f"不能同时启用和暂缓：{source.id}")
-        if (source.rule in ("html", "daily")) != bool(source.selectors):
+        if (source.rule in ("html", "daily", "openai-signals")) != bool(source.selectors):
             raise ValueError(f"HTML 规则需要选择器：{source.id}")
-        if source.rule == "html" and not source.selectors.href:
+        if source.rule in ("html", "openai-signals") and not source.selectors.href:
             raise ValueError(f"HTML 规则缺少文章链接：{source.id}")
         if source.listing_url and (source.rule != "html" or
                                    urlsplit(source.listing_url).netloc != urlsplit(source.url).netloc):
@@ -99,7 +99,8 @@ def load(path: Path = CONFIG) -> list[Source]:
                 or (source.rule == "channels") != bool(source.channels)):
             raise ValueError(f"产品订阅配置无效：{source.id}")
         if (source.rule not in ("", "feed", "channels", "anthropic", "html", "daily",
-                                "gemini-log", "prompts", "meta-research", "meta-blog", "openai-library")
+                                "gemini-log", "prompts", "meta-research", "meta-blog",
+                                "openai-library", "openai-signals")
                 or (source.rule == "feed" and not source.feed)):
             raise ValueError(f"采集规则或订阅地址无效：{source.id}")
         if not re.fullmatch(r"[a-z0-9-]+", source.id) or source.id in seen:

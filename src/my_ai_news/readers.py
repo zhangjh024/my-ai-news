@@ -70,7 +70,7 @@ def read_page(source: Source, data: bytes) -> Page:
         return _feed(source, data)
     if source.rule == "anthropic":
         return _anthropic(source, data)
-    if source.rule == "html":
+    if source.rule in ("html", "openai-signals"):
         return _listing(source, data)
     if source.rule == "daily":
         return _daily(source, data)
@@ -158,6 +158,26 @@ def _openai_library(source: Source, data: bytes) -> Page:
                 raise CollectionError("页面仍可展开，但未找到更多文章")
             return Page(visible, extra=tuple(more))
     raise CollectionError("页面时间卡片和完整文章列表无法对应")
+
+
+def _signal_reports(source, document, items):
+    cards = {canonical(urljoin(source.url, path)) for path in document.xpath("//main//a[.//h3]/@href")}
+    seen = {item.link for item in items}
+    for rows in next_data(document, "items"):
+        if not isinstance(rows, list) or not rows or not all(
+            isinstance(r, dict) and r.get("__typename") == "listItem" for r in rows
+        ):
+            continue
+        reports = []
+        for row in rows:
+            month, sep, summary = clean(row["description"]).partition("|")
+            if not sep:
+                raise CollectionError("Signals 报告缺少日期分隔符")
+            reports.append(Item(clean(row["title"]), urljoin(source.url, row["url"]),
+                                listing_date(month.strip()), summary.strip()[:280]))
+        if cards and cards <= {r.link for r in reports}:
+            return tuple(r for r in reports if r.link not in seen)
+    raise CollectionError("Signals 首屏与报告列表不一致")
 
 
 def _meta_research(source: Source, data: bytes) -> Page:
@@ -306,6 +326,11 @@ def _listing(source: Source, data: bytes) -> Page:
     has_more = any(text(b).casefold().rstrip(" ↓→›") in {"load more", "see more", "view more"}
                    for b in buttons)
     has_more = has_more or bool(document.xpath('//nav[@aria-label="pagination"]//a'))
+    if source.rule == "openai-signals":
+        archive = _signal_reports(source, document, items)
+        if has_more and not archive:
+            raise CollectionError("Signals 仍可展开，但没有找到更多报告")
+        return Page(items, extra=archive)
     note = "页面有更多内容，当前只核对首屏" if has_more and not next_url else ""
     if source.browser_section and not extra:
         note = "已检查网页卡片，未覆盖动态加载的最新消息"

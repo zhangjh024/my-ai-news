@@ -72,7 +72,7 @@ company = "OpenAI"
 name = "Signals"
 url = "https://openai.com/signals/"
 notes = "经济研究，有只在这里发的报告"
-rule = "html"
+rule = "openai-signals"
 [source.selectors]
 rows = "//main//a[.//h3 or contains(@data-analytics,\"recent-news-\")]"
 title = "@aria-label | .//h3"

@@ -119,6 +119,22 @@ class TestPublicLists(TestCase):
         with self.assertRaises(CollectionError):
             read_page(source, b"<main>Missing listing</main>")
 
+    def test_signals_visible_and_expanded_reports_use_the_same_original(self):
+        import json
+        from my_ai_news.catalog import load
+        source = next(s for s in load() if s.id == "openai-signals")
+        posts = [{"__typename": "listItem", "title": name, "url": "/" + name + "/",
+                  "description": "May 2025 | Text"} for name in ("first", "more")]
+        card = '<main><a href="/first"><h3>first</h3></a><button>Load more</button></main>'
+        payload = json.dumps([1, json.dumps({"items": posts})])
+        data = (card + "<script>self.__next_f.push(" + payload + ")</script>").encode()
+        page = read_page(source, data)
+        self.assertEqual(len(page.items), 1)
+        self.assertEqual([e.title for e in page.extra], ["more"])
+        self.assertEqual(page.extra[0].published, "2025-05")
+        with self.assertRaises(CollectionError):
+            read_page(source, data.replace(b"/first/", b"/not-the-card/"))
+
     def test_configured_selectors_are_valid_xpath(self):
         from my_ai_news.catalog import load
         from lxml import etree
