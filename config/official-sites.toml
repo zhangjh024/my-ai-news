@@ -604,7 +604,7 @@ company = "xAI"
 name = "Cursor Blog"
 url = "https://cursor.com/blog"
 notes = "价值主要在研究和工程文章，产品文章和 Cursor Changelog 多有重复。去掉 Customers 分类（客户案例）。Cursor 被 SpaceX 收购，11-30 改名 Grok Build，之后的发布多发在 Grok News"
-rule = "html"
+rule = "cursor-blog"
 exclude = ["Customers"]
 require_tags = true
 [source.selectors]

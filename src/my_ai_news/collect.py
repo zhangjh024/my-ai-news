@@ -78,6 +78,11 @@ def collect(source: Source, client: Client, previous: tuple[str, ...] = (),
                     raise CollectionError("动态栏目与上次重叠不足，可能漏收")
                 if not extra_prior and (source.browser_section or seen.intersection(previous)):
                     initial = frozenset(item.key for item in extra if item.key not in seen)
+                elif not extra_prior and previous and source.rule == "cursor-blog":
+                    # First upgrade during a burst. Only entries beyond the
+                    # previous window of the date-ordered archive are backfill.
+                    end = max(i for i, item in enumerate(extra) if item.key in previous)
+                    initial = frozenset(item.key for item in extra[end + 1:])
                 extra_prior = current
                 items.extend(extra)
             batch = select(source, items, "；".join(dict.fromkeys(notes)))

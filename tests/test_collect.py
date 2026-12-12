@@ -23,6 +23,36 @@ def listing(*slugs, nxt="", more=False, omit=False):
 
 
 class TestContinuity(TestCase):
+    def test_cursor_directory_skips_press_and_handles_a_gap_during_upgrade(self):
+        from my_ai_news.catalog import load
+
+        source = next(s for s in load() if s.id == "cursor-blog")
+        def directory(*names):
+            posts = [{"href": f"/blog/{n}", "title": n, "date": "2026-01-02",
+                      "categoryValue": "product", "categoryLabel": "product"} for n in names]
+            cards = "".join(f'<a class="blog-directory__row" href="/blog/{n}"><p>{n}</p>'
+                            '<div><time datetime="2026-01-02"></time><span></span>'
+                            '<span>product</span></div></a>' for n in names[:2])
+            posts.insert(1, dict(posts[0], categoryValue="news", href="/press"))
+            data = json.dumps([1, json.dumps({"posts": posts})])
+            return (f'<main>{cards}<button>View more</button></main>'
+                    f'<script>self.__next_f.push({data})</script>').encode()
+
+        client = Mock()
+        previous = tuple("url:" + source.url + "/" + slug for slug in ["a", "b"])
+        full = directory("new", "next", "third", "a", "b", "old")
+        client.get.return_value = full
+        result = collect(source, client, previous)
+        self.assertEqual([i.title for i in result.batch.items], ["new", "next", "third", "a", "b", "old"])
+        self.assertEqual(result.baseline_keys, {"url:" + source.url + "/old"})
+        self.assertEqual(result.pages, 1)
+        client.get.assert_called_once_with(source.url)
+        for bad in (directory("a", "b"), directory("a", "b", "b"),
+                    full.replace(b">new<", b">mismatch<"), full.replace(b"2026-01-02", b"invalid")):
+            with self.subTest(bad=bad[:50]), self.assertRaises(CollectionError):
+                client.get.return_value = bad
+                collect(source, client)
+
     def test_short_version_feed_can_bridge_a_gap_with_verified_archive_rows(self):
         from my_ai_news.catalog import load
         source = next(s for s in load() if s.id == "claude-code")

@@ -140,7 +140,7 @@ def read_page(source: Source, data: bytes) -> Page:
         return _feed(source, data)
     if source.rule == "anthropic":
         return _anthropic(source, data)
-    if source.rule in ("html", "openai-signals"):
+    if source.rule in ("html", "openai-signals", "cursor-blog"):
         return _listing(source, data)
     if source.rule == "daily":
         return _daily(source, data)
@@ -383,6 +383,31 @@ def listing_date(value: str) -> str:
     return date_text(value)
 
 
+def _cursor_directory(source: Source, document, visible: list[Item], has_more: bool) -> Page:
+    # The page embeds the Press carousel alongside the expandable directory.
+    rows = next((group for group in next_data(document, "posts")
+                 if isinstance(group, list) and group and "categoryValue" in group[0]), [])
+    directory = []
+    for row in rows:
+        if row["categoryValue"] == "news":
+            continue
+        if not row["href"] or not row["categoryLabel"]:
+            raise CollectionError("博客目录缺少链接或分类")
+        published = date_text(row["date"])
+        date.fromisoformat(published[:10])
+        if directory and published > directory[-1].published:
+            raise CollectionError("博客目录没有按日期倒序排列")
+        directory.append(Item(clean(row["title"]), urljoin(source.url, row["href"]),
+                              published, tags=(clean(row["categoryLabel"]),)))
+    if (not visible or directory[:len(visible)] != visible
+            or len({item.link for item in directory}) != len(directory)):
+        raise CollectionError("博客目录与可见卡片不一致或有重复")
+    archive = tuple(directory[len(visible):])
+    if has_more and not archive:
+        raise CollectionError("博客仍可展开，但没有找到更多文章")
+    return Page(visible, extra=archive)
+
+
 def _listing(source: Source, data: bytes) -> Page:
     selectors = source.selectors
     document = html.fromstring(data.decode("utf-8"))
@@ -436,6 +461,11 @@ def _listing(source: Source, data: bytes) -> Page:
     has_more = any(text(b).casefold().rstrip(" ↓→›") in {"load more", "see more", "view more"}
                    for b in buttons)
     has_more = has_more or bool(document.xpath('//nav[@aria-label="pagination"]//a'))
+    if source.rule == "cursor-blog":
+        has_more = has_more or bool(document.xpath(
+            '//main//*[contains(@class,"blog-directory__item")]//button[starts-with(normalize-space(.),"View ")]'
+        ))
+        return _cursor_directory(source, document, items, has_more)
     if source.rule == "openai-signals":
         archive = _signal_reports(source, document, items)
         if has_more and not archive:

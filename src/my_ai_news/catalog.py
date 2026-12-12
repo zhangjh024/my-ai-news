@@ -103,9 +103,10 @@ def load(path: Path = CONFIG) -> list[Source]:
                                        source.rule != "feed" or source.identity != "version" or
                                        urlsplit(source.url).netloc != urlsplit(source.feed).netloc):
             raise ValueError(f"版本历史需要同站的版本订阅：{source.id}")
-        if (source.rule in ("html", "daily", "openai-signals")) != bool(source.selectors):
+        listings = ("html", "openai-signals", "cursor-blog")
+        if (source.rule in (*listings, "daily")) != bool(source.selectors):
             raise ValueError(f"HTML 规则需要选择器：{source.id}")
-        if source.rule in ("html", "openai-signals") and not source.selectors.href:
+        if source.rule in listings and not source.selectors.href:
             raise ValueError(f"HTML 规则缺少文章链接：{source.id}")
         if source.listing_url and (source.rule != "html" or
                                    urlsplit(source.listing_url).netloc != urlsplit(source.url).netloc):
@@ -118,9 +119,9 @@ def load(path: Path = CONFIG) -> list[Source]:
         if (source.channels is not None and not isinstance(source.channels, dict)
                 or (source.rule == "channels") != bool(source.channels)):
             raise ValueError(f"产品订阅配置无效：{source.id}")
-        if (source.rule not in ("", "feed", "channels", "anthropic", "html", "daily",
+        if (source.rule not in ("", "feed", "channels", "anthropic", *listings, "daily",
                                 "gemini-log", "prompts", "meta-research", "meta-blog",
-                                "openai-library", "openai-signals")
+                                "openai-library")
                 or (source.rule == "feed" and not source.feed)):
             raise ValueError(f"采集规则或订阅地址无效：{source.id}")
         if not re.fullmatch(r"[a-z0-9-]+", source.id) or source.id in seen:
