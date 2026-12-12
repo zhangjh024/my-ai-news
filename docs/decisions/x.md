@@ -136,6 +136,11 @@
 - [The Verge 关于 Dots 邮件功能的报道](https://www.theverge.com/ai-artificial-intelligence/1052462/openais-dots-can-have-their-own-email-now)在正文中链接到 @ChatGPT 的帖子，页面提供的引文也署名 ChatGPT（@ChatGPT）。[Techmeme 收录的 Axios 报道](https://techmeme.com/261125/p31)在讨论区把 Dario Amodei 与 @darioamodei 列在一起，账号名与清单忽略大小写后一致。
 - 这两项只有媒体佐证。没有进入 X，账号归属、近期发帖以及旧账号 @ChatGPTapp 的存续情况没能独立核实。
 
+## 2026-12-12 核对聚合页的署名和同名的应用指令
+
+- 14:50 UTC 读取的 [Techmeme 首页](https://www.techmeme.com/)中，OpenAI 发布消息的讨论区把 Aaron Levie 和 @levie 列在一起，同一条引文的链接也使用该账号。只有媒体佐证，没能核实账号现状或本人职务。另查 Google 消息的归档页时收到 HTTP 403，已停止访问该站，没能核实归档中的署名。
+- [Grok Build 的改名公告](https://forum.cursor.com/t/cursor-is-now-grok-build/179623)和[协作功能说明](https://cursor.com/changelog/multiplayer-slack)中也出现了 @Build，语境是团队协作工具中的调用方式，不能据此确认 X 账号。没有打开 X 或 Twitter。
+
 ## 待定
 
 - **兼有媒体与产品团队身份时怎么分级**：例如 swyx 可以按 Cognition 团队成员转到二级，也可先保留三级，等可核对具体发帖后再决定。建议先保留三级。任职关系已确认，是否经常发布自己团队的一手消息还没能核实。
