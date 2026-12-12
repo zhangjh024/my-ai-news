@@ -253,6 +253,13 @@ company = "Google"
 name = "Google DeepMind Publications"
 url = "https://deepmind.google/research/publications/"
 notes = "论文列表"
+rule = "html"
+[source.selectors]
+rows = "//main//a[@class=\"list-group__link\"]"
+title = ".//span[@class=\"list-group__description\"]"
+href = "@href"
+date = ".//span[@class=\"list-group__date\"]"
+next = "//a[@aria-label=\"Next page\"]/@href"
 
 [[source]]
 id = "deepmind-institute"
@@ -260,6 +267,13 @@ company = "Google"
 name = "DeepMind Institute"
 url = "https://institute.deepmind.com/"
 notes = "关于 AGI 的长文"
+rule = "html"
+[source.selectors]
+rows = "//main//a[.//h2 and .//time]"
+title = ".//h2"
+href = "@href"
+date = ".//time/@datetime"
+summary = ".//div[@class=\"abstract\"]"
 
 [[source]]
 id = "google-research"

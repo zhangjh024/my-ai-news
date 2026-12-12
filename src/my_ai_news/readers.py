@@ -127,6 +127,9 @@ _MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
 
 
 def listing_date(value: str) -> str:
+    european = re.fullmatch(r"(\d{1,2}) ([a-zA-Z]{3,}) (\d{4})", value)
+    if european:
+        value = f"{european[2]} {european[1]}, {european[3]}"
     match = re.fullmatch(r"([a-zA-Z]{3,})\.?\s+(\d{1,2},?\s+)?(\d{4})", value)
     if match and match[1][:3].lower() in _MONTHS:
         month = _MONTHS.index(match[1][:3].lower()) + 1
