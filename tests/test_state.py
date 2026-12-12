@@ -35,6 +35,26 @@ class TestState(TestCase):
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name)
 
+    def test_version_date_corrections_do_not_store_details_or_hide_real_edits(self):
+        from my_ai_news.catalog import load
+        source = next(s for s in load() if s.id == "muse-code")
+        page = b"""<main><article><h2 id="a"><a href="#a">2.0.1</a></h2>
+            <p><em>December 8, 2026</em></p><ul><li>First</li><li>Other detail</li></ul>
+            </article></main>"""
+        with database(self.path) as db:
+            result = run(db, page, source)
+            self.assertEqual(result.preview[0].version_body, "")
+            corrected = page.replace(b"December 8", b"December 9")
+            self.assertEqual(run(db, corrected, source).revised, 0)
+            item = json.loads(db.execute("SELECT item FROM entries").fetchone()[0])
+            self.assertEqual(item["published"], "2026-12-09")
+            self.assertEqual(item["summary"], "First")
+            self.assertNotIn("version_body", item)
+            self.assertEqual(run(db, page.replace(b"Other", b"More"), source).revised, 1)
+            for raw in db.execute("SELECT item, previous FROM changes").fetchone():
+                self.assertNotIn("detail", raw)
+                self.assertNotIn("version_body", raw)
+
     def test_new_product_tab_keeps_history_without_reporting_a_backlog(self):
         from my_ai_news.catalog import load
         source = next(s for s in load() if s.id == "antigravity-changelog")

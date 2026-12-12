@@ -543,7 +543,9 @@ def _listing(source: Source, data: bytes) -> Page:
             labels = [labels]
         tags = tuple(filter(None, (text(tag) for tag in labels)))
         uid = first(row, selectors.uid)
-        digest = ""
+        stamp = first(row, selectors.date)
+        published = listing_date(stamp)
+        digest = version_body = ""
         summary = first(row, selectors.summary)
         if selectors.details:
             parts = [text(node) for node in row.xpath(selectors.details)]
@@ -585,18 +587,27 @@ def _listing(source: Source, data: bytes) -> Page:
                     break
                 if isinstance(block.tag, str) and block.tag not in ("script", "style"):
                     blocks.append(text(block))
-            body = clean(" ".join(blocks))
-            if not body:
+            # Only a standalone, valid date is metadata. An emphasized
+            # warning in the same position is part of the release notes.
+            if stamp:
+                try:
+                    date.fromisoformat(published)
+                except ValueError:
+                    published = ""
+                if published and blocks and blocks[0] == stamp:
+                    blocks.pop(0)
+            version_body = clean(" ".join(blocks))
+            if not version_body:
                 raise CollectionError("版本小节缺少内容")
-            digest = sha256(body.encode()).hexdigest()
-            if summary not in body:
+            digest = sha256(version_body.encode()).hexdigest()
+            if summary not in version_body:
                 summary = ""
         in_section = (source.browser_section
                       and next(row.iterancestors(source.browser_section), None) is not None)
         target = extra if in_section else items
         target.append(Item(selectors.prefix + title, urljoin(source.listing_url or source.url, link),
-                           listing_date(first(row, selectors.date)),
-                           summary[:280], tags, uid, review=source.review_only, content_hash=digest))
+                           published, summary[:280], tags, uid, review=source.review_only,
+                           content_hash=digest, version_body=version_body))
     if selectors.tabs:
         return _panels(document, selectors.tabs, rows, items)
     next_url = first(document, selectors.next)

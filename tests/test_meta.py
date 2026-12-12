@@ -46,6 +46,32 @@ class TestMeta(TestCase):
         self.assertNotEqual(first.fingerprint, changed.fingerprint)
         self.assertEqual(same.fingerprint, old.fingerprint)
 
+    def test_version_date_is_metadata_but_other_emphasized_text_is_content(self):
+        from hashlib import sha256
+        from my_ai_news.catalog import load
+
+        source = next(s for s in load() if s.id == "muse-code")
+
+        def entry(stamp="", detail="Detail"):
+            p = f"<p><em>{stamp}</em></p>" if stamp else ""
+            data = f"""<main><article><h2 id="a"><a href="#a">1.2.3</a></h2>
+                {p}<ul><li>Fix</li><li>{detail}</li></ul></article></main>"""
+            return read_page(source, data.encode()).items[0]
+
+        plain = entry()
+        dated = entry("December 8, 2026")
+        old = sha256(b"December 8, 2026 Fix Detail").hexdigest()
+        self.assertEqual(dated.published, "2026-12-08")
+        self.assertEqual(plain.fingerprint, dated.fingerprint)
+        legacy = json.dumps({"content_hash": old, "published": "2026-12-08"})
+        for new in (plain, dated, entry("December 9, 2026")):
+            self.assertEqual(new.fingerprint, dated.fingerprint)
+            self.assertTrue(new.matches(old, legacy))
+        self.assertFalse(entry("December 9, 2026", "Edited").matches(old, legacy))
+        for label in ("Important", "February 30, 2026"):
+            self.assertEqual(entry(label).published, "")
+            self.assertNotEqual(entry(label).fingerprint, plain.fingerprint)
+
     def test_version_links_cannot_point_to_a_different_or_ambiguous_section(self):
         from my_ai_news.catalog import load
         source = next(s for s in load() if s.id == "muse-code")

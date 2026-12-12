@@ -247,7 +247,9 @@ def _save(db: sqlite3.Connection, run: int, config: Source, now: str,
             tags = tuple(json.loads(old["item"])["tags"])
             if {t.casefold() for t in item.tags} <= {t.casefold() for t in tags}:
                 item = replace(item, tags=tags)
-        payload = json.dumps(asdict(item), ensure_ascii=False)
+        record = asdict(item)
+        record.pop("version_body")  # Only needed while comparing the incoming page.
+        payload = json.dumps(record, ensure_ascii=False)
         if (last and not old and item.key in snapshot.new_section_keys
                 and _predates_check(item.published, last["observed"], now)):
             historical += 1
@@ -275,8 +277,9 @@ def _save(db: sqlite3.Connection, run: int, config: Source, now: str,
         WHERE id=?
     """, (status, batch.note, json.dumps(snapshot.anchors), batch.scanned,
           batch.filtered, batch.duplicates, len(batch.items), run))
-    return Result(status, batch.note, len(batch.items), **counts,
-                  preview=tuple(batch.items[:3]) if baseline else ())
+    preview = tuple(replace(i, version_body="") if i.version_body else i
+                    for i in batch.items[:3]) if baseline else ()
+    return Result(status, batch.note, len(batch.items), **counts, preview=preview)
 
 
 def update(db: sqlite3.Connection, source: Source, client: Client, now: str) -> Result:

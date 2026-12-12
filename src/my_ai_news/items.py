@@ -79,6 +79,8 @@ class Item:
     subsection: str = ""
     other_headings: tuple[str, ...] = ()
     page_hash: str = ""
+    # Temporary input for checking legacy hashes, never part of the stored record.
+    version_body: str = field(default="", compare=False, repr=False)
 
     @property
     def date_label(self) -> str:
@@ -127,6 +129,17 @@ class Item:
         if self.fingerprint == fingerprint:
             return True
         old = json.loads(previous)
+        if self.version_body and old.get("published") and old.get("content_hash") == fingerprint:
+            # Older Muse Code records included the date paragraph. Compare the
+            # full text against that exact hash even if the date has since moved.
+            try:
+                stamp = datetime.fromisoformat(old["published"])
+            except ValueError:
+                return False
+            for month in (stamp.strftime("%B"), stamp.strftime("%b")):
+                legacy = f"{month} {stamp.day}, {stamp.year} {self.version_body}"
+                if sha256(legacy.encode()).hexdigest() == fingerprint:
+                    return True
         # On upgrade compare only fields actually available to the old reader.
         if self.page_hash and not old.get("page_hash"):
             return replace(self, page_hash="").matches(fingerprint, previous)
