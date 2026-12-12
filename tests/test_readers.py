@@ -65,6 +65,10 @@ class TestFeed(TestCase):
 
 
 class TestPublicLists(TestCase):
+    def test_inline_word_break_does_not_split_version(self):
+        from my_ai_news.readers import snippet
+        self.assertEqual(snippet("<p>demo-<b>1.<wbr>2</b></p><p>Test</p>"), "demo-1.2 Test")
+
     def test_html_rules_and_month_precision(self):
         from my_ai_news.catalog import Selectors
         rules = Selectors(rows="//article", title="h2", href="a/@href", date="time",

@@ -21,11 +21,11 @@ def snippet(value: str) -> str:
             fragment = html.fragment_fromstring(value, create_parent=True)
             for node in fragment.xpath(".//script | .//style"):
                 node.drop_tree()
-            value = " ".join(fragment.itertext())
+            value = text(fragment)
         except etree.ParserError:
             return ""
-    text = clean(value)
-    return text[:280] + ("…" if len(text) > 280 else "")
+    value = clean(value)
+    return value[:280] + ("…" if len(value) > 280 else "")
 
 
 def _feed(source: Source, data: bytes) -> Page:
@@ -124,7 +124,18 @@ def _anthropic(source: Source, data: bytes) -> Page:
 def text(node) -> str:
     if isinstance(node, str):
         return clean(node)
-    return clean(" ".join(node.itertext()))
+    # Inline markup may split one identifier across several nodes. Only block
+    # elements and explicit line breaks imply a space between adjacent words.
+    chunks = []
+    for event, element in etree.iterwalk(node, events=("start", "end")):
+        if event == "start" and element.text and isinstance(element.tag, str):
+            chunks.append(element.text)
+        if event == "end":
+            if element.tag in {"p", "br", "li", "div", "h1", "h2", "h3", "h4", "pre"}:
+                chunks.append(" ")
+            if element is not node and element.tail:
+                chunks.append(element.tail)
+    return clean("".join(chunks))
 
 
 _MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()

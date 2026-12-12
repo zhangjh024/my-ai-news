@@ -534,6 +534,13 @@ company = "xAI"
 name = "Grok API Release notes"
 url = "https://docs.grok.com/developers/release-notes"
 notes = "API 的新模型、新功能和下线通知，按月记录。docs.x.ai 已跳到 docs.grok.com"
+rule = "html"
+[source.selectors]
+rows = "//h3[@id and a[starts-with(@href, \"#\")]]"
+title = "a"
+href = "a/@href"
+summary = "../following-sibling::*[1][self::p]"
+date = "concat(../../../div[1]/div/text()[1], \" \", substring-after(preceding::h2[1], \" \"))"
 
 [[source]]
 id = "cursor-blog"
