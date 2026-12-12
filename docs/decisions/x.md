@@ -115,6 +115,11 @@
 - FirstMark 团队页返回 403，已停止访问该站。另在 [Matt Turck 本人的网站](https://www.mattturck.com/about)确认他是 FirstMark 合伙人，列有 MAD 播客和 @mattturck。
 - **合计**：和二级用相同办法核对，三级 11 个账号都能从本人或机构的公开页面找到入口。没有访问 X 或 Twitter，没能核实各账号近期发帖和原创比例。
 
+## 2026-12-12 复核 AK 的内容范围
+
+- 从 [AK 的个人页](https://huggingface.co/akhaliq)找到置顶的图像编辑演示，打开[项目说明](https://huggingface.co/spaces/akhaliq/Qwen-Image-Edit-2511-LoRAs-Fast/blob/main/README.md)核对。这是他账号下的 Qwen Image Edit LoRA 演示，只读说明页，没运行应用。
+- 能核实的公开工作除了论文整理还有工具演示。没能核实这些内容有没有发到 X，也没有依据判定所有帖子都是转述。清单保留三级，标明这项判断的证据缺口。
+
 ## 待定
 
 - **兼有媒体与产品团队身份时怎么分级**：例如 swyx 可以按 Cognition 团队成员转到二级，也可先保留三级，等可核对具体发帖后再决定。建议先保留三级。任职关系已确认，是否经常发布自己团队的一手消息还没能核实。

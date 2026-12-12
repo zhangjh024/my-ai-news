@@ -63,7 +63,7 @@
 | Andrej Karpathy | https://x.com/karpathy | 做 AI 教学视频，OpenAI 创始成员 |
 | swyx | https://x.com/swyx | Latent Space 播客、AI Engineer 大会，也在 Cognition 工作 |
 | 吴恩达 | https://x.com/AndrewYNg | DeepLearning.AI 创办人、Coursera 联合创始人 |
-| AK | https://x.com/_akhaliq | AI 论文速览，都是转述，没有一手消息 |
+| AK | https://x.com/_akhaliq | 整理 Daily Papers，在 Hugging Face 上也有图像编辑演示。X 上的一手消息占比没能核实 |
 | Rowan Cheung | https://x.com/rowancheung | AI 日报 The Rundown 创始人 |
 | Peter Yang | https://x.com/petergyang | Behind the Craft 作者，做 AI 教程和访谈 |
 | Dan Shipper | https://x.com/danshipper | Every 联合创始人兼 CEO，写 AI 专栏 Chain of Thought |
