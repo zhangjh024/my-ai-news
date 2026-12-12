@@ -12,6 +12,12 @@
 - 直接打开 [Wechat2RSS 订阅](https://wechat2rss.xlab.app/feed/c74ed6db00cfbf16f2a048a165b4453f982681f0.xml)和 [BestBlogs 订阅](https://wechat2rss.bestblogs.dev/feed/39fc51b0b1316137e608c45da5dbbca4f9eb9538.xml)，标题都是千问AI平台。前者 20 篇，后者 10 篇。后者与前者开头 10 篇的原文地址、标题和时间逐一相同，所有链接中的 `__biz` 也一致。最新一篇都标为北京时间 2026-12-08 01:02。
 - 只核对公开订阅，未重新请求受限的微信原文。没能核实改名日期。清单保留两行并说明对应关系，不把不同地址数当作已核实的账号数。
 
+## 2026-12-12 用公开目录检查公众号清单的地址
+
+- 分别打开 [Wechat2RSS 完整列表](https://wechat2rss.xlab.app/list/list.html)和 [BestBlogs 公开订阅目录](https://github.com/ginobefun/BestBlogs/blob/main/opml/bestblogs_wechat2rss_opml_all.opml)，读取公开列出的地址，逐项与本地清单比对。
+- 清单里 114 个 BestBlogs 地址都在其目录中。39 个不同的 Wechat2RSS 地址中，21 个能在对应目录直接找到，18 个没列出。后者有 13 个能在 BestBlogs 目录里找到同名条目，暂未据此认定为同一账号。
+- 不能把目录未列出视为订阅失效。量子位不在本次目录里，但此前在本轮实际打开订阅时仍能看到文章。目录比对只能核实收录关系，不能证明各项可读、还在更新或微信原文可访问。
+
 ## 待定
 
 - 阿里云开发者可保留为单独的旧名行，也可合并到千问AI平台的备注。建议合并，两个目录指向同一账号，单列容易重复采集。合并前先按清单中的订阅地址去重。
