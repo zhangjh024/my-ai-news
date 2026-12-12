@@ -1,7 +1,40 @@
 import argparse
+from datetime import datetime, timezone
+from pathlib import Path
+import sqlite3
 import sys
 
 from . import catalog
+
+
+def run_collection(entries, args, parser):
+    from .http import Client
+    from .state import DEFAULT_DIR, database, update
+
+    active = [s for s in entries if s.rule]
+    ids = {s.id for s in active}
+    if missing := set(args.source) - ids:
+        parser.error("未接入或未知的来源：" + ", ".join(sorted(missing)))
+    selected = [s for s in active if not args.source or s.id in args.source]
+    if not selected:
+        parser.error("没有可采集的来源")
+    print(f"本轮 {len(selected)} 个来源，清单共 {len(entries)} 个，尚未接入 {len(entries) - len(active)} 个")
+    client = Client()
+    failed = False
+    with database(args.data_dir or DEFAULT_DIR) as db:
+        for source in selected:
+            now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            result = update(db, source, client, now)
+            if result.status == "error":
+                failed = True
+                print(f"{source.id} 失败，{result.note}", file=sys.stderr, flush=True)
+                continue
+            title = "首次建基线" if result.status == "baseline" else "检查完成"
+            print(f"{source.id} {title}，保留 {result.count}，新增 {result.new}，"
+                  f"修订 {result.revised}，待核对 {result.review}。{result.note}", flush=True)
+            for item in result.preview:
+                print(f"  {item.published or '日期未知'}  {item.title}  {item.url}", flush=True)
+    return int(failed)
 
 
 def main() -> int:
@@ -11,9 +44,14 @@ def main() -> int:
     actions = sources.add_mutually_exclusive_group()
     actions.add_argument("--write", action="store_true", help="按配置生成官网清单")
     actions.add_argument("--check", action="store_true", help="检查清单与配置一致")
+    collect = commands.add_parser("collect", help="采集并保存增量，首次只建基线")
+    collect.add_argument("--source", action="append", default=[], help="限制到指定信源 ID，可重复")
+    collect.add_argument("--data-dir", type=Path, help="本地状态目录，试跑请用临时目录")
     args = parser.parse_args()
     try:
         entries = catalog.load()
+        if args.command == "collect":
+            return run_collection(entries, args, parser)
         if args.check:
             if catalog.LIST.read_text(encoding="utf-8") != catalog.markdown(entries):
                 parser.error("清单和配置不一致，请检查差异后运行 ./news sources --write")
@@ -23,7 +61,12 @@ def main() -> int:
         else:
             for s in entries:
                 print(f"{s.id:24} {s.rule or '未接入':12} {s.label}")
-    except (OSError, ValueError) as exc:
+    except ModuleNotFoundError as exc:
+        if exc.name != "lxml":
+            raise
+        print("缺少 lxml，请在虚拟环境中安装 requirements.txt", file=sys.stderr)
+        return 1
+    except (OSError, ValueError, sqlite3.Error) as exc:
         print(exc, file=sys.stderr)
         return 1
     return 0

@@ -1,0 +1,142 @@
+"""Durable per-source checkpoints and a change log independent of report delivery."""
+
+from contextlib import closing, contextmanager
+from dataclasses import asdict, dataclass
+import fcntl
+import json
+from pathlib import Path
+import sqlite3
+
+from .catalog import Source
+from .collect import Snapshot, collect
+from .http import Client, CollectionError
+from .items import Item
+
+DEFAULT_DIR = Path.home() / ".local" / "share" / "my-ai-news"
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS runs (
+    id INTEGER PRIMARY KEY,
+    source TEXT NOT NULL,
+    observed TEXT NOT NULL,
+    status TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    anchors TEXT,
+    scanned INTEGER DEFAULT 0,
+    filtered INTEGER DEFAULT 0,
+    duplicates INTEGER DEFAULT 0,
+    accepted INTEGER DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS by_source ON runs(source, id);
+CREATE TABLE IF NOT EXISTS entries (
+    source TEXT NOT NULL,
+    key TEXT NOT NULL,
+    link TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    item TEXT NOT NULL,
+    first_seen TEXT NOT NULL,
+    last_seen TEXT NOT NULL,
+    PRIMARY KEY(source, key)
+);
+CREATE INDEX IF NOT EXISTS by_link ON entries(link);
+CREATE TABLE IF NOT EXISTS changes (
+    run INTEGER NOT NULL REFERENCES runs(id),
+    source TEXT NOT NULL,
+    key TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    link TEXT NOT NULL,
+    item TEXT NOT NULL,
+    previous TEXT,
+    PRIMARY KEY(run, key)
+);
+CREATE TABLE IF NOT EXISTS reports (
+    day TEXT PRIMARY KEY,
+    written TEXT NOT NULL,
+    through_run INTEGER NOT NULL,
+    path TEXT NOT NULL
+);
+"""
+
+
+@contextmanager
+def database(directory: Path):
+    """Hold a process lock across fetching, checkpointing and report creation."""
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with (directory / ".lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise OSError("该目录已有任务在运行") from exc
+        with closing(sqlite3.connect(directory / "news.sqlite3")) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA foreign_keys=ON")
+            db.executescript(_SCHEMA)
+            with db:
+                db.execute("UPDATE runs SET status='error', note='上次采集中断' WHERE status='running'")
+            yield db
+
+
+@dataclass(frozen=True)
+class Result:
+    status: str
+    note: str
+    count: int = 0
+    new: int = 0
+    revised: int = 0
+    review: int = 0
+    preview: tuple[Item, ...] = ()
+
+
+def _save(db: sqlite3.Connection, run: int, source: str, now: str,
+          snapshot: Snapshot, baseline: bool) -> Result:
+    counts = {"new": 0, "revised": 0, "review": 0}
+    batch = snapshot.batch
+    status = "baseline" if baseline else "ok"
+    for item in batch.items:
+        old = db.execute("SELECT fingerprint, item FROM entries WHERE source=? AND key=?",
+                         (source, item.key)).fetchone()
+        payload = json.dumps(asdict(item), ensure_ascii=False)
+        if not baseline and (not old or item.fingerprint != old["fingerprint"]):
+            kind = "revised" if old else "new"
+            if item.review:
+                kind = "review"
+            # A later listing of the same original is another attribution, not another story.
+            known = not old and db.execute("SELECT 1 FROM entries WHERE link=? LIMIT 1",
+                                           (item.link,)).fetchone()
+            if not known:
+                db.execute("INSERT INTO changes VALUES (?, ?, ?, ?, ?, ?, ?)",
+                           (run, source, item.key, kind, item.link, payload, old["item"] if old else None))
+                counts[kind] += 1
+        db.execute("""
+            INSERT INTO entries VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(source, key) DO UPDATE SET
+              link=excluded.link, fingerprint=excluded.fingerprint,
+              last_seen=excluded.last_seen, item=excluded.item
+        """, (source, item.key, item.link, item.fingerprint, payload, now, now))
+    db.execute("""
+        UPDATE runs SET status=?, note=?, anchors=?, scanned=?, filtered=?, duplicates=?, accepted=?
+        WHERE id=?
+    """, (status, batch.note, json.dumps(snapshot.anchors), batch.scanned,
+          batch.filtered, batch.duplicates, len(batch.items), run))
+    return Result(status, batch.note, len(batch.items), **counts,
+                  preview=tuple(batch.items[:3]) if baseline else ())
+
+
+def update(db: sqlite3.Connection, source: Source, client: Client, now: str) -> Result:
+    last = db.execute("""
+        SELECT anchors FROM runs WHERE source=? AND status IN ('baseline', 'ok')
+        ORDER BY id DESC LIMIT 1
+    """, (source.id,)).fetchone()
+    previous = tuple(json.loads(last["anchors"])) if last else ()
+    with db:
+        run = db.execute("INSERT INTO runs(source, observed, status) VALUES (?, ?, 'running')",
+                         (source.id, now)).lastrowid
+    try:
+        snapshot = collect(source, client, previous)
+        # No partial batch or progress marker survives a failed write.
+        with db:
+            return _save(db, run, source.id, now, snapshot, last is None)
+    except (CollectionError, ValueError, OverflowError) as exc:
+        with db:
+            db.execute("UPDATE runs SET status='error', note=? WHERE id=?", (str(exc), run))
+        return Result("error", str(exc))
