@@ -966,6 +966,12 @@
 - **处理**：有缺导语的新文章时，额外读取一次同站文章列表。只用原文链接、标题和日期全都能对上的卡片，重复卡片的导语冲突时留空。建基线、升级旧库和重读都不追抓历史文章。遇到访问限制会停止并标明部分失败，已拿到的订阅消息保留。
 - **回放**：移出上述 8 篇，用其余 42 篇建基线。放回后报新 8 篇，4 篇的导语与官网卡片逐字一致，另外 4 篇提示没能核实。再跑只读订阅，导语仍可在日报和按日期回看中看到，新增和修订都是 0。
 
+## 2026-12-12 Google AI 博客的图片说明被当成文章摘要
+
+- **怎么发现的**：对照官网两个栏目的同一篇原文，发现[农业合作](https://blog.google/innovation-and-ai/infrastructure-and-cloud/global-network/american-farm-bureau-federation-partnership/)的摘要只有草地上的谷仓。打开[编码工具支持](https://blog.google/innovation-and-ai/technology/developers-tools/google-ai-ultra-eligible-coding-agents/)和[软件工程访谈](https://blog.google/innovation-and-ai/technology/developers-tools/google-antigravity-varun-mohan/)核对，文章有独立的文字介绍，旧程序却提取了海报和人物照片的说明。
+- **原因**：AI 栏目订阅 20 条中有 10 条把 `media:description` 放在文章的 `description` 前面。按同名字段取第一处会读到配图说明。现在解析文章时跳过 Media RSS 附件的字段。升级旧库时只用配图旧指纹核对，不能证明文章在首次纠正前是否改过摘要。
+- **复核**：在试跑库副本上回放含媒体字段的 7 个官网订阅，各跑 2 次，均无新增和修订。AI 栏目 20 条与 XML 中的文章描述逐一相符。按日回看时，原来有问题的 10 篇都显示了正确摘要。原库校验值不变。另用合成样例确认，仅改图片说明不报修订，之后改文章摘要会报。
+
 ## 待定
 
 - Google 开发者博客可以沿用全栏目、只收 AI 和 Gemini，或保留全栏目并单列疑似客户案例复核。建议选最后一种。抽查时白名单会漏掉 5 篇与 AI 相关的文章，不能把标签外的内容一概排除。

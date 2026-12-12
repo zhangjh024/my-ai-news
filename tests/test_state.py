@@ -239,6 +239,26 @@ class TestState(TestCase):
             caught_up = update(db, SOURCE, client, NOW)
             self.assertEqual((caught_up.new, caught_up.revised), (1, 1))
 
+    def test_migrating_an_image_caption_is_quiet_but_article_edits_still_count(self):
+        from my_ai_news.items import Item
+        data = b"""<rss xmlns:m="http://search.yahoo.com/mrss/"><channel><item>
+            <title>News</title><link>/one</link><m:description>Photo</m:description>
+            <description>New product</description></item></channel></rss>"""
+        old = Item("News", "https://example.org/one", summary="Photo")
+        with database(self.path) as db:
+            run(db, data)
+            db.execute("UPDATE entries SET item=json_remove(json_set(item,'$.summary','Photo'),"
+                       "'$.legacy_caption_hash'), fingerprint=?", (old.fingerprint,))
+            result = run(db, data)
+            self.assertEqual((result.status, result.new, result.revised), ("ok", 0, 0))
+            current = db.execute("SELECT item FROM entries").fetchone()[0]
+            self.assertIn("New product", current)
+            self.assertNotIn("Photo", current)
+            self.assertEqual(run(db, data.replace(b"Photo", b"Other image")).revised, 0)
+            self.assertEqual(run(db, data.replace(b"New product", b"Other product")).revised, 1)
+            self.assertEqual(run(db, data.replace(b"New product", b"Photo")).revised, 1)
+            self.assertEqual(run(db, data).revised, 1)
+
     def test_improved_excerpts_do_not_report_an_old_version_as_edited(self):
         base = b"""<rss xmlns:c="urn:test"><channel><item>
             <title>Release 1.2.3</title><link>/version</link><description>1.2.3</description>

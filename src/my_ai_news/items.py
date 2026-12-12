@@ -62,6 +62,7 @@ class Item:
     short_summary: str = ""
     # An optional excerpt from the linked article is not a change to the feed.
     article_lead: str = ""
+    legacy_caption_hash: str = ""
 
     @classmethod
     def from_record(cls, record: dict) -> "Item":
@@ -107,6 +108,9 @@ class Item:
             return True
         old = json.loads(previous)
         # On upgrade compare only fields actually available to the old reader.
+        if ("legacy_caption_hash" not in old and self.legacy_caption_hash
+                and self.legacy_caption_hash == fingerprint and not self.content_hash):
+            return True
         if self.content_hash and not old.get("content_hash"):
             summary = self.summary if old.get("summary") else ""
             return replace(self, content_hash="", summary=summary).matches(fingerprint, previous)

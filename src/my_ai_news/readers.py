@@ -49,6 +49,15 @@ def feed_page(source: Source, data: bytes, *,
     entries = root.findall("./{*}channel/{*}item") or root.findall("{*}entry") or root.findall("{*}item")
     items = []
     for entry in entries:
+        # A Media RSS title, category or caption describes the attachment.
+        # Keep only a comparison hash for older readers that used its caption.
+        caption = ""
+        first_description = entry.find("{*}description")
+        for media in entry.findall("{http://search.yahoo.com/mrss/}*"):
+            if media is first_description:
+                caption = _excerpt(_plain_text(clean(media.text)))
+            entry.remove(media)
+
         def field(name):
             return clean(entry.findtext("{*}" + name))
 
@@ -79,6 +88,8 @@ def feed_page(source: Source, data: bytes, *,
                 short, summary = summary, fuller
         item = Item(title, url, published, summary, tags, uid, updated=date_text(field("updated")),
                     short_summary=short)
+        if caption and caption != summary:
+            item = replace(item, legacy_caption_hash=replace(item, summary=caption).fingerprint)
         if source.track_details:
             if not summary or summary in title:
                 raise CollectionError("订阅条目缺少可比对的正文，未推进进度")

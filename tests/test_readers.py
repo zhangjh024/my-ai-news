@@ -19,6 +19,27 @@ RSS = b"""<rss><channel>
 
 
 class TestFeed(TestCase):
+    def test_media_metadata_is_neither_a_story_nor_its_lead(self):
+        data = b"""<rss xmlns:photo="http://search.yahoo.com/mrss/"><channel>
+          <item><photo:title>Photo</photo:title><title>News</title><link>/one</link>
+            <photo:description>Image caption</photo:description><photo:category>AI</photo:category>
+            <description>&lt;img src="pic"&gt;Story summary</description><category>Tools</category></item>
+          <item><title>Other</title><link>/two</link>
+            <photo:description>Image only</photo:description><photo:content>Clip</photo:content></item>
+        </channel></rss>"""
+        lead, empty = read_page(SOURCE, data).items
+        self.assertEqual((lead.title, lead.summary, lead.tags), ("News", "Story summary", ("Tools",)))
+        self.assertEqual(empty.summary, "")
+        self.assertNotIn("Image caption", repr(lead))
+        self.assertNotIn("Image only", repr(empty))
+
+    def test_atom_content_after_media_is_used_without_losing_the_native_namespace(self):
+        data = b"""<feed xmlns="http://www.w3.org/2005/Atom" xmlns:m="http://search.yahoo.com/mrss/">
+            <entry><title>New</title><link href="/story"/><m:content url="/image"/>
+            <m:description>Banner</m:description><content>Article text</content></entry></feed>"""
+        item, = read_page(SOURCE, data).items
+        self.assertEqual(item.summary, "Article text")
+
     def test_release_edits_behind_a_fixed_summary(self):
         data = b"""<feed><entry><title>Log</title><link href="/v1"/>
             <summary>Preview</summary><content>&lt;p&gt;First&lt;/p&gt;</content>
