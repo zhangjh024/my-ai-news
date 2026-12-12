@@ -185,6 +185,11 @@
 
 - [Muse 博客](https://muse.ai/blog)有 4 篇文章，最近一篇日期为 2026-11-13。其中[关于 Muse 安全设计的文章](https://muse.ai/blog/security-and-safety-for-ai-agents-our-approach-with-muse)也出现在 Meta 研究主页。两份列表与原文标题、日期 2026-09-08 一致。保留两个出处，沿用原文地址合并消息。
 
+## 2026-12-12 Muse Code 版本和日期
+
+- Chrome 打开[更新页](https://dev.meta.ai/docs/muse-code/changelog)，与[官方 Markdown](https://dev.meta.ai/docs/muse-code/changelog.md)核对，33 个版本标题顺序一致。首个版本 1.4.28 显示 2026-12-08，另外 32 个版本标题下未标日期。已改正清单中“页面上没有日期”的备注。
+- 按版本识别条目，保留网页锚点和首项摘要，完整小节计算指纹。回放发现 HTML 注释会导致解析失败，已跳过注释。测试确认版本之间不串日期，摘要之外的补充会记为修订。
+
 ## 待定
 
 - 是否安装系统定时任务、采用本机通知或其他送达方式。建议先看本地日报，确认内容和漏收提示有用后再开通知。

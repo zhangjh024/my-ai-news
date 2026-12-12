@@ -14,6 +14,24 @@ def cards(visible, *groups):
 
 
 class TestMeta(TestCase):
+    def test_versions_keep_optional_date_and_own_full_section(self):
+        from my_ai_news.catalog import load
+        source = next(s for s in load() if s.id == "muse-code")
+        raw = b"""<main><article>
+            <h2 id="a"><a href="#a">2.0.1</a></h2>
+            <p><em>Dec 6, 2025</em></p><!--comment-->
+            <ul><li>Summary</li><li>More</li></ul>
+            <h2 id="b"><a href="#b">1.0.x</a></h2>
+            <p>Overview</p><ul><li>Previous</li></ul>
+            </article></main>"""
+        first, old = read_page(source, raw).items
+        self.assertEqual((first.published, old.published), ("2025-12-06", ""))
+        self.assertEqual((first.uid, old.uid), ("2.0.1", "1.0.x"))
+        changed, same = read_page(source, raw.replace(b"More", b"Update")).items
+        self.assertEqual(first.summary, changed.summary)
+        self.assertNotEqual(first.fingerprint, changed.fingerprint)
+        self.assertEqual(same.fingerprint, old.fingerprint)
+
     def test_blog_uses_public_article_url_and_never_guesses_from_slug(self):
         source = Source("b", "Lab", "Blog", "https://example.org/", rule="meta-blog")
         article = {"collection": "blog", "cms_id": "post:a", "title": "New",

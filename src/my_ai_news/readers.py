@@ -243,10 +243,28 @@ def _listing(source: Source, data: bytes) -> Page:
         if not title or not link:
             raise CollectionError("列表中有记录缺少标题或链接，请核对选择器")
         tags = tuple(text(tag) for tag in row.xpath(selectors.tags)) if selectors.tags else ()
+        uid = first(row, selectors.uid)
+        digest = ""
+        summary = first(row, selectors.summary)
+        if source.identity == "version":
+            if not re.fullmatch(r"\d+\.\d+\.(?:\d+|x)", title):
+                raise CollectionError("版本标题格式变化，无法确认条目标识")
+            uid = title
+            blocks = []
+            for block in row.itersiblings():
+                if block.tag == row.tag:
+                    break
+                if isinstance(block.tag, str) and block.tag not in ("script", "style"):
+                    blocks.append(text(block))
+            body = clean(" ".join(blocks))
+            if not body:
+                raise CollectionError("版本小节缺少内容")
+            digest = sha256(body.encode()).hexdigest()
+            if summary not in body:
+                summary = ""
         items.append(Item(selectors.prefix + title, urljoin(source.url, link),
                           listing_date(first(row, selectors.date)),
-                          first(row, selectors.summary)[:280], tags, first(row, selectors.uid),
-                          review=source.review_only))
+                          summary[:280], tags, uid, review=source.review_only, content_hash=digest))
     next_url = first(document, selectors.next)
     buttons = document.xpath("//main//button")
     has_more = any(text(b).casefold().rstrip(" ↓→›") in {"load more", "see more", "view more"}

@@ -483,7 +483,16 @@ id = "muse-code"
 company = "Meta"
 name = "Muse Code Changelog"
 url = "https://dev.meta.ai/docs/muse-code/changelog"
-notes = "Muse Code 是 Meta 的编程 agent。按版本记录，页面上没有日期。也有 Markdown 版 /docs/muse-code/changelog.md"
+notes = "Muse Code 是 Meta 的编程 agent。按版本记录，部分版本标有日期。也有 Markdown 版 /docs/muse-code/changelog.md"
+rule = "html"
+identity = "version"
+[source.selectors]
+rows = "//main//article/h2"
+title = "."
+prefix = "Muse Code "
+href = "a/@href"
+date = "following-sibling::*[1][self::p]/em"
+summary = "following-sibling::ul[1]/li[1]"
 
 [[source]]
 id = "muse-blog"
