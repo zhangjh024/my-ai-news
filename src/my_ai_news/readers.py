@@ -75,10 +75,12 @@ def read_page(source: Source, data: bytes) -> Page:
         return _daily(source, data)
     if source.rule == "gemini-log":
         return _gemini_log(source, data)
+    if source.rule == "meta-research":
+        return _meta_research(source, data)
     raise CollectionError("未接入")
 
 
-def next_data(document, field: str):
+def next_payload(document) -> str:
     """Decode public page data as JSON, never as JavaScript."""
     chunks = []
     for script in document.xpath("//script/text()"):
@@ -88,9 +90,13 @@ def next_data(document, field: str):
             payload, _ = json.JSONDecoder().raw_decode(script.split("(", 1)[1])
         except ValueError:
             continue
-        if len(payload) >= 2 and payload[0] == 1 and isinstance(payload[1], str):
+        if isinstance(payload, list) and len(payload) >= 2 and payload[0] == 1 and isinstance(payload[1], str):
             chunks.append(payload[1])
-    data = "".join(chunks)
+    return "".join(chunks)
+
+
+def next_data(document, field: str):
+    data = next_payload(document)
     for match in re.finditer(re.escape(json.dumps(field)) + r"\s*:\s*", data):
         try:
             value, _ = json.JSONDecoder().raw_decode(data, match.end())
@@ -121,6 +127,46 @@ def _anthropic(source: Source, data: bytes) -> Page:
         return Page(items, next_links[0])
     note = "页面有更多文章，但未提供下一页链接，只核对首屏" if page.get("hasNextPage") else ""
     return Page(items, note=note)
+
+
+def _meta_research(source: Source, data: bytes) -> Page:
+    """The public 'Show more' grid reuses pinned posts and their topic labels."""
+    document = html.fromstring(data.decode("utf-8"))
+    groups = {}
+    for line in next_payload(document).splitlines():
+        group, _, raw = line.partition(":")
+        match = re.search(r'"posts":\s*\[', raw)
+        if match:
+            groups[group], _ = json.JSONDecoder().raw_decode(raw, match.end() - 1)
+
+    def resolve(value):
+        if isinstance(value, dict):
+            return value
+        match = re.fullmatch(r"\$([a-f0-9]+):[\w:]+:posts:(\d+)(?::topics:(\d+))?", value)
+        if not match:
+            raise CollectionError("研究列表中有无法核对的文章或主题引用")
+        item = groups[match[1]][int(match[2])]
+        return item["topics"][int(match[3])] if match[3] else item
+
+    items = []
+    for group in groups.values():
+        for post in group:
+            post = resolve(post)
+            if post["status"] not in ("published", "migration"):
+                continue
+            link = urljoin(source.url, post["cardHref"])
+            tags = tuple(resolve(tag)["label"] for tag in post["topics"])
+            items.append(Item(clean(post["title"]), link, date_text(post["publishedAt"]),
+                              snippet(post.get("description")), tags, post["id"]))
+    _check_cards(source, document, items, "//article//a[.//time]/@href")
+    items.sort(key=lambda i: i.published, reverse=True)
+    return Page(items)
+
+
+def _check_cards(source, document, items, selector):
+    visible = {urljoin(source.url, link) for link in document.xpath(selector)}
+    if not visible or not visible <= {item.url for item in items}:
+        raise CollectionError("页面卡片与文章列表链接不一致")
 
 
 def text(node) -> str:

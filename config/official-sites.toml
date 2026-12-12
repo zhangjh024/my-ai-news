@@ -454,6 +454,7 @@ summary = "following-sibling::*[1][self::p]"
 
 [[source]]
 id = "meta-research"
+rule = "meta-research"
 company = "Meta"
 name = "AI Research（主发布渠道）"
 url = "https://research.meta.ai/"
