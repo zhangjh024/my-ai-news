@@ -6,7 +6,7 @@ from urllib.parse import urljoin, urlsplit
 from lxml import etree
 
 from .catalog import Source
-from .http import Client, CollectionError
+from .http import Client, CollectionError, Restricted
 from .items import Batch, canonical, select
 from .readers import expanded_articles, mintlify_versions, prompt_dates, prompt_models, read_page
 
@@ -220,7 +220,10 @@ def _channels(source, client, previous, max_pages):
         try:
             result = collect(part, client, prior, max_pages=max_pages)
         except CollectionError as exc:
-            raise CollectionError(f"{name} 分栏失败，未推进这组进度。{exc}") from exc
+            message = f"{name} 分栏失败，未推进这组进度。{exc}"
+            if isinstance(exc, Restricted):
+                raise Restricted(message, host=exc.host) from exc
+            raise CollectionError(message) from exc
         anchors.extend(prefix + k for k in result.anchors)
         for item in result.batch.items:
             tagged = replace(item, tags=(name, *item.tags), uid=prefix + item.uid if item.uid else "")

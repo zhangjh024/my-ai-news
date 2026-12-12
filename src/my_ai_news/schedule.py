@@ -18,6 +18,18 @@ def slot_start(now: datetime, hour: int, interval: int) -> datetime:
     return start
 
 
+def stopped_hosts(db: sqlite3.Connection, now: datetime, hour: int, interval: int) -> set[str]:
+    # A read-only preview may be using a database from before access stops
+    # were recorded. Only the next writer will initialize that table.
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='access_stops'").fetchone():
+        return set()
+    start = slot_start(now, hour, interval)
+    return {row[0] for row in db.execute("""
+        SELECT DISTINCT host FROM access_stops JOIN runs ON runs.id=access_stops.run
+        WHERE julianday(observed) >= julianday(?)
+    """, (start.isoformat(),))}
+
+
 def due(db: sqlite3.Connection | None, sources: list[Source], now: datetime,
         hour: int, interval: int) -> tuple[list[Source], bool, dict[str, str]]:
     if db is None:
@@ -59,6 +71,8 @@ def preview(db: sqlite3.Connection | None, directory: Path, sources: list[Source
     if db is None:
         lines.append("尚无采集库，首次成功时只建基线。")
     else:
+        if stopped := stopped_hosts(db, now, hour, interval):
+            lines.append("本时段遇到访问限制，将跳过这些域名的请求 · " + "、".join(sorted(stopped)))
         future = {r[0] for r in db.execute("""
             SELECT source FROM runs WHERE id IN (SELECT max(id) FROM runs GROUP BY source)
             AND julianday(observed) > julianday(?)

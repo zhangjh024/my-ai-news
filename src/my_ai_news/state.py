@@ -10,7 +10,7 @@ import sqlite3
 
 from .catalog import Source
 from .collect import Snapshot, collect
-from .http import Client, CollectionError
+from .http import Client, CollectionError, Restricted
 from .items import Item, prior_announcement_hash
 
 DEFAULT_DIR = Path.home() / ".local" / "share" / "my-ai-news"
@@ -29,6 +29,10 @@ CREATE TABLE IF NOT EXISTS runs (
     accepted INTEGER DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS by_source ON runs(source, id);
+CREATE TABLE IF NOT EXISTS access_stops (
+    run INTEGER PRIMARY KEY REFERENCES runs(id),
+    host TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS entries (
     source TEXT NOT NULL,
     key TEXT NOT NULL,
@@ -292,4 +296,6 @@ def update(db: sqlite3.Connection, source: Source, client: Client, now: str) -> 
     except (CollectionError, ValueError, OverflowError) as exc:
         with db:
             db.execute("UPDATE runs SET status='error', note=? WHERE id=?", (str(exc), run))
+            if isinstance(exc, Restricted) and exc.host:
+                db.execute("INSERT INTO access_stops VALUES (?, ?)", (run, exc.host))
         return Result("error", str(exc))

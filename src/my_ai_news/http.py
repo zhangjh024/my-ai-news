@@ -21,6 +21,10 @@ class CollectionError(Exception):
 class Restricted(CollectionError):
     """Stop fetching from this host for the rest of this run."""
 
+    def __init__(self, message: str, *, host: str = ""):
+        super().__init__(message)
+        self.host = host
+
 
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -125,6 +129,10 @@ class Client:
         self.pause = pause
         self.browser = browser
 
+    def skip_hosts(self, hosts: set[str]) -> None:
+        """Apply earlier access stops when resuming a scheduled slot."""
+        self._blocked.update(hosts)
+
     def get(self, url: str, *, section: str = "", until_ids: tuple[str, ...] = (),
             max_pages: int = 1, wait_for: str = "") -> bytes:
         host = urlsplit(url).hostname or ""
@@ -135,8 +143,9 @@ class Client:
                 _check_url(url, host)
                 return _render(url, host, section, self.timeout, until_ids, max_pages, wait_for)
             return self._fetch(url, host)
-        except Restricted:
+        except Restricted as exc:
             self._blocked.add(host)
+            exc.host = host
             raise
         except (OSError, HTTPException) as exc:
             # Reading an error response can itself fail.

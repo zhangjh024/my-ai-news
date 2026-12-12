@@ -1,14 +1,14 @@
 from contextlib import redirect_stdout, redirect_stderr
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
-from io import StringIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from my_ai_news.__main__ import main
-from my_ai_news.http import Restricted
+from my_ai_news.http import Client, Restricted
 from test_state import SOURCE, OTHER, feed
 
 
@@ -484,6 +484,41 @@ class TestCLI(TestCase):
         self.assertIn("待采集 2 个", next_slot)
         self.assertNotIn("验证页", next_slot)
         self.assertEqual(self.client.get.call_count, 2)
+
+    @patch("my_ai_news.__main__.datetime")
+    def test_run_resumes_domain_stops_after_a_separate_collection(self, clock):
+        from urllib.error import HTTPError
+        clock.now.return_value = datetime(2026, 3, 1, 8, tzinfo=timezone.utc)
+        third = replace(OTHER, id="c", feed="https://different.example.org/news")
+        blocked = replace(SOURCE, rule="channels", feed="", channels={"First": SOURCE.feed})
+        fetch = Mock(side_effect=[HTTPError(SOURCE.feed, 429, "stop", {}, BytesIO()),
+                                  *(BytesIO(feed("a")) for _ in range(4))])
+
+        def reader(**kwargs):
+            instance = Client(pause=0, **kwargs)
+            instance._open = fetch
+            return instance
+
+        with patch("my_ai_news.catalog.load", return_value=[blocked, OTHER, third]), \
+                patch("my_ai_news.http.Client", side_effect=reader):
+            self.assertEqual(self.call("collect", "--source", "a")[0], 1)
+            archive = Path(self.directory) / "news.sqlite3"
+            before = archive.read_bytes()
+            _, plan, _ = self.call("run", "--dry-run")
+            self.assertEqual(archive.read_bytes(), before)
+            self.assertEqual(fetch.call_count, 1)
+            code, output, err = self.call("run")
+            self.assertEqual(code, 1)
+            self.assertEqual([c.args[0].full_url for c in fetch.call_args_list], [SOURCE.feed, third.feed])
+            self.assertIn("example.org", plan)
+            self.assertIn("同域名", err)
+            self.assertIn("c 首次建基线", output)
+            self.assertEqual(self.call("run")[0], 1)
+            self.assertEqual(fetch.call_count, 2)
+            clock.now.return_value += timedelta(hours=6)
+            self.assertNotIn("example.org", self.call("run", "--dry-run")[1])
+            self.assertEqual(self.call("run")[0], 0)
+            self.assertEqual(fetch.call_count, 5)
 
     @patch("my_ai_news.__main__.datetime")
     def test_same_slot_keeps_failures_visible_without_retrying(self, clock):

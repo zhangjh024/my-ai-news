@@ -12,7 +12,7 @@ from .http import CollectionError
 def run_collection(entries, args, parser):
     from .http import Client
     from .report import file_differs, published_on, render, report_path, restore, save, saved_copy, status
-    from .schedule import due, preview
+    from .schedule import due, preview, stopped_hosts
     from .state import DEFAULT_DIR, database, read_database, update
 
     directory = args.data_dir or DEFAULT_DIR
@@ -116,6 +116,7 @@ def run_collection(entries, args, parser):
         write_report = False
         if args.command == "run":
             started = datetime.now()
+            client.skip_hosts(stopped_hosts(db, started, args.hour, args.interval))
             selected, write_report, failures = due(db, selected, started, args.hour, args.interval)
             if started.hour >= args.hour and not (directory / report_path(started.date())).is_file():
                 write_report = True
