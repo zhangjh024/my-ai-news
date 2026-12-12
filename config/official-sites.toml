@@ -513,6 +513,13 @@ company = "xAI"
 name = "SpaceXSI News（主发布渠道）"
 url = "https://spacexsi.com/news"
 notes = "xAI 现在叫 SpaceX Super Intelligence，旧地址 x.ai/news 跳到这里。Grok 模型发布和公司新闻，分类：Product、Company、API"
+rule = "html"
+[source.selectors]
+rows = "//article[.//time] | //li[.//h2 and .//time] | //li[a[@data-track=\"news.previous\"]]"
+title = ".//h2 | a/span[2]"
+href = ".//a[starts-with(@href,\"/news/\")]/@href"
+date = ".//time/@datetime"
+tags = ".//p[time]/span[1] | a/span[1]/span[1]"
 
 [[source]]
 id = "grok-news"
@@ -520,6 +527,14 @@ company = "xAI"
 name = "Grok News（主发布渠道）"
 url = "https://grok.com/news"
 notes = "Grok 各产品的发布：Grok、Grok Bot、Grok Build、Voice、Image & Video、API，可按产品筛选。有一部分是公司内部用 Grok Bot 的案例"
+rule = "html"
+[source.selectors]
+rows = "//a[starts-with(@href,\"/news/\")]"
+title = "h4 | self::*[time]/span[1]/span[2] | span[2]/span[1]/span[2]"
+href = "@href"
+date = "time/@datetime | p/span[2] | span[2]/span[1]/span[1]/span[2]"
+tags = "p/span[1] | self::*[time]/span[1]/span[1] | span[2]/span[1]/span[1]/span[1]"
+summary = "self::*[time]/span[1]/span[3] | span[2]/span[1]/span[3]"
 
 [[source]]
 id = "grok-releases"

@@ -149,6 +149,11 @@
 - [总页](https://grok.com/product/changelog)有 24 条，15 条 Build、9 条 Bot。逐一核对产品页面声明的订阅，[Grok](https://grok.com/product/grok/changelog/rss.xml) 有 60 条，[Bot](https://grok.com/product/bot/changelog/rss.xml) 有 93 条，[Build](https://grok.com/product/build/changelog/rss.xml) 有 216 条，[API](https://grok.com/product/api/changelog/rss.xml) 有 31 条。共 400 个不同链接，包含总页全部 24 条。未逐一验证历史锚点能否定位。
 - **处理**：保留同一个清单来源，读取已列明的分产品订阅，分别验证连续性。用合成样例验证一个分栏断档时，其他栏正常也会报错。整组成功才更新进度，代价是某个分栏失效会推迟同组其他栏的更新。
 
+## 2026-12-12 核对新闻卡片与普通列表
+
+- [Grok 新闻页](https://grok.com/news)有 61 个不同文章链接。只找时间标签能拿到 57 条，会漏掉顶部的 4 张卡片，包括 2026-12-10 的文章。现在分别取卡片和列表中的标题、日期和分类。
+- [SpaceXSI 新闻页](https://spacexsi.com/news)的 46 个文章入口中，时间线上的 9 个也出现在列表，保留带完整日期的 37 条。置顶日期为 2026-09-21，排在它后面的文章日期为 2026-10-22。按整页链接集合核对，两个来源都没有遗漏，重复读同一份页面没有新增或修订。
+
 ## 待定
 
 - 是否安装系统定时任务、采用本机通知或其他送达方式。建议先看本地日报，确认内容和漏收提示有用后再开通知。
