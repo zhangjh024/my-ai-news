@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 
 from .catalog import Source
 from .http import Client, CollectionError
-from .items import canonical
+from .items import canonical, clean
 from .report import _safe
 
 _SEARCH = "https://hn.algolia.com/api/v1/search_by_date"
@@ -101,6 +101,84 @@ def _repository(link: str) -> tuple[str, str] | None:
         if re.fullmatch(pattern, match[2] or ""):
             return match[1].lower(), label
     return None
+
+
+def thread_links(client: Client, story_id: int) -> str:
+    """Inspect one HN story page. Never follow reader-submitted links."""
+    from lxml import etree, html
+
+    if story_id < 1:
+        raise CollectionError("请指定正整数主帖编号")
+    base = "https://news.ycombinator.com/item?id="
+    url = base + str(story_id)
+    data = client.get(url)
+    observed = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    try:
+        page = html.fromstring(data.decode("utf-8"))
+        top, = page.xpath('//table[@class="fatitem"]')
+        post, = top.xpath('.//tr[contains(concat(" ", @class, " "), " submission ")]')
+        if post.get("id") != str(story_id):
+            raise CollectionError("主帖编号与请求不一致")
+        headline, = post.xpath('.//*[@class="titleline"]/a[1]')
+        title = clean(headline.text_content())
+        score, = top.xpath(f'.//*[@id="score_{story_id}"]')
+        points = re.fullmatch(r"([0-9]+) points?", clean(score.text_content()))
+        stamp, = top.xpath('.//*[@class="subtext"]//*[@class="age"]/@title')
+        created = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%S")
+        refs = top.xpath(f'.//*[@class="subtext"]//a[@href="item?id={story_id}"]')
+        counts = [m[1] for a in refs if (m := re.fullmatch(r"([0-9]+) comments?", clean(a.text_content())))]
+        total = int(counts[0]) if len(counts) == 1 else None
+        if not title or not points or not headline.get("href"):
+            raise CollectionError("缺少主帖标题、外链或热度")
+    except (ValueError, etree.LxmlError) as exc:
+        raise CollectionError("未能核实主帖、发帖时间或评论数") from exc
+
+    groups = {}
+
+    def inspect(address: str, location: str):
+        try:
+            link = canonical(address)
+        except (ValueError, CollectionError):
+            return
+        target = _repository(link)
+        if target:
+            repo, kind = target
+            locations = groups.setdefault(repo, {}).setdefault((kind, address), [])
+            if location not in locations:
+                locations.append(location)
+
+    inspect(headline.get("href"), "主帖外链")
+    for address in top.xpath('.//*[@class="toptext"]//a/@href'):
+        inspect(address, "主帖正文")
+    visible = set()
+    for row in page.xpath('//tr[contains(concat(" ", @class, " "), " comtr ")]'):
+        texts = row.xpath('.//*[contains(concat(" ", @class, " "), " commtext ")]')
+        if not texts:
+            continue
+        cid = row.get("id", "")
+        if (not re.fullmatch("[1-9][0-9]*", cid) or cid in visible or len(texts) != 1
+                or not row.xpath(f'.//*[@class="age"]/a[@href="item?id={cid}"]')):
+            raise CollectionError("评论编号重复或无法核实出处")
+        visible.add(cid)
+        for address in texts[0].xpath(".//a/@href"):
+            inspect(address, f"[评论 {cid}]({base}{cid})")
+
+    count = sum(map(len, groups.values()))
+    total_label = f"标注 {total} 条评论" if total is not None else "评论总数没能核实"
+    lines = ["# Hacker News 单帖中的 GitHub 线索", "",
+             f"[{_safe(title)}]({url}) · 网页标注发帖时间 {created.isoformat()}",
+             "", f"截至 {observed}，主帖 {points[1]} 分，{total_label}。"
+             f"本页读到 {len(visible)} 条评论正文，找到 {len(groups)} 个仓库名、{count} 个不同的 GitHub 链接。"]
+    if len(visible) != total or page.xpath('//*[@class="morelink"]'):
+        lines.extend(["", "**评论只核对了当前页，没能核实是否完整。**"])
+    lines.extend(["", "主帖热度只计一次。评论分数没能核实，不据此判断高赞。"
+                  "仅提取页面中的链接，尚需逐一打开确认仓库、事件内容和 AI 相关性。"])
+    for repo, targets in groups.items():
+        lines.extend(["", f"## `{repo}`", ""])
+        for (kind, address), locations in targets.items():
+            link = quote(address, safe=":/#?&=%+,;@~-._")
+            lines.append(f"- [{kind}]({link}) · " + "、".join(locations))
+    return "\n".join(lines) + "\n"
 
 
 def repository_evidence(db: sqlite3.Connection) -> dict[str, list[str]]:

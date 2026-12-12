@@ -6,10 +6,68 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 from urllib.parse import urlencode
 
-from my_ai_news.discussions import _params, _repository, lookup, repository_evidence
+from my_ai_news.discussions import _params, _repository, lookup, repository_evidence, thread_links
 from my_ai_news.http import CollectionError, Restricted
 
 DAY = date(2026, 2, 1)
+
+
+def thread_page():
+    return b"""<table class="fatitem">
+    <tr class="athing submission" id="7"><td><span class="titleline">
+    <a href="https://github.com/org/app/releases/tag/v2">[App] &lt;img&gt;</a>
+    </span></td></tr>
+    <tr><td class="subtext"><span id="score_7">58 points</span>
+    <span class="age" title="2026-02-01T02:00:01"></span>
+    <a href="item?id=7">1&nbsp;comment</a></td></tr>
+    <tr><td class="toptext"><a href="https://github.com/Org/App/">link</a></td></tr>
+    </table><table><tr class="athing comtr" id="8"><td>
+    <span class="age"><a href="item?id=8">later</a></span>
+    <div class="commtext c00">
+    <a href="https://github.com/Org/App/">again</a>
+    <a href="https://github.com/org/app/issues/5">issue</a>
+    <a href="https://github.com/other/thing/pull/2">pull</a>
+    <a href="https://github.com.example.com/bad/url">ignore</a>
+    <a href="https://[invalid">ignore</a>
+    </div></td></tr></table><a href="https://github.com/HackerNews/API">footer</a>"""
+
+
+class TestThread(TestCase):
+    def test_group_explicit_links_keep_separate_events_and_provenance(self):
+        client = Mock()
+        client.get.return_value = thread_page()
+        output = thread_links(client, 7)
+        self.assertIn(r"\[App\] &lt;img&gt;", output)
+        self.assertEqual(output.count("58 分"), 1)
+        self.assertIn("2 个仓库名、4 个", output)
+        self.assertEqual(output.count("https://github.com/Org/App/"), 1)
+        self.assertIn("主帖正文、[评论 8]", output)
+        self.assertIn("[发布](https://github.com/org/app/releases/tag/v2) · 主帖外链", output)
+        self.assertIn("[issue](https://github.com/org/app/issues/5)", output)
+        self.assertIn("[PR](https://github.com/other/thing/pull/2)", output)
+        self.assertNotIn("bad/url", output)
+        self.assertNotIn("HackerNews/API", output)
+        self.assertNotIn("是否完整", output)
+
+    def test_missing_count_deleted_comments_and_pagination_are_distinct(self):
+        client = Mock()
+        data = thread_page()
+        client.get.return_value = data.replace(b"1&nbsp;comment", b"discuss")
+        self.assertIn("评论总数没能核实", thread_links(client, 7))
+        client.get.return_value = data.replace(b"commtext c00", b"deleted")
+        self.assertIn("本页读到 0 条", thread_links(client, 7))
+        self.assertIn("没能核实是否完整", thread_links(client, 7))
+        client.get.return_value = data + b'<a class="morelink" href="item?id=7&p=2">more</a>'
+        self.assertIn("没能核实是否完整", thread_links(client, 7))
+        self.assertEqual(client.get.call_count, 4)
+
+    def test_reject_changed_identity_and_invalid_time(self):
+        client = Mock()
+        for old, new in ((b'id="7"', b'id="4"'), (b"item?id=8", b"item?id=9"),
+                         (b"2026-02-01", b"2026-02-30"), (b"58 points", b"hidden")):
+            client.get.return_value = thread_page().replace(old, new)
+            with self.assertRaises(CollectionError):
+                thread_links(client, 7)
 
 
 def story(n, link="https://example.org/old", points=50, hour=10):

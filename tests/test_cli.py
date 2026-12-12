@@ -20,7 +20,7 @@ class TestCLI(TestCase):
 
     def call(self, cmd, *args):
         out, err = StringIO(), StringIO()
-        target = [] if cmd == "audit" else ["--data-dir", self.directory]
+        target = [] if cmd in ("audit", "thread") else ["--data-dir", self.directory]
         with patch("sys.argv", ["news", cmd, *target, *args]), \
                 redirect_stdout(out), redirect_stderr(err):
             try:
@@ -55,6 +55,19 @@ class TestCLI(TestCase):
         self.assertIn("未命中指定分类 · Web · 订阅其余文字", output)
         for text in ["Kept", "private", "Ignore"]:
             self.assertNotIn(text, output)
+
+    def test_thread_reads_a_single_page_without_a_database_or_submitted_urls(self):
+        from test_discussions import thread_page
+        self.client.get.return_value = thread_page()
+        self.assertEqual(self.call("thread", "--id", "-7")[0], 1)
+        self.client.get.assert_not_called()
+        with patch("my_ai_news.catalog.load", side_effect=AssertionError), \
+                patch("my_ai_news.state.database", side_effect=AssertionError), \
+                patch("my_ai_news.state.read_database", side_effect=AssertionError):
+            code, output, error = self.call("thread", "--id", "7")
+        self.assertEqual((code, error), (0, ""))
+        self.client.get.assert_called_once_with("https://news.ycombinator.com/item?id=7")
+        self.assertIn("本页读到 1 条评论正文", output)
 
     def test_audit_rejects_bad_scope_and_broken_feeds(self):
         for key, code in [("typo", 2), (SOURCE.id, 1)]:

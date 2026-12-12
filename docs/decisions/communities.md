@@ -86,6 +86,13 @@
 - **结果**：64 帖里有 3 帖匹配，分别是 [Qwen-SVG](https://news.ycombinator.com/item?id=50837516)、[iDroid](https://news.ycombinator.com/item?id=50833569) 和 [Universal Brain](https://news.ycombinator.com/item?id=50832741)。两次得到相同的对应关系。三者都在 12 月 12 日的新仓库搜索中，Qwen-SVG 还对应 12 月 11 日上榜、12 月 9 日发表的论文。
 - **发现的问题**：iDroid 讨论在 Android 上运行 iOS，仅凭跨站出现就推荐会混入无关项目。命令只列线索，不影响日报。同一榜单日只看最新一次论文记录，仓库同名却有不同编号时单列疑点。
 
+## 2026-12-12 用单帖命令核对正文和评论
+
+- **怎么试的**：`./news thread --id 50856699` 只读取 [Crush 讨论](https://news.ycombinator.com/item?id=50856699) 当前页。12:09:06 UTC 读到主帖 244 分，标注 146 条评论，实际提取到 146 条评论正文。输出 5 个仓库名、7 个不同的 GitHub 地址。采集库校验值未变。
+- **逐条核对**：另行核对 7 个链接及涉及的 5 条评论。主帖指向 [Crush 发布](https://github.com/charmbracelet/crush/releases/tag/v1.0.0)，正文和一条评论都指向仓库首页。[issue 928](https://github.com/charmbracelet/crush/issues/928) 只在评论出现。GitHub 记录的创建日为 2025-08-30，关闭日为 2026-12-11，均按 UTC。发布日为 2026-12-10，与发帖日也不同。
+- **判断边界**：同页还提到 [OpenCode 的 PR](https://github.com/anomalyco/opencode/pull/68406)，核对时仍开放。[Shoe](https://github.com/gobijan/shoe) 的公开简介只说明它是终端和复用工具，AI 相关性没能核实。按仓库归组保留原链接和出处，主帖热度只列一次。评论分数没能核实，不进日报。
+- **离线复核**：另回放 14 份已读的讨论页。在没有显示评论总数的页面保留未知，评论正文数与标注不一致或有下一页时单独提醒。页脚的 GitHub 链接未被当作讨论内容。
+
 ## 待定
 
 - V2EX 可以按列表显示时间找近期讨论，或另查详情页的发帖时间来数新帖。建议用主题编号去重，另外记录发帖和最后回复时间。否则旧帖有新回复时会被当作新帖，回复数变化还会改变列表链接。

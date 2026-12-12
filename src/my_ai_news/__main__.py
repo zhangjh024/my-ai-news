@@ -154,6 +154,8 @@ def main() -> int:
     discussions.add_argument("--date", type=date.fromisoformat, metavar="YYYY-MM-DD",
                              help="联网查询指定 UTC 发帖日，默认前一天")
     discussions.add_argument("--data-dir", type=Path, help="已有官网采集库所在目录")
+    thread = commands.add_parser("thread", help="只读核对一个 Hacker News 主帖及本页评论中的 GitHub 链接")
+    thread.add_argument("--id", required=True, type=int, help="主帖编号")
     papers = commands.add_parser("papers", help="单独核对 Hugging Face 每日论文榜")
     papers.add_argument("--data-dir", type=Path, help="本地状态目录")
     paper_mode = papers.add_mutually_exclusive_group()
@@ -195,6 +197,11 @@ def main() -> int:
                       help="按标注的发布日期回看本地记录，不登记出报")
     args = parser.parse_args()
     try:
+        if args.command == "thread":
+            from .discussions import thread_links
+            from .http import Client
+            print(thread_links(Client(), args.id), end="")
+            return 0
         if args.command == "wechat":
             from .http import Client
             from .wechat import check
