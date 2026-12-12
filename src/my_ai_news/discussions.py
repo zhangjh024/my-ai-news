@@ -170,12 +170,20 @@ def thread_links(client: Client, story_id: int) -> str:
         if not texts:
             continue
         cid = row.get("id", "")
+        ages = row.xpath('.//*[@class="age"][a[@href=$ref]]', ref=f"item?id={cid}")
         if (not re.fullmatch("[1-9][0-9]*", cid) or cid in visible or len(texts) != 1
-                or not row.xpath(f'.//*[@class="age"]/a[@href="item?id={cid}"]')):
+                or len(ages) != 1):
             raise CollectionError("评论编号重复或无法核实出处")
         visible.add(cid)
-        for address in texts[0].xpath(".//a/@href"):
-            _collect_link(groups, address, f"[评论 {cid}]({base}{cid})")
+        addresses = texts[0].xpath(".//a/@href")
+        if not addresses:
+            continue
+        try:
+            when = datetime.strptime(ages[0].get("title", ""), "%Y-%m-%dT%H:%M:%S").isoformat()
+        except ValueError:
+            when = "时间没能核实"
+        for address in addresses:
+            _collect_link(groups, address, f"[评论 {cid}]({base}{cid}) · {when}")
 
     count = sum(map(len, groups.values()))
     total_label = f"标注 {total} 条评论" if total is not None else "评论总数没能核实"

@@ -63,6 +63,23 @@ class TestThread(TestCase):
         self.assertIn("没能核实是否完整", thread_links(client, 7))
         self.assertEqual(client.get.call_count, 4)
 
+    def test_cross_day_comment_uses_its_own_timestamp_or_marks_it_unknown(self):
+        client = Mock()
+        token = b'<span class="age"><a href="item?id=8">'
+        for stamp, expected in [
+            ("2026-02-02T01:05:03", "2026-02-02T01:05:03"),
+            ("2026-02-32T01:05:03", "时间没能核实"),
+            ("2026-02-02", "时间没能核实"),
+            ("", "时间没能核实"),
+        ]:
+            with self.subTest(stamp=stamp):
+                client.get.return_value = thread_page().replace(
+                    token, token.replace(b'"><a', f'" title="{stamp}"><a'.encode()))
+                result = thread_links(client, 7)
+                self.assertIn(f"[评论 8](https://news.ycombinator.com/item?id=8) · {expected}", result)
+                self.assertIn("网页标注发帖时间 2026-02-01T02:00:01", result)
+                self.assertNotIn("item?id=8) · 2026-02-01", result)
+
     def test_reject_changed_identity_and_invalid_time(self):
         client = Mock()
         for old, new in ((b'id="7"', b'id="4"'), (b"item?id=8", b"item?id=9"),
