@@ -89,7 +89,7 @@ def main() -> int:
             catalog.LIST.write_text(catalog.markdown(entries), encoding="utf-8")
         else:
             for s in entries:
-                print(f"{s.id:24} {s.rule or '未接入':12} {s.label}")
+                print(f"{s.id:24} {s.rule or '未接入':12} {s.label}" + (f"（{s.deferred}）" if s.deferred else ""))
     except ModuleNotFoundError as exc:
         if exc.name != "lxml":
             raise

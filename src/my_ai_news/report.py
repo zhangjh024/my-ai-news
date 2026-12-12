@@ -39,7 +39,7 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime) -> str:
     latest = {r["source"]: r for r in rows}
     failures = [r for r in latest.values() if r["status"] == "error"]
     checked = len(latest) - len(failures)
-    pending = [s.label for s in sources if not s.rule]
+    pending = [s.label + (f"（{s.deferred}）" if s.deferred else "") for s in sources if not s.rule]
     missed = [s.label for s in sources if s.rule and s.id not in latest]
     baseline = [r["source"] for r in rows if r["status"] == "baseline"]
     notes = [r for r in latest.values() if r["status"] != "error" and r["note"]]

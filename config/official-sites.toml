@@ -20,6 +20,7 @@ notes = "有只在这里发的对齐研究"
 
 [[source]]
 id = "openai-deployment"
+rule = "feed"
 company = "OpenAI"
 name = "部署安全中心"
 url = "https://deploymentsafety.openai.com/"
@@ -28,6 +29,7 @@ notes = "各模型的 System Card"
 
 [[source]]
 id = "openai-changelog"
+rule = "feed"
 company = "OpenAI"
 name = "ChatGPT 与 Codex changelog"
 url = "https://learn.chatgpt.com/docs/changelog"
@@ -47,6 +49,7 @@ url = "https://developers.openai.com/api/docs/changelog"
 
 [[source]]
 id = "openai-community"
+rule = "feed"
 company = "OpenAI"
 name = "开发者社区公告"
 url = "https://community.openai.com/c/announcements/6"
@@ -61,6 +64,7 @@ notes = "经济研究，有只在这里发的报告"
 
 [[source]]
 id = "openai-prompt"
+deferred = "本次请求遇到验证或登录提示，没能核实"
 company = "OpenAI"
 name = "The Prompt"
 url = "https://openaiglobalaffairs.substack.com/"
