@@ -114,6 +114,24 @@ class TestDigest(TestCase):
         self.assertEqual(self.db.execute("SELECT link FROM changes").fetchone()[0],
                          "https://example.org/temporary")
 
+    def test_workspace_links_open_via_https_without_rewriting_the_feed_record(self):
+        from my_ai_news.catalog import load
+        from my_ai_news.report import published_on
+
+        source = next(s for s in load() if s.id == "google-workspace")
+        original = "http://workspaceupdates.googleblog.com/post?id=ab#news"
+        secure = original.replace("http:", "https:")
+        article = f"""<rss><channel><item><title>News</title><category>Gemini</category>
+            <link>{original}</link><date>2026-02-01</date></item></channel></rss>""".encode()
+        run(self.db, article, source)
+        self.assertIn(secure, render(self.db, [source], TODAY))
+        self.assertIn(secure, published_on(self.db, [source], TODAY.date()))
+        self.assertEqual(self.db.execute("SELECT link FROM entries").fetchone()[0], original)
+        self.assertEqual(run(self.db, article, source).new, 0)
+        other = "http://workspaceupdates.googleblog.com.example.org/post"
+        self.assertEqual(source.reader_url(other), other)
+        self.assertEqual(SOURCE.reader_url("http://example.org/post"), "http://example.org/post")
+
     def test_borrow_dates_only_for_matching_titles_and_consistent_dates(self):
         from dataclasses import replace
         from my_ai_news.report import _publication_dates

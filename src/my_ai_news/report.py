@@ -19,8 +19,9 @@ def _safe(value: str) -> str:
     return re.sub(r"([\\\[\]_*!|\x60~])", r"\\\1", escape(clean(value), quote=False))
 
 
-def _story(item: dict, labels: list[str], previous: dict | None = None) -> list[str]:
-    link = quote(item["url"], safe=":/#?&=%+,;@~-._")
+def _story(item: dict, labels: list[str], source: Source | None, previous: dict | None = None) -> list[str]:
+    url = source.reader_url(item["url"]) if source else item["url"]
+    link = quote(url, safe=":/#?&=%+,;@~-._")
     when = item["published"] or ("更新于 " + item["updated"] if item.get("updated") else "日期未知")
     meta = " · ".join([*labels, when, *item["tags"]])
     lines = [f"- [{_safe(item['title'])}]({link})", f"  - {_safe(meta)}"]
@@ -55,7 +56,7 @@ def published_on(db: sqlite3.Connection, sources: list[Source], day: date) -> st
                 labels.append(source.name)
             else:
                 labels.append(source.label if source else sid)
-        companies[first.company if first else "其他"].extend(_story(json.loads(payload), labels))
+        companies[first.company if first else "其他"].extend(_story(json.loads(payload), labels, first))
     lines = [f"# AI 官网发布回看 · {selected}", "",
              f"本地记录中有 **{len(stories)}** 条标注了这一天的发布日期。"
              "按当前库回看，不能代表当天实际收到的消息或全部发布。",
@@ -86,7 +87,7 @@ def _display_item(row, dates):
     return item
 
 
-def _baseline_preview(db, baseline, labels, stories, dates):
+def _baseline_preview(db, baseline, labels, stories, dates, catalog):
     previews, empty = {}, []
     for sid in baseline:
         rows = db.execute("""
@@ -104,19 +105,20 @@ def _baseline_preview(db, baseline, labels, stories, dates):
             item, link = max(candidates, key=lambda pair: pair[0]["published"])
         else:
             item, link = candidates[0]
-        _, bylines = previews.setdefault(link, (item, []))
+        _, bylines, _ = previews.setdefault(link, (item, [], catalog.get(sid)))
         bylines.append(labels.get(sid, sid))
     lines = []
-    for item, bylines in previews.values():
+    for item, bylines, source in previews.values():
         if origin := item.get("date_source"):
             bylines.append(labels.get(origin, origin))
-        lines.extend(_story(item, list(dict.fromkeys(bylines))))
+        lines.extend(_story(item, list(dict.fromkeys(bylines)), source))
     return lines + empty
 
 
 def render(db: sqlite3.Connection, sources: list[Source], now: datetime) -> str:
     last = db.execute("SELECT * FROM reports ORDER BY through_run DESC, written DESC LIMIT 1").fetchone()
     after = last["through_run"] if last else 0
+    catalog = {s.id: s for s in sources}
     labels = {s.id: s.label for s in sources}
     rows = db.execute("SELECT * FROM runs WHERE id>? ORDER BY id", (after,)).fetchall()
     latest = {r["source"]: r for r in rows}
@@ -182,9 +184,9 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime) -> str:
             continue
         lines.extend(["", "## " + title, ""])
         for sid, item, bylines, old in sorted(groups[kind], key=lambda x: x[0]):
-            lines.extend(_story(item, [labels.get(s, s) for s in bylines], old))
+            lines.extend(_story(item, [labels.get(s, s) for s in bylines], catalog.get(sid), old))
 
-    preview = _baseline_preview(db, baseline, labels, stories, dates)
+    preview = _baseline_preview(db, baseline, labels, stories, dates, catalog)
     if preview:
         lines.extend(["", "## 首次接入预览", "",
                       "以下是首次接入来源的样本，只作对照，不计入新增。", ""])

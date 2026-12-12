@@ -423,6 +423,7 @@ uid = "@data-release-key"
 [[source]]
 id = "google-workspace"
 rule = "feed"
+prefer_https = true
 include = ["Gemini","Gemini App","Gemini Notebook"]
 company = "Google"
 name = "Google Workspace Updates"

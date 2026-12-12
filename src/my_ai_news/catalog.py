@@ -39,6 +39,7 @@ class Source:
     deferred: str = ""
     identity: str = "auto"
     version_archive: str = ""
+    prefer_https: bool = False
     require_tags: bool = False
     review_only: bool = False
     exclude: tuple[str, ...] = ()
@@ -49,6 +50,13 @@ class Source:
     @property
     def label(self) -> str:
         return f"{self.company} · {self.name}"
+
+    def reader_url(self, url: str) -> str:
+        """Only upgrade links on a verified site, leaving stored IDs untouched."""
+        if (self.prefer_https and url.startswith("http://")
+                and urlsplit(url).netloc == urlsplit(self.url).netloc):
+            return url.replace("http:", "https:", 1)
+        return url
 
 
 def load(path: Path = CONFIG) -> list[Source]:
@@ -76,10 +84,11 @@ def load(path: Path = CONFIG) -> list[Source]:
             source = Source(**row)
         except TypeError as exc:
             raise ValueError(f"信源配置字段错误：{exc}") from exc
+        flags = {"require_tags", "review_only", "prefer_https"}
         if not all(isinstance(v, str) and v.strip() for k, v in row.items()
-                   if k not in ("require_tags", "review_only", "include", "exclude", "selectors", "channels")):
+                   if k not in flags | {"include", "exclude", "selectors", "channels"}):
             raise ValueError(f"字段值无效：{source.id}")
-        if (not isinstance(source.require_tags, bool) or not isinstance(source.review_only, bool)
+        if (not all(isinstance(getattr(source, name), bool) for name in flags)
                 or source.identity not in ("version", "auto")):
             raise ValueError(f"分类或标识配置无效：{source.id}")
         if source.rule and source.deferred:

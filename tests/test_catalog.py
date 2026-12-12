@@ -15,6 +15,7 @@ class TestCatalog(unittest.TestCase):
         with TemporaryDirectory() as d:
             path = Path(d) / "sites.toml"
             for text in ("", entry * 2, entry.replace("https", "file"),
+                         entry + 'prefer_https = "yes"',
                          entry + 'version_archive = "mintlify"',
                          entry + 'rule="feed"\nidentity="version"\nfeed="https://other.org/rss"\n'
                                  'version_archive="mintlify"',
