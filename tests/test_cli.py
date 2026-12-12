@@ -34,6 +34,38 @@ class TestCLI(TestCase):
         self.client.get.assert_not_called()
         self.assertFalse(list(Path(self.directory).iterdir()))
 
+    def test_status_does_not_initialize_an_empty_or_mistyped_directory(self):
+        path = Path(self.directory) / "unknown"
+        code, _, err = self.call("status", "--data-dir", str(path))
+        self.assertEqual(code, 1)
+        self.assertIn("没有采集库", err)
+        self.assertFalse(path.exists())
+        self.client.get.assert_not_called()
+
+    def test_status_keeps_last_success_after_report_and_later_failure(self):
+        dated = feed("undated", "latest", "old").replace(
+            b">latest</title>", b">latest</title><date>2026-01-03T02:00:00+05:00</date>")
+        dated = dated.replace(b">old</title>", b">old</title><date>2026-01-01</date>")
+        self.client.get.side_effect = [dated, Restricted("需要验证")]
+        self.assertEqual(self.call("collect", "--source", SOURCE.id)[0], 0)
+        self.assertEqual(self.call("report", "--save")[0], 0)
+        code, text, _ = self.call("status")
+        self.assertEqual(code, 0)
+        self.assertIn("2026-01-02", text)
+        self.assertIn("2/3", text)
+        self.assertIn("未采集", text)
+        self.assertEqual(self.call("collect", "--source", SOURCE.id)[0], 1)
+        db = Path(self.directory) / "news.sqlite3"
+        before = db.read_bytes()
+        code, text, _ = self.call("status")
+        self.assertEqual(code, 0)
+        self.assertIn("失败", text)
+        self.assertIn("需要验证", text)
+        self.assertIn("2026-01-02", text)
+        self.assertIn("2/3", text)
+        self.assertEqual(db.read_bytes(), before)
+        self.assertEqual(self.client.get.call_count, 2)
+
     @patch("my_ai_news.__main__.datetime")
     def test_repeating_a_slot_does_not_refetch_or_consume_later_news(self, clock):
         morning = datetime(2026, 3, 1, 8, tzinfo=timezone.utc)

@@ -59,6 +59,18 @@ CREATE TABLE IF NOT EXISTS reports (
 
 
 @contextmanager
+def read_database(directory: Path):
+    """Take a consistent read-only view, including any in-progress run."""
+    path = directory / "news.sqlite3"
+    if not path.is_file():
+        raise OSError(f"没有采集库，请核对数据目录：{directory}")
+    with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN")
+        yield db
+
+
+@contextmanager
 def database(directory: Path):
     """Hold a process lock across fetching, checkpointing and report creation."""
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)

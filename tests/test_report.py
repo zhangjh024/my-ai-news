@@ -5,7 +5,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from my_ai_news.http import Restricted
-from my_ai_news.report import render, save
+from my_ai_news.report import render, save, status
 from my_ai_news.state import database
 from test_state import feed, run, SOURCE, OTHER
 
@@ -170,6 +170,24 @@ class TestDigest(TestCase):
         self.assertIn("本期未查 1 个", text)
         run(self.db, feed("a"))
         self.assertIn("已恢复", render(self.db, self.sources, TODAY))
+
+    def test_status_does_not_infer_activity_from_uncertain_dates(self):
+        from dataclasses import replace
+
+        run(self.db, feed("a", "b", "c", "d", "e"))
+        for slug, value in [("a", "2026-06"), ("b", "2026-06-12"), ("c", "2026-02-30"),
+                            ("d", "2026-01-09"), ("e", "")]:
+            self.db.execute("""
+                UPDATE entries SET item=json_set(item,'$.published',?,'$.review',?,'$.updated',?)
+                WHERE link=?
+            """, (value, slug == "b", "2026-07-01", "https://example.org/" + slug))
+        deferred = replace(OTHER, rule="", deferred="等待核实")
+        text = status(self.db, [SOURCE, deferred])
+        self.assertIn("1/5", text)
+        self.assertIn("2026-01-09", text)
+        self.assertNotIn("2026-07-01", text)
+        self.assertIn("未接入", text)
+        self.assertIn("等待核实", text)
 
     def test_escape_untrusted_markdown(self):
         run(self.db, feed("a"))

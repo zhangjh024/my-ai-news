@@ -1,7 +1,7 @@
 """Local, atomic digests. A preview never consumes a change."""
 
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from html import escape
 import json
 import os
@@ -17,6 +17,62 @@ from .items import clean
 
 def _safe(value: str) -> str:
     return re.sub(r"([\\\[\]_*!|\x60~])", r"\\\1", escape(clean(value), quote=False))
+
+
+def status(db: sqlite3.Connection, sources: list[Source]) -> str:
+    """Summarize source health independently of the delivery checkpoint."""
+    rows = db.execute("""
+        WITH history AS (
+            SELECT source, max(id) AS attempt,
+                   max(CASE WHEN status IN ('baseline','ok') THEN id END) AS good
+            FROM runs GROUP BY source
+        )
+        SELECT a.source, a.observed, a.status, a.note, g.observed AS success, g.accepted
+        FROM history h JOIN runs a ON a.id=h.attempt LEFT JOIN runs g ON g.id=h.good
+    """)
+    attempts = {row["source"]: row for row in rows}
+    totals = defaultdict(int)
+    dated = defaultdict(int)
+    latest = {}
+    for sid, value, review in db.execute("""
+        SELECT source, json_extract(item,'$.published'), json_extract(item,'$.review')
+        FROM entries
+    """):
+        totals[sid] += 1
+        if review or not re.match(r"^\d{4}-\d{2}-\d{2}(?:T|$)", value or ""):
+            continue
+        try:
+            day = date.fromisoformat(value[:10]).isoformat()
+        except ValueError:
+            continue
+        dated[sid] += 1
+        latest[sid] = max(latest.get(sid, ""), day)
+
+    def stamp(value):
+        if not value:
+            return "—"
+        return datetime.fromisoformat(value).astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M")
+
+    states = {"baseline": "基线", "ok": "成功", "error": "失败", "running": "尚未完成"}
+    active = [s for s in sources if s.rule]
+    good = sum(s.id in attempts and attempts[s.id]["status"] in ("baseline", "ok") for s in active)
+    lines = ["# 官网采集状态", "",
+             f"最近一次检查成功 **{good} / {len(active)}**，尚未接入 {len(sources) - len(active)} 个。",
+             "", "采集时间按 UTC 显示。保留数取自上次成功采集。日期覆盖为库中有完整发布日期的条数与总条数，"
+             "不计待核对和仅给出更新时间的条目。最晚日期只代表库中所见，无法据此断定停更。",
+             "", "| 来源 | 状态 | 上次尝试 | 上次成功 | 保留数 | 最晚发布日期 | 日期覆盖 | 说明 |",
+             "|---|---|---|---|---:|---|---:|---|"]
+    for source in sources:
+        sid = source.id
+        row = attempts.get(sid)
+        state = states.get(row["status"], "未知") if row else "未采集"
+        cells = [source.label, state if source.rule else "未接入",
+                 stamp(row["observed"]) if row else "—", stamp(row["success"]) if row else "—",
+                 str(row["accepted"]) if row and row["success"] else "—",
+                 latest.get(sid, "—"), f"{dated[sid]}/{totals[sid]}" if totals[sid] else "—",
+                 source.deferred or (row["note"] if row else "")]
+        lines.append("| " + " | ".join(map(_safe, cells)) + " |")
+    return "\n".join(lines) + "\n"
 
 
 def _story(item: dict, labels: list[str], source: Source | None, previous: dict | None = None) -> list[str]:
