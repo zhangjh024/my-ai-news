@@ -8,7 +8,7 @@ from lxml import etree
 from .catalog import Source
 from .http import Client, CollectionError
 from .items import Batch, canonical, select
-from .readers import read_page
+from .readers import prompt_dates, prompt_models, read_page
 
 
 @dataclass(frozen=True)
@@ -16,12 +16,18 @@ class Snapshot:
     batch: Batch
     anchors: tuple[str, ...]
     pages: int
+    baseline_keys: frozenset[str] = frozenset()
 
 
 def collect(source: Source, client: Client, previous: tuple[str, ...] = (),
             *, max_pages: int = 5) -> Snapshot:
     if source.channels:
         return _channels(source, client, previous, max_pages)
+    if source.rule == "prompts":
+        try:
+            return _prompts(source, client, previous)
+        except (etree.LxmlError, ValueError) as exc:
+            raise CollectionError("模型页缺少可识别的日期或正文") from exc
     url = source.feed if source.rule == "feed" else source.url
     origin = urlsplit(url).netloc
     visited = set()
@@ -78,3 +84,33 @@ def _channels(source, client, previous, max_pages):
         pages += result.pages
     items.sort(key=lambda i: i.published, reverse=True)
     return Snapshot(select(source, items), tuple(anchors), pages)
+
+
+def _prompts(source, client, previous):
+    """Rotate model pages. The first visit to a pre-existing model is a baseline."""
+    models = prompt_models(source.url, client.get(source.url))
+    known = {key.removeprefix("pending:"): key for key in previous}
+    if known and not models.keys() & known.keys():
+        raise CollectionError("模型目录与上次没有重合，请核对页面")
+    if previous:
+        fresh = [url for url in models if url not in known]
+        queue = fresh + [key for url, key in known.items() if url in models]
+    else:
+        queue = ["pending:" + url for url in models]
+    # At the default cadence this checks up to 24 models per day.
+    batch, waiting = queue[:6], queue[6:]
+    items, initial = [], set()
+    for key in batch:
+        url = key.removeprefix("pending:")
+        entries = prompt_dates(models[url], url, client.get(url))
+        if key.startswith("pending:"):
+            initial.update(item.key for item in entries)
+        elif url not in known:
+            initial.update(item.key for item in entries[1:])
+        waiting.append(url)
+        items.extend(entries)
+    items.sort(key=lambda item: item.published, reverse=True)
+    note = f"模型页分批轮查，本次检查 {len(batch)} / {len(models)} 个"
+    if known.keys() - models.keys():
+        note += "，部分旧模型已不在目录中"
+    return Snapshot(select(source, items, note), tuple(waiting), len(batch) + 1, frozenset(initial))

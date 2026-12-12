@@ -194,6 +194,7 @@ notes = "API、SDK、Console 的更新"
 
 [[source]]
 id = "claude-prompts"
+rule = "prompts"
 company = "Anthropic"
 name = "System prompts"
 url = "https://platform.claude.com/docs/en/release-notes/system-prompts/overview"

@@ -244,6 +244,41 @@ def _plain_markdown(value: str) -> str:
     return value.replace("**", "").replace("`", "").removeprefix("* ")
 
 
+def prompt_models(url: str, data: bytes) -> dict[str, str]:
+    """Read only model links under the public overview's own directory."""
+    document = html.fromstring(data.decode("utf-8"))
+    models = {}
+    directory = url.rsplit("/", 1)[0] + "/"
+    for link in document.xpath("//article//a[@href]"):
+        path = urljoin(url, link.get("href"))
+        if path.startswith(directory) and re.fullmatch(r"claude-[a-z0-9-]+", path[len(directory):]):
+            models[path] = text(link)
+    if not models or not all(models.values()):
+        raise CollectionError("没有找到可核实的模型列表")
+    return models
+
+
+def prompt_dates(model: str, url: str, data: bytes) -> list[Item]:
+    """Keep dates and hashes only. Multiple prompt variants can share one heading."""
+    document = html.fromstring(data.decode("utf-8"))
+    dates = []
+    for h in document.xpath("//article//h2"):
+        anchor = h.get("id")
+        blocks = []
+        for sibling in h.itersiblings():
+            if sibling.tag == "h2":
+                break
+            blocks.extend(p.text_content().strip() for p in sibling.xpath("self::pre | .//pre"))
+        if not anchor or not blocks or not all(blocks):
+            raise CollectionError(f"{model} 的日期小节缺少锚点或内容")
+        day = date.fromisoformat(listing_date(text(h))).isoformat()
+        digest = sha256("\n".join(blocks).encode()).hexdigest()
+        dates.append(Item(f"{model} · System prompt", url + "#" + anchor, day, content_hash=digest))
+    if not dates or len({d.url for d in dates}) != len(dates):
+        raise CollectionError(f"{model} 没有可区分的日期小节")
+    return sorted(dates, key=lambda d: d.published, reverse=True)
+
+
 def _day_items(source: Source, days: dict, *, markdown: bool = False) -> Page:
     items = []
     for day, blocks in days.items():

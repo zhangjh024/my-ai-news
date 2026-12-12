@@ -164,6 +164,11 @@
 - [Google AI Studio 更新页](https://aistudio.google.com/docs/changelog)把 Markdown 直接放在网页里。读到 162 个不同的日期小节。倒数第二节标题为 2024-03-19，内部编号却写成 `03-09-24`，因此取可见标题日期，保留原页面作为链接，不从编号推算日期或拼接锚点。
 - 按天合并列表项，用整节内容判断修订。原页回放没有重报，另用合成样例验证后面的列表项改动也能识别。
 
+## 2026-12-12 追踪 Claude 已有模型的提示词更新
+
+- [总览](https://platform.claude.com/docs/en/release-notes/system-prompts/overview)列了 23 个模型，日期在详情页。首批 6 页有 17 个不同的日期链接。[Claude Fable 5.2](https://platform.claude.com/docs/en/release-notes/system-prompts/claude-fable-5-2)同一天有两段正文，[Claude Sonnet 4.6](https://platform.claude.com/docs/en/release-notes/system-prompts/claude-sonnet-4-6)有 4 个日期。仅比较目录会漏掉同型号更新。
+- 每次优先检查新型号，再按队列轮查，一次最多 6 页。按默认频率每天可检查 24 页，把请求分散到多次。旧型号首次读取时只建基线，之后按日期锚点识别新增，正文只参与计算指纹，不落库。合成测试覆盖首次轮到旧型号、新日期、同日改动及验证页中断。失败时不推进队列。
+
 ## 待定
 
 - 是否安装系统定时任务、采用本机通知或其他送达方式。建议先看本地日报，确认内容和漏收提示有用后再开通知。
@@ -175,4 +180,3 @@
   - 7 个更新日志类来源没有每条的链接，用"日期 + 标题"拼出来当身份证，标题一改就会被当成新条目。
   - Google Research 论文库每次排序都在变，分不清是新论文还是重新排了序。
   - Meta 论文库只能借 r.jina.ai 中转，多了一个外部依赖。
-  - Anthropic System prompts：模型页里新加一条带日期的更新，抓不出来。
