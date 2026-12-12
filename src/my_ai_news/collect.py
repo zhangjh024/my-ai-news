@@ -19,6 +19,13 @@ class Snapshot:
     baseline_keys: frozenset[str] = frozenset()
 
 
+def _older_keys(items, previous) -> frozenset[str]:
+    """A catch-up page may extend beyond everything we saw on the last visit."""
+    keys = tuple(dict.fromkeys(item.key for item in items))
+    last = max(i for i, key in enumerate(keys) if key in previous)
+    return frozenset(keys[last + 1:])
+
+
 def collect(source: Source, client: Client, previous: tuple[str, ...] = (),
             *, max_pages: int = 5) -> Snapshot:
     if source.channels:
@@ -71,6 +78,8 @@ def collect(source: Source, client: Client, previous: tuple[str, ...] = (),
         # One pinned item alone is not evidence of overlap for a multi-item list.
         if not previous or len(overlap) >= min(2, len(previous)):
             initial = frozenset()
+            if number > 1 and not source.review_only:
+                initial = _older_keys(items, previous)
             if extra:
                 current = tuple(dict.fromkeys("extra:" + item.key for item in extra))[:12]
                 if (source.browser_section and extra_prior
@@ -81,8 +90,7 @@ def collect(source: Source, client: Client, previous: tuple[str, ...] = (),
                 elif not extra_prior and previous and source.rule == "cursor-blog":
                     # First upgrade during a burst. Only entries beyond the
                     # previous window of the date-ordered archive are backfill.
-                    end = max(i for i, item in enumerate(extra) if item.key in previous)
-                    initial = frozenset(item.key for item in extra[end + 1:])
+                    initial = _older_keys(extra, previous)
                 extra_prior = current
                 items.extend(extra)
             batch = select(source, items, "；".join(dict.fromkeys(notes)))
@@ -138,7 +146,7 @@ def _catch_up(source, client, previous, first_page, anchors, max_pages):
     older = [item for item in expanded if item.key not in known]
     pages = 1 + (len(older) + len(first_page) - 1) // len(first_page)
     batch = select(source, first_page + older, "首屏不足，已通过公开页面展开并接上旧记录")
-    return Snapshot(batch, anchors, pages)
+    return Snapshot(batch, anchors, pages, _older_keys(expanded, previous))
 
 
 def _channels(source, client, previous, max_pages):

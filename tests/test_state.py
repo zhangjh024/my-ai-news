@@ -54,6 +54,27 @@ class TestState(TestCase):
             self.assertEqual(run(db, feed("a"), OTHER).status, "baseline")
             self.assertEqual(run(db, feed("z", "y", "x")).new, 1)
 
+    def test_pagination_does_not_announce_extra_history_past_the_old_page(self):
+        client = Mock()
+        first = feed("new", "a").replace(b"<channel>", b'<channel><link rel="next" href="/page2"/>')
+        client.get.side_effect = [first, feed("b", "archive")]
+        with database(self.path) as db:
+            run(db, feed("a", "b"))
+            caught_up = update(db, SOURCE, client, NOW)
+            self.assertEqual((caught_up.count, caught_up.new), (4, 1))
+            self.assertEqual(db.execute("SELECT link FROM changes").fetchone()[0], "https://example.org/new")
+            self.assertEqual(run(db, feed("new", "a")).new, 0)
+
+    def test_pagination_still_reports_edits_to_already_known_history(self):
+        client = Mock()
+        first = feed("new", "a").replace(b"<channel>", b'<channel><link rel="next" href="/page2"/>')
+        client.get.side_effect = [first, feed("b", "archive").replace(b">archive<", b">changed<")]
+        with database(self.path) as db:
+            run(db, feed("a", "b", "archive"))
+            run(db, feed("a", "b"))
+            caught_up = update(db, SOURCE, client, NOW)
+            self.assertEqual((caught_up.new, caught_up.revised), (1, 1))
+
     def test_improved_excerpts_do_not_report_an_old_version_as_edited(self):
         base = b"""<rss xmlns:c="urn:test"><channel><item>
             <title>Release 1.2.3</title><link>/version</link><description>1.2.3</description>

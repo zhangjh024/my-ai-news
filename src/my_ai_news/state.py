@@ -108,7 +108,7 @@ def _save(db: sqlite3.Connection, run: int, source: str, now: str,
         old = db.execute("SELECT fingerprint, item FROM entries WHERE source=? AND key=?",
                          (source, item.key)).fetchone()
         payload = json.dumps(asdict(item), ensure_ascii=False)
-        if (not baseline and item.key not in snapshot.baseline_keys
+        if (not baseline and (old or item.key not in snapshot.baseline_keys)
                 and (not old or not item.matches(old["fingerprint"], old["item"]))):
             kind = "revised" if old else "new"
             if item.review:

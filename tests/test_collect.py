@@ -170,6 +170,7 @@ class TestContinuity(TestCase):
         result = collect(SOURCE, client, ("id:pin", "id:old"), max_pages=2)
         self.assertEqual((result.pages, result.anchors), (2, ("id:pin", "id:new")))
         self.assertEqual([i.uid for i in result.batch.items], ["pin", "new", "old", "older"])
+        self.assertEqual(result.baseline_keys, {"id:older"})
         client.get.assert_called_with(SOURCE.url, until_ids=("pin", "old"), max_pages=2)
         client.get.side_effect = [initial]
         self.assertEqual(collect(SOURCE, client, result.anchors).pages, 1)
