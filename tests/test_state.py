@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock
 
-from my_ai_news.catalog import Source
+from my_ai_news.catalog import Selectors, Source
 from my_ai_news.http import Restricted
 from my_ai_news.state import database, update
 
@@ -61,6 +61,23 @@ class TestState(TestCase):
             self.assertEqual(run(db, feed("c", "b"), OTHER).new, 0)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM entries WHERE link LIKE '%/c'").fetchone()[0], 2)
 
+    def test_reordered_papers_are_only_reviewed_the_first_time_they_surface(self):
+        source = Source("papers", "Lab", "Papers", "https://example.org/pubs/",
+                        rule="html", review_only=True,
+                        selectors=Selectors(rows="//a", title=".", href="@href"))
+
+        def papers(*labels):
+            return "".join(f'<a href="/{key}">{key}</a>' for key in labels).encode()
+
+        with database(self.path) as db:
+            first = papers("a", "b", "c", "d")
+            second = papers("b", "a", "e", "f")
+            self.assertEqual(run(db, first, source).review, 0)
+            changed = run(db, second, source)
+            self.assertEqual((changed.new, changed.review), (0, 2))
+            self.assertEqual(run(db, first, source).review, 0)
+            self.assertEqual(run(db, second, source).review, 0)
+
     def test_interrupted_commit_does_not_advance_history(self):
         with database(self.path) as db:
             run(db, feed("x"))
@@ -80,7 +97,6 @@ class TestState(TestCase):
                 pass
 
     def test_shared_changelog_url_retains_new_days_and_late_edits(self):
-        from my_ai_news.catalog import Selectors
         source = Source("log", "Lab", "Log", "https://example.org/releases", rule="daily",
                         selectors=Selectors(rows="//section", title="h2", date="h1"))
 
