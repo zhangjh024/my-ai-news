@@ -17,8 +17,9 @@ def listing(*slugs, nxt="", more=False, omit=False):
              for slug in slugs]
     value = json.dumps({"initialPage": {"posts": posts, "hasNextPage": more}})
     script = "<script>self.__next_f.push(" + json.dumps([1, value]) + ")</script>"
-    links = "".join('<a href="' + (p["linkedUrl"] or "/news/" + p["_id"]) + '">Read</a>'
-                    for p in posts)
+    links = "".join(f"""<li data-listing-row="{p['_id']}">
+                        <a class="post_title-link" href="{p['linkedUrl'] or '/news/' + p['_id']}">{p['title']}</a>
+                        <time>Jan 1, 2026</time></li>""" for p in posts)
     return (script + ("" if omit else links) + (f'<a rel="next" href="{nxt}">next</a>' if nxt else "")).encode()
 
 
@@ -226,6 +227,22 @@ class TestContinuity(TestCase):
         self.assertEqual(result.anchors, ("id:pin", "id:new"))
         self.assertEqual(result.batch.duplicates, 1)
         client.get.assert_called_with("https://example.org/news?page=2")
+
+    def test_article_rows_and_embedded_posts_must_agree_both_ways(self):
+        client = Mock()
+        raw = listing("a", "b")
+        row = raw[raw.index(b"<li"):raw.index(b"</li>") + 5]
+        extra = row.replace(b'row="a"', b'row="c"').replace(b'href="/news/a"', b'href="/news/c"')
+        for broken in (raw + extra, raw + row, raw.replace(row, b'<nav><a href="/news/a">A</a></nav>'),
+                       raw.replace(b'row="a"', b'row="c"'), raw.replace(b'>Item a<', b'>Stale<'),
+                       raw.replace(b'Jan 1, 2026', b'Jan 2, 2026'),
+                       raw.replace(b'href="/news/a"', b'href="/news/b"') + b'<a href="/news/a">Old</a>'):
+            client.get.return_value = broken
+            with self.assertRaisesRegex(CollectionError, "首屏文章"):
+                collect(SOURCE, client, ("id:a", "id:b"))
+        # Reordering visible cards does not change their identity.
+        client.get.return_value = raw.replace(row, b"") + row
+        self.assertEqual(collect(SOURCE, client).anchors, ("id:a", "id:b"))
 
     def test_expand_only_when_public_first_page_cannot_reach_checkpoint(self):
         def article(key):

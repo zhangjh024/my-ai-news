@@ -211,17 +211,21 @@ def _anthropic(source: Source, data: bytes) -> Page:
                  if isinstance(p, dict) and isinstance(p.get("posts"), list)), None)
     if not page:
         raise CollectionError("页面没有找到文章列表")
-    links = {urljoin(source.url, href).rstrip("/") for href in document.xpath("//a/@href")}
     items = []
     for post in page["posts"]:
         path = post.get("linkedUrl") or "/" + post["articleType"] + "/" + post["slug"]["current"]
         url = urljoin(source.url, path)
-        if url.rstrip("/") not in links:
-            raise CollectionError("页面里的文章地址和列表链接不一致")
         teams = [team["title"] for team in (post.get("cardTeams") or [])]
         tags = post.get("newsCategories") or teams or post.get("topics") or []
         items.append(Item(clean(post["title"]), url, date_text(post.get("publishedOn")),
                           snippet(post.get("summary")), tuple(tags), post["_id"]))
+    # Navigation and featured cards can still contain links absent from the
+    # listing. Check the article rows themselves, in both directions.
+    visible = _article_rows(source, document)
+    cards = {a.uid: (a.link, a.title, a.published) for a in visible}
+    expected = {a.uid: (a.link, a.title, a.published) for a in items}
+    if cards != expected or len(cards) != len(visible) or len(expected) != len(items):
+        raise CollectionError("首屏文章与页面内的列表不一致，未推进进度")
     next_links = document.xpath('//a[@rel="next"]/@href')
     if next_links:
         return Page(items, next_links[0])
@@ -231,13 +235,16 @@ def _anthropic(source: Source, data: bytes) -> Page:
 
 def expanded_articles(source: Source, data: bytes) -> list[Item]:
     """Read only the article rows revealed by the public See more button."""
-    document = html.fromstring(data.decode("utf-8"))
+    return _article_rows(source, html.fromstring(data.decode("utf-8")))
+
+
+def _article_rows(source: Source, document) -> list[Item]:
     items = []
     for row in document.xpath("//*[@data-listing-row]"):
         link = row.xpath('.//a[contains(@class,"_title-link") or contains(@class,"_metaTitleLink")]')
         dates = row.xpath(".//time")
         if len(link) != 1 or not link[0].get("href") or not dates or not row.get("data-listing-row"):
-            raise CollectionError("展开的文章缺少可核实的标题、链接、日期或标识")
+            raise CollectionError("文章行缺少可核实的标题、链接、日期或标识")
         summary = row.xpath('.//a[contains(@class, "_above-link")]/p | .//p[contains(@class,"_metaDescription")]')
         tags = tuple(dict.fromkeys(text(a) for a in row.xpath('.//a[contains(@class,"_link")]')))
         items.append(Item(text(link[0]), urljoin(source.url, link[0].get("href")),
