@@ -59,6 +59,12 @@ CREATE TABLE IF NOT EXISTS report_copies (
     day TEXT PRIMARY KEY REFERENCES reports(day),
     markdown TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS report_drafts (
+    day TEXT PRIMARY KEY,
+    written TEXT NOT NULL,
+    through_run INTEGER NOT NULL,
+    markdown TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS github_trending (
     day TEXT NOT NULL,
     observed TEXT NOT NULL,

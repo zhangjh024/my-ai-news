@@ -248,6 +248,50 @@ class TestDigest(TestCase):
         self.assertIn("[b]", render(self.db, self.sources, TOMORROW))
         self.assertFalse(list((self.path / "reports").iterdir()))
 
+    def test_resume_a_published_edition_after_more_collection(self):
+        from my_ai_news.report import _publish
+
+        run(self.db, feed("base"))
+        run(self.db, feed("early", "base"))
+
+        def interrupted(path, body):
+            _publish(path, body)
+            raise KeyboardInterrupt
+
+        with patch("my_ai_news.report._publish", side_effect=interrupted):
+            with self.assertRaises(KeyboardInterrupt):
+                save(self.db, self.sources, self.path, TODAY)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM reports").fetchone()[0], 0)
+        path = self.path / "reports" / "2026-02-01.md"
+        first = path.read_bytes()
+        run(self.db, feed("later", "early", "base"))
+        # No same-day retry. Tomorrow's run must recover before rendering.
+        next_day = save(self.db, self.sources, self.path, TOMORROW).read_text()
+        self.assertIn("[later]", next_day)
+        self.assertNotIn("[early]", next_day)
+        self.assertEqual(path.read_bytes(), first)
+        self.assertEqual([r[0] for r in self.db.execute("SELECT through_run FROM reports ORDER BY day")],
+                         [2, 3])
+        path.unlink()
+        self.assertEqual(save(self.db, self.sources, self.path, TODAY).read_bytes(), first)
+
+    def test_interrupted_publication_does_not_consume_news_if_file_was_changed(self):
+        run(self.db, feed("base"))
+        run(self.db, feed("early", "base"))
+        with patch("my_ai_news.report.os.link", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                save(self.db, self.sources, self.path, TODAY)
+        path = self.path / "reports" / "2026-02-01.md"
+        path.write_text("unrelated")
+        run(self.db, feed("later", "early", "base"))
+        with self.assertRaisesRegex(OSError, "已有"):
+            save(self.db, self.sources, self.path, TODAY)
+        self.assertEqual(path.read_text(), "unrelated")
+        next_day = save(self.db, self.sources, self.path, TOMORROW).read_text()
+        self.assertIn("[early]", next_day)
+        self.assertIn("[later]", next_day)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM reports").fetchone()[0], 1)
+
     def test_error_and_no_data_are_explicit(self):
         run(self.db, Restricted("未通过验证"))
         text = render(self.db, self.sources, TODAY)

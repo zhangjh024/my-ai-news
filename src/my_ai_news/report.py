@@ -293,6 +293,13 @@ def report_path(day: date) -> Path:
     return Path("reports") / f"{day.isoformat()}.md"
 
 
+def _matches(path: Path, body: str) -> bool:
+    if path.is_symlink() or not path.is_file():
+        return False
+    expected = body.encode()
+    return path.stat().st_size == len(expected) and path.read_bytes() == expected
+
+
 def _publish(path: Path, body: str) -> None:
     """Publish a complete file without replacing any existing user content."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -308,16 +315,38 @@ def _publish(path: Path, body: str) -> None:
         except FileExistsError:
             # An interruption between publication and commit can leave an
             # identical file. It is safe to register only that exact content.
-            if path.is_symlink() or not path.is_file() or path.read_bytes() != body.encode():
+            if not _matches(path, body):
                 raise OSError(f"已有同名文件，未覆盖，请检查：{path}") from None
     finally:
         if tmp:
             tmp.unlink(missing_ok=True)
 
 
+def _register(db, day, written, end, body):
+    rel = report_path(date.fromisoformat(day))
+    db.execute("INSERT INTO reports VALUES (?, ?, ?, ?)", (day, written, end, str(rel)))
+    db.execute("INSERT INTO report_copies VALUES (?, ?)", (day, body))
+    db.execute("DELETE FROM report_drafts WHERE day=?", (day,))
+
+
+def _recover(db: sqlite3.Connection, directory: Path, only: str | None = None) -> None:
+    # A crash between os.link and commit leaves a complete file but no
+    # checkpoint. Compare to the original draft, not a newer collection.
+    drafts = db.execute("SELECT day, written, through_run, markdown FROM report_drafts").fetchall()
+    with db:
+        for day, written, end, body in drafts:
+            if only and day != only:
+                continue
+            if _matches(directory / report_path(date.fromisoformat(day)), body):
+                _register(db, day, written, end, body)
+            else:
+                db.execute("DELETE FROM report_drafts WHERE day=?", (day,))
+
+
 def restore(db: sqlite3.Connection, directory: Path, day: date) -> Path:
     """Recover only the original edition, never rerender against today's state."""
     key = day.isoformat()
+    _recover(db, directory, key)
     if not db.execute("SELECT 1 FROM reports WHERE day=?", (key,)).fetchone():
         raise ValueError(f"没有这一天的出报记录：{key}")
     path = directory / report_path(day)
@@ -334,15 +363,17 @@ def save(db: sqlite3.Connection, sources: list[Source], directory: Path, now: da
     # Preserve the scheduled date even if a delayed collection ran past midnight.
     scheduled = scheduled or now
     day = scheduled.date().isoformat()
+    _recover(db, directory)
     if db.execute("SELECT 1 FROM reports WHERE day=?", (day,)).fetchone():
         return restore(db, directory, scheduled.date())
-    rel = report_path(scheduled.date())
-    path = directory / rel
+    path = directory / report_path(scheduled.date())
     body = render(db, sources, scheduled)
     end = db.execute("SELECT COALESCE(MAX(id), 0) FROM runs").fetchone()[0]
+    written = now.isoformat(timespec="minutes")
+    # A draft alone never advances the delivery checkpoint.
     with db:
-        db.execute("INSERT INTO reports VALUES (?, ?, ?, ?)",
-                   (day, now.isoformat(timespec="minutes"), end, str(rel)))
-        db.execute("INSERT INTO report_copies VALUES (?, ?)", (day, body))
-        _publish(path, body)
+        db.execute("INSERT INTO report_drafts VALUES (?, ?, ?, ?)", (day, written, end, body))
+    _publish(path, body)
+    with db:
+        _register(db, day, written, end, body)
     return path
