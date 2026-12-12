@@ -14,6 +14,20 @@ def cards(visible, *groups):
 
 
 class TestMeta(TestCase):
+    def test_publication_titles_and_topics_are_separate_from_unreliable_dates(self):
+        from my_ai_news.catalog import load
+        source = next(s for s in load() if s.id == "meta-publications")
+        raw = b"""<main><div><div><h4>NLP</h4><h4>Paper title</h4></div>
+            <p>December 1, 2025</p><a href="/research/publications/abc/">Read</a></div>
+            <div><h4>Another</h4><a href="/research/publications/def/">Read</a></div>
+            <a href="?page=2">Next</a></main>"""
+        page = read_page(source, raw)
+        paper, other = page.items
+        self.assertEqual((paper.title, paper.tags, paper.published), ("Paper title", ("NLP",), ""))
+        self.assertEqual(other.tags, ())
+        self.assertTrue(paper.review and other.review)
+        self.assertEqual(page.next_url, "?page=2")
+
     def test_versions_keep_optional_date_and_own_full_section(self):
         from my_ai_news.catalog import load
         source = next(s for s in load() if s.id == "muse-code")

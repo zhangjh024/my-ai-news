@@ -70,7 +70,7 @@
 | AI Developer blog | https://dev.meta.ai/resources/blog | 直接请求 | 模型上线 API、Muse Code 新功能、开发者活动。列表页不显示日期，日期在文章页里 |
 | Muse Code Changelog | https://dev.meta.ai/docs/muse-code/changelog | 直接请求 | Muse Code 是 Meta 的编程 agent。按版本记录，部分版本标有日期。也有 Markdown 版 /docs/muse-code/changelog.md |
 | Muse blog | https://muse.ai/blog | 直接请求 | Muse（Meta 的个人 AI agent）的产品博客 |
-| Meta AI Publications | https://ai.meta.com/results/?content_types%5B0%5D=publication | 浏览器 | 论文库，可按研究方向、标签、年份过滤 |
+| Meta AI Publications | https://ai.meta.com/results/?content_types%5B0%5D=publication | 直接请求 | 论文库，可按研究方向、标签、年份过滤。列表混有旧论文，日期有时与详情页不一致 |
 | Engineering at Meta | https://engineering.fb.com/ | 直接请求；RSS：https://engineering.fb.com/feed/ | AI 相关的文章主要在 ML Applications、AI Research 分类 |
 
 ## xAI

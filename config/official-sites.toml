@@ -513,8 +513,15 @@ id = "meta-publications"
 company = "Meta"
 name = "Meta AI Publications"
 url = "https://ai.meta.com/results/?content_types%5B0%5D=publication"
-access = "浏览器"
-notes = "论文库，可按研究方向、标签、年份过滤"
+notes = "论文库，可按研究方向、标签、年份过滤。列表混有旧论文，日期有时与详情页不一致"
+rule = "html"
+review_only = true
+[source.selectors]
+rows = "//a[starts-with(@href,\"/research/publications/\")]"
+title = "(ancestor::div[.//h4][1]//h4)[last()]"
+href = "@href"
+tags = "(ancestor::div[.//h4][1]//h4)[position() < last()]"
+next = "//a[normalize-space(.)=\"Next\"]/@href"
 
 [[source]]
 id = "meta-engineering"

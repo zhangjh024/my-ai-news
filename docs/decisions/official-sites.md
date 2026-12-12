@@ -190,6 +190,11 @@
 - Chrome 打开[更新页](https://dev.meta.ai/docs/muse-code/changelog)，与[官方 Markdown](https://dev.meta.ai/docs/muse-code/changelog.md)核对，33 个版本标题顺序一致。首个版本 1.4.28 显示 2026-12-08，另外 32 个版本标题下未标日期。已改正清单中“页面上没有日期”的备注。
 - 按版本识别条目，保留网页锚点和首项摘要，完整小节计算指纹。回放发现 HTML 注释会导致解析失败，已跳过注释。测试确认版本之间不串日期，摘要之外的补充会记为修订。
 
+## 2026-12-12 Meta 论文库不再需要中转
+
+- 直接请求[论文库](https://ai.meta.com/results/?content_types%5B0%5D=publication)，首屏 24 个不同的标题和链接与 Chrome 显示逐条一致。也能直接打开[下一页](https://ai.meta.com/results/?page=2&content_types%5B0%5D=publication)，两页共 48 个不同链接。已更正清单获取方式。
+- 普通请求的首条日期为 2026-11-12，Chrome 显示与[论文详情页](https://ai.meta.com/research/publications/unbundling-multimodal-vision-encoding/)均为 2026-11-13。首屏还夹有 2016 年的论文。按原文地址追踪，不采信列表日期，首次出现的链接放入待核对。未使用第三方中转。
+
 ## 待定
 
 - 是否安装系统定时任务、采用本机通知或其他送达方式。建议先看本地日报，确认内容和漏收提示有用后再开通知。
@@ -200,4 +205,3 @@
   - 至少 9 个来源只读列表第一页（比如 Anthropic 24 篇、OpenAI 安全页 60 篇里露出 20 篇），两次收集之间发得多就会漏。
   - 7 个更新日志类来源没有每条的链接，用"日期 + 标题"拼出来当身份证，标题一改就会被当成新条目。
   - Google Research 论文库每次排序都在变，分不清是新论文还是重新排了序。
-  - Meta 论文库只能借 r.jina.ai 中转，多了一个外部依赖。
