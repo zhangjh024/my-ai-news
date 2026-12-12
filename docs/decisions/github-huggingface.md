@@ -124,6 +124,12 @@
 - **结果**：[agent-desktop](https://github.com/vercel-labs/agent-desktop/blob/main/README.md)让 agent 操作桌面应用，[DS-Bot](https://github.com/Fei-Craft/DS-Bot/blob/main/README.md)支持多机器人协作，[powercontext](https://github.com/oceanbase/powercontext/blob/master/README.md)支持多个 agent 共享上下文。三者均符合范围，本次比对没有重合。观察时都超过 100 星，但创建日均早于搜索所用的 7 天窗口。
 - **社区线索**：[TogoBot 的讨论](https://www.v2ex.com/t/1263879)中，第 1 楼确实链接到 DS-Bot。主帖介绍另一个产品，不能据此给 DS-Bot 计入主帖热度。没能核实星标账号真实性和更早的上榜情况，不能认定这些项目从未被主力入口发现。
 
+## 2026-12-12 用月刊 Skills 栏对照技能榜
+
+- **试跑**：读取 [HelloGitHub 第 128 期](https://hellogithub.com/en/periodical/volume/128)的 Skills 栏，6 个仓库和 README 均能打开，涵盖游戏开发、照片位置分析、图标、网页开发、互动教材和视频制作。未安装或运行。仓库都早于 7 天搜索窗口，按全名和编号比对当天 GitHub 日榜及搜索前两页均未命中。
+- **对照**：当天打开的 [Trending](https://www.skills.sh/trending) 一份初始页面有 172 个同时标出名称与来源的详情链接。其中 [modern-web-guidance](https://www.skills.sh/googlechrome/modern-web-guidance/modern-web-guidance) 的详情给出小写仓库地址，GitHub 公共仓库编号与月刊指向的 [GoogleChrome/modern-web-guidance](https://github.com/GoogleChrome/modern-web-guidance) 一致。
+- **限制**：只比较这份页面直接可见的条目，没核实折叠和滚动加载部分是否还有交集。星标与安装量真实性没能核实。
+
 ## 待定
 
 - **热门模型的关系不明确时**：可按名字猜基座，或只在关系树与页面数据都确认量化且指向同一个基座时归组，其他标为待核对。建议选后者。同一基座还可能有适配器，硬件区出现量化字样不足以确认关系。
