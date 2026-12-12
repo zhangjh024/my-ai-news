@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
+import json
 import re
 import sqlite3
 
@@ -18,6 +19,20 @@ class Repository:
     name: str
     stars: int
     today: int
+    repo_id: int | None = None
+
+
+def _repository_id(link) -> int | None:
+    """Use only metadata attached to the visible repository title."""
+    try:
+        payload = json.loads(link.get("data-hydro-click", "{}"))["payload"]
+        if payload["click_target"] == "REPOSITORY":
+            number = payload["record_id"]
+            if type(number) is int and 0 < number < 2**63:
+                return number
+    except (KeyError, TypeError, ValueError, RecursionError):
+        pass
+    return None
 
 
 def _count(value: str) -> int:
@@ -37,7 +52,7 @@ def parse_daily(data: bytes) -> list[Repository]:
     rows = document.xpath("//main//article | //main//*[contains(concat(' ',normalize-space(@class),' '),' Box-row ')]")
     if not rows:
         raise CollectionError("日榜没有解析到仓库，请检查页面")
-    repos, seen = [], set()
+    repos, seen, ids = [], set(), set()
     for row in rows:
         links = row.xpath(".//h2/a[@href]")
         if len(links) != 1:
@@ -48,9 +63,12 @@ def parse_daily(data: bytes) -> list[Repository]:
                 or text(links[0]).replace(" ", "") != href[1:]):
             raise CollectionError("仓库名与链接无法对应")
         name = href[1:]
-        if name.lower() in seen:
+        repo_id = _repository_id(links[0])
+        if name.lower() in seen or repo_id in ids:
             raise CollectionError("日榜出现重复仓库")
         seen.add(name.lower())
+        if repo_id is not None:
+            ids.add(repo_id)
         total = row.xpath(".//a[@href=$url]", url=href + "/stargazers")
         today = row.xpath(".//span[contains(., 'today')]")
         if len(total) != 1 or len(today) != 1:
@@ -58,7 +76,7 @@ def parse_daily(data: bytes) -> list[Repository]:
         change = re.fullmatch(r"([0-9,]+) stars? today", text(today[0]))
         if not change:
             raise CollectionError("无法核对当天新增的 star 数")
-        repos.append(Repository(name, _count(text(total[0])), _count(change[1])))
+        repos.append(Repository(name, _count(text(total[0])), _count(change[1]), repo_id))
     return repos
 
 
@@ -70,26 +88,37 @@ def capture(db: sqlite3.Connection, client: Client, now: datetime) -> date:
         repos = parse_daily(client.get(URL))
         with db:
             db.executemany("""
-                INSERT INTO github_trending(day, observed, rank, repo, stars, today)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO github_trending(day, observed, rank, repo, stars, today, repo_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
             """, [(day.isoformat(), observed.isoformat(timespec="seconds"), rank,
-                   r.name, r.stars, r.today) for rank, r in enumerate(repos, 1)])
+                   r.name, r.stars, r.today, r.repo_id) for rank, r in enumerate(repos, 1)])
     return day
 
 
 def render_daily(db: sqlite3.Connection, day: date) -> str:
-    exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='github_trending'")
-    rows = db.execute("""
+    columns = {row[1] for row in db.execute("PRAGMA table_info(github_trending)")}
+    # Read-only historical queries must also work before the first schema upgrade.
+    identity = "repo_id" if "repo_id" in columns else "NULL"
+    rows = db.execute(f"""
+        WITH ranked AS (
+            SELECT *, {identity} AS rid FROM github_trending WHERE day<=?
+        ), reused AS (
+            SELECT repo FROM ranked GROUP BY repo HAVING count(DISTINCT rid)>1
+        )
         SELECT current.*,
-               (SELECT count(*) FROM github_trending history
-                WHERE history.repo=current.repo AND history.day<=current.day) AS appearances
-        FROM github_trending current WHERE current.day=? ORDER BY current.rank
-    """, (day.isoformat(),)).fetchall() if exists.fetchone() else []
+               (SELECT count(DISTINCT history.day) FROM ranked history
+                WHERE history.rid=current.rid OR
+                    (history.repo=current.repo AND
+                     (history.day=current.day OR current.repo NOT IN (SELECT repo FROM reused)))
+               ) AS appearances
+        FROM ranked current WHERE current.day=? ORDER BY current.rank
+    """, (day.isoformat(), day.isoformat())).fetchall() if columns else []
     if not rows:
         raise CollectionError(f"{day} 没有 GitHub 日榜快照")
     lines = [f"# GitHub Trending 日榜 · {day}", "",
              f"[公开榜单]({URL}) · 观察时间 {rows[0]['observed']} · 共 {len(rows)} 个仓库。",
              "", "观察日按 UTC 记录。当日新增取自榜单，上榜天数只统计截至当天已有的本地快照。",
+             "优先按仓库编号统计，缺少编号时按仓库全名匹配。已知同名对应不同编号时，不合并身份不明的历史记录。",
              "这些是待筛选线索，尚未核实 AI 相关性、项目质量和 star 真实性。",
              "", "| 名次 | 仓库 | 总 star | 当日新增 | 已观察到的上榜天数 |",
              "|---:|---|---:|---:|---:|"]

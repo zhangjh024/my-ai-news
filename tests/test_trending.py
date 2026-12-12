@@ -1,4 +1,5 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import json
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
@@ -6,8 +7,8 @@ from unittest import TestCase
 from unittest.mock import Mock
 
 from my_ai_news.http import CollectionError
-from my_ai_news.state import database
-from my_ai_news.trending import capture, parse_daily
+from my_ai_news.state import database, read_database
+from my_ai_news.trending import capture, parse_daily, render_daily
 
 
 def daily(*repos):
@@ -22,7 +23,62 @@ def daily(*repos):
         <summary>Date range: <span>Today</span></summary>{cards}</main>""".encode()
 
 
+def with_id(name, number, target="REPOSITORY"):
+    payload = json.dumps({"payload": {"record_id": number, "click_target": target, "actor_id": 99}})
+    return daily((name, 120, 35)).replace(b"<h2><a ", f"<h2><a data-hydro-click='{payload}' ".encode())
+
+
 class TestDaily(TestCase):
+    def test_repository_id_survives_a_rename_but_not_name_reuse(self):
+        client = Mock()
+        client.get.side_effect = [with_id("team/old", 41), with_id("org/new", 41),
+                                  with_id("org/new", 42)]
+        start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        with TemporaryDirectory() as tmp, database(Path(tmp)) as db:
+            days = [capture(db, client, start + timedelta(days=i)) for i in range(3)]
+            self.assertIn("120 | 35 | 2 |", render_daily(db, days[1]))
+            self.assertIn("120 | 35 | 1 |", render_daily(db, days[2]))
+            self.assertIn("team/old", render_daily(db, days[0]))
+            self.assertIn("120 | 35 | 1 |", render_daily(db, days[0]))
+
+    def test_reject_repeated_id_and_never_use_an_unrelated_identifier(self):
+        duplicate = with_id("lab/demo", 7).replace(
+            b"</main>", with_id("team/new", 7).split(b"</summary>")[-1])
+        with self.assertRaises(CollectionError):
+            parse_daily(duplicate)
+        for number, target in [(1, "USER"), (-5, "REPOSITORY"), (True, "REPOSITORY"),
+                               ("not-an-id", "REPOSITORY"), (2**64, "REPOSITORY")]:
+            self.assertIsNone(parse_daily(with_id("team/app", number, target))[0].repo_id)
+
+    def test_an_unidentified_row_cannot_bridge_two_uses_of_a_name(self):
+        client = Mock()
+        old = daily(("lab/demo", 20, 4))
+        client.get.side_effect = [old, with_id("lab/demo", 5), with_id("lab/demo", 6), old]
+        start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        with TemporaryDirectory() as tmp, database(Path(tmp)) as db:
+            days = [capture(db, client, start + timedelta(days=i)) for i in range(4)]
+            self.assertIn("120 | 35 | 2 |", render_daily(db, days[1]))
+            self.assertIn("120 | 35 | 1 |", render_daily(db, days[2]))
+            self.assertIn("20 | 4 | 1 |", render_daily(db, days[3]))
+
+    def test_old_snapshots_can_be_read_before_upgrade_and_counted_by_name(self):
+        now = datetime(2026, 1, 2, tzinfo=timezone.utc)
+        client = Mock()
+        client.get.return_value = with_id("team/name", 5)
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            with sqlite3.connect(directory / "news.sqlite3") as db:
+                db.execute("CREATE TABLE github_trending(day,observed,rank,repo COLLATE NOCASE,stars,today)")
+                db.execute("INSERT INTO github_trending VALUES ('2026-01-01','then',1,'Team/Name',85,7)")
+            db.close()
+            with read_database(directory) as db:
+                old = render_daily(db, now.date() - timedelta(days=1))
+                self.assertIn("按仓库全名", old)
+                self.assertIn("Team/Name", old)
+            with database(directory) as db:
+                self.assertIn("120 | 35 | 2 |", render_daily(db, capture(db, client, now)))
+                self.assertEqual(render_daily(db, now.date() - timedelta(days=1)), old)
+
     def test_failed_write_does_not_leave_a_short_day(self):
         client = Mock()
         client.get.return_value = daily(("team/first", 105, 18), ("lab/next", 200, 100))

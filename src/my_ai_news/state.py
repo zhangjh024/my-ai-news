@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS github_trending (
     repo TEXT NOT NULL COLLATE NOCASE,
     stars INTEGER NOT NULL,
     today INTEGER NOT NULL,
+    repo_id INTEGER,
     PRIMARY KEY(day, rank),
     UNIQUE(repo, day)
 );
@@ -98,6 +99,8 @@ def database(directory: Path):
             db.execute("PRAGMA foreign_keys=ON")
             db.executescript(_SCHEMA)
             with db:
+                if "repo_id" not in {row[1] for row in db.execute("PRAGMA table_info(github_trending)")}:
+                    db.execute("ALTER TABLE github_trending ADD COLUMN repo_id INTEGER")
                 db.execute("UPDATE runs SET status='error', note='上次采集中断' WHERE status='running'")
             yield db
 
