@@ -361,10 +361,29 @@ class TestDigest(TestCase):
         deferred = replace(OTHER, rule="", deferred="等待核实")
         text = status(self.db, [SOURCE, deferred])
         self.assertIn("1/5", text)
+        self.assertIn("待核对 1 条", text)
+        self.assertIn("发布日期不完整或无法解析 2 条", text)
+        self.assertIn("仅有更新时间 1 条", text)
         self.assertIn("2026-01-09", text)
         self.assertNotIn("2026-07-01", text)
         self.assertIn("未接入", text)
         self.assertIn("等待核实", text)
+
+    def test_publication_review_and_status_ignore_unparseable_date_suffixes(self):
+        from my_ai_news.report import published_on
+
+        run(self.db, feed("valid", "draft", "broken", "unknown"))
+        for slug, ending in [("valid", "T00:30:00+00:00"), ("draft", " planned"), ("broken", "Txx")]:
+            self.db.execute("UPDATE entries SET item=json_set(item,'$.published',?) WHERE link=?",
+                            (TODAY.date().isoformat() + ending, "https://example.org/" + slug))
+        text = status(self.db, self.sources, TODAY)
+        self.assertIn("1/4", text)
+        self.assertIn("未取得日期 1 条", text)
+        self.assertIn("发布日期不完整或无法解析 2 条", text)
+        review = published_on(self.db, self.sources, TODAY.date())
+        self.assertIn("[valid]", review)
+        self.assertNotIn("[draft]", review)
+        self.assertNotIn("[broken]", review)
 
     def test_old_success_does_not_mask_a_missed_day_of_collection(self):
         from dataclasses import replace

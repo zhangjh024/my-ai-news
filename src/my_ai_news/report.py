@@ -1,6 +1,6 @@
 """Local, atomic digests. A preview never consumes a change."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 from html import escape
 import json
@@ -21,6 +21,16 @@ def _safe(value: str) -> str:
 
 def _elapsed(now: datetime, observed: str) -> timedelta:
     return now.astimezone(timezone.utc) - datetime.fromisoformat(observed).astimezone(timezone.utc)
+
+
+def _published_day(value: str) -> str:
+    """Only full dates or timestamps normalized by the reader can identify a day."""
+    if not re.match(r"^\d{4}-\d{2}-\d{2}(?:T|$)", value or ""):
+        return ""
+    try:
+        return datetime.fromisoformat(value).date().isoformat()
+    except ValueError:
+        return ""
 
 
 def _model_coverage(db: sqlite3.Connection, source: Source, now: datetime, *, gaps_only=False) -> str:
@@ -61,19 +71,23 @@ def status(db: sqlite3.Connection, sources: list[Source], now: datetime | None =
     totals = defaultdict(int)
     dated = defaultdict(int)
     latest = {}
-    for sid, value, review in db.execute("""
-        SELECT source, json_extract(item,'$.published'), json_extract(item,'$.review')
+    missing = defaultdict(Counter)
+    for sid, value, review, updated in db.execute("""
+        SELECT source, json_extract(item,'$.published'), json_extract(item,'$.review'), json_extract(item,'$.updated')
         FROM entries
     """):
         totals[sid] += 1
-        if review or not re.match(r"^\d{4}-\d{2}-\d{2}(?:T|$)", value or ""):
-            continue
-        try:
-            day = date.fromisoformat(value[:10]).isoformat()
-        except ValueError:
-            continue
-        dated[sid] += 1
-        latest[sid] = max(latest.get(sid, ""), day)
+        if review:
+            missing[sid]["待核对"] += 1
+        elif day := _published_day(value):
+            dated[sid] += 1
+            latest[sid] = max(latest.get(sid, ""), day)
+        elif value:
+            missing[sid]["发布日期不完整或无法解析"] += 1
+        elif updated:
+            missing[sid]["仅有更新时间"] += 1
+        else:
+            missing[sid]["未取得日期"] += 1
 
     def stamp(value):
         if not value:
@@ -109,6 +123,7 @@ def status(db: sqlite3.Connection, sources: list[Source], now: datetime | None =
             state += "（成功时间在未来，请核对时钟）"
         note = source.deferred or (row["note"] if row else "")
         coverage = _model_coverage(db, source, now)
+        dates = "，".join(f"{reason} {n} 条" for reason, n in missing[sid].items())
         selection = ""
         if sid in ages and (row["filtered"] or row["duplicates"]):
             selection = (f"上次成功解析 {row['scanned']} 条，筛掉 {row['filtered']} 条，"
@@ -117,7 +132,7 @@ def status(db: sqlite3.Connection, sources: list[Source], now: datetime | None =
                  stamp(row["observed"]) if row else "—", stamp(row["success"]) if row else "—",
                  str(row["accepted"]) if row and row["success"] else "—",
                  latest.get(sid, "—"), f"{dated[sid]}/{totals[sid]}" if totals[sid] else "—",
-                 "；".join(filter(None, (note, coverage, selection)))]
+                 "；".join(filter(None, (note, coverage, selection, dates)))]
         lines.append("| " + " | ".join(map(_safe, cells)) + " |")
     return "\n".join(lines) + "\n"
 
@@ -153,7 +168,7 @@ def published_on(db: sqlite3.Connection, sources: list[Source], day: date) -> st
     """Inspect the current archive without creating a delivery checkpoint."""
     selected = day.isoformat()
     rows = db.execute("""
-        SELECT link, source, item FROM entries
+        SELECT link, source, item, json_extract(item,'$.published') AS published FROM entries
         WHERE substr(json_extract(item,'$.published'),1,10)=?
           AND NOT json_extract(item,'$.review')
         ORDER BY json_extract(item,'$.published') DESC, source, rowid
@@ -161,6 +176,8 @@ def published_on(db: sqlite3.Connection, sources: list[Source], day: date) -> st
     catalog = {s.id: s for s in sources}
     stories = {}
     for row in rows:
+        if _published_day(row["published"]) != selected:
+            continue
         _, bylines = stories.setdefault(row["link"], (row["item"], []))
         bylines.append(row["source"])
     companies = defaultdict(list)
