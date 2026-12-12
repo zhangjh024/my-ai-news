@@ -130,6 +130,12 @@
 - **分页**：另打开[一条较新的公告](https://community.openai.com/t/1429732)。网页的回复数标记和本页读到的回复正文都是 18 条，但还有下一页。回放时能正确提示只核对了当前页。没能核实整帖回复数，也不能因为这页没有找到 GitHub 链接就排除整帖。
 - **离线检查**：用合成主题核对回复出处和对应赞数。楼号有间隔时沿用原编号，重复或地址对不上时报错。正文之外的链接不计入。没有改动论坛公告的采集范围。
 
+## 2026-12-12 在 Grok 论坛指南中查 GitHub 线索
+
+- **怎么试的**：从[指南列表](https://forum.cursor.com/c/guides/20)挑了[远程 MCP](https://forum.cursor.com/t/remote-mcp-with-oauth-in-grok-bot-the-checklist-that-made-it-work-for-us-a-template-to-try/179353)、[技能开销](https://forum.cursor.com/t/making-grok-bot-skills-cheaper-and-more-reliable-eight-measured-tricks-plus-what-native-support-could-do/178929)和[编程 agent 的 token 使用](https://forum.cursor.com/t/a-map-of-where-your-coding-agents-tokens-actually-go-200-tools-patterns-and-setups/166868)。只读这 3 个公开主题页。远程 MCP 这页除主帖外只看到编号 5 的一条回复，没能核实缺号原因。
+- **链接**：只有 token 使用这篇出现 GitHub 仓库，项目卡片的来源和标题各链接一次，去重后是同一个 [QuesmaOrg/awesome-ai-tokenomics](https://github.com/QuesmaOrg/awesome-ai-tokenomics)。已核对仓库和 [README](https://github.com/QuesmaOrg/awesome-ai-tokenomics/blob/main/README.md)，是定价、用量测量和优化工具的资料清单，不能算成两个项目或两次推荐。
+- **时间**：[主题数据](https://forum.cursor.com/t/a-map-of-where-your-coding-agents-tokens-actually-go-200-tools-patterns-and-setups/166868.json)标注该主题创建于 2026-07-28 14:08:30.978 UTC，主帖创建于 14:08:31.055 UTC。网页上的主题时间和首帖时间分别对应这两个字段。按秒比较时会相差一秒，不能因此判为不同帖子。
+
 ## 待定
 
 - **讨论里没有具体 issue 编号的链接**：可略过问题列表和里程碑，或保留成独立类型用于回查。建议保留原始地址及所在回复，不把列表当成一条 issue，也不把里程碑当成发布页。聚合时区分反馈、举例和主帖项目。
