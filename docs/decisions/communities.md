@@ -11,6 +11,12 @@
 - 分别用未登录的 Chrome 打开清单中的 Linux.do 和 Reddit 首页。Linux.do 返回 HTTP 403 和验证页，Reddit 返回 HTTP 403。两个入口都在第一次受阻时停止。
 - 没能核实首页内容和发帖频率，没有通过其他入口继续取帖。清单保留未核实状态，不能把受限当成没有新帖。
 
+## 2026-12-12 试跑 V2EX 正文和回复中的仓库链接
+
+- **怎么试的**：从 [V2EX 首页](https://www.v2ex.com/)选了[介绍多 Bot 协作工具的帖子](https://www.v2ex.com/t/1263879#reply4)。详情页标注发布时间为 2026-12-11 05:37:01 UTC，能读到 4 条回复。回复没有可比较的点赞数，本次只把它们当线索。
+- **结果**：正文提到 [Togobot](https://github.com/alexazhou/togobot)，回复里另有 [DS-Bot](https://github.com/Fei-Craft/DS-Bot) 和 [OpenMausBot](https://github.com/milind-soni/OpenMausBot)。逐个打开，仓库名和链接能对上，README 都介绍了多个 AI 助手协作。都是项目首页，没有版本发布或 issue 链接。
+- **交叉核对**：其中 DS-Bot 也出现在本次核过的 [HelloGitHub 第 128 期](https://hellogithub.com/en/periodical/volume/128)，两个入口指向同一仓库。一个来自回复，一个来自人工精选，不能说是多个社区独立发帖，也不能把主帖的热度算给回复里提到的项目。
+
 ## 待定
 
 - 这页的 129 条评论都没有显示得分，没能核实哪些是高赞。可只取主帖，也可保留评论中的线索并注明来源。建议保留，评论分数留空，帖子热度只计一次。仅取主帖会漏掉本次的 issue。
