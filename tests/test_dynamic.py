@@ -1,15 +1,165 @@
 import json
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from my_ai_news.catalog import load
-from my_ai_news.http import Client, Restricted
+from my_ai_news.http import Client, Redirect, Restricted
+from my_ai_news.report import published_on, render, save
 from my_ai_news.state import database, update
 from test_state import NOW
 
 SOURCE = next(s for s in load() if s.id == "google-innovation")
+
+
+class TestGoogleOriginals(TestCase):
+    origin = "https://deepmind.google/blog/test/"
+    article = "https://blog.google/demo/test/"
+    day = date(2026, 2, 1)
+
+    def setUp(self):
+        self.directory = Path(self.enterContext(TemporaryDirectory()))
+        self.db = self.enterContext(database(self.directory))
+        sources = {s.id: s for s in load()}
+        self.blog, self.dm = sources["google-ai"], sources["deepmind-news"]
+        self.sources = [self.blog, self.dm]
+        self.card = f"""<main><article><h3>Original</h3><time>February 2026</time>
+            <a href="{self.article}?utm_source=demo">Read</a></article></main>"""
+        self.detail = f"""<link rel="canonical" href="{self.article}">
+            <meta property="article:published_time" content="{self.day}">
+            <main><article><h1>Original</h1><p class="uni-article-hero__date">Feb 1, 2026</p></article></main>"""
+        self.redirect = Redirect(self.article)
+        self.calls = []
+
+    def collect(self, source, *, fresh=True, day=None):
+        url, title = ((self.origin, "Original") if source == self.dm else (self.article, "Featured"))
+        posted = f"<item><title>{title}</title><link>{url}</link><pubDate>{day or self.day}</pubDate></item>"
+        old = f"<item><title>Base</title><link>{source.url}old/</link></item>"
+        feed = f"<rss><channel>{posted if fresh else ''}{old}</channel></rss>".encode()
+
+        def get(request, **opts):
+            self.calls.append(request)
+            if request == source.feed:
+                return feed
+            if request == self.dm.url:
+                return self.card.encode()
+            self.assertIs(opts.get("follow"), False)
+            if request == self.origin:
+                raise self.redirect
+            self.assertEqual(request, self.article)
+            return self.detail.encode()
+
+        client = Mock()
+        client.get.side_effect = get
+        return update(self.db, source, client, NOW)
+
+    def check_join(self, text):
+        self.assertEqual(text.count(f"[Original]({self.article})"), 1)
+        self.assertNotIn(self.origin, text)
+        self.assertNotIn("[Featured]", text)
+        for s in self.sources:
+            self.assertIn(s.name, text)
+
+    def test_initial_preview_and_published_query_preserve_both_rows(self):
+        for s in self.sources:
+            self.collect(s)
+        self.check_join(render(self.db, self.sources, datetime.fromisoformat(NOW)))
+        self.check_join(published_on(self.db, self.sources, self.day))
+        raw = {json.loads(row[0])["url"] for row in self.db.execute("SELECT item FROM entries")}
+        self.assertTrue({self.origin, self.article} <= raw)
+        self.db.execute("DROP TABLE verified_google_articles")
+        original = published_on(self.db, self.sources, self.day)
+        self.assertIn(self.origin, original)
+        self.assertIn(self.article, original)
+
+    def test_two_new_stories_either_order_only_one_in_saved_digest(self):
+        for order in (self.sources, self.sources[::-1]):
+            with self.subTest(first=order[0].id), TemporaryDirectory() as tmp:
+                with database(Path(tmp)) as self.db:
+                    now = datetime.fromisoformat(NOW)
+                    for source in order:
+                        self.collect(source, fresh=False)
+                    save(self.db, self.sources, Path(tmp), now)
+                    for source in order:
+                        self.collect(source)
+                    digest = save(self.db, self.sources, Path(tmp), now + timedelta(days=1))
+                    self.check_join(digest.read_text())
+                    self.assertIn("新增 **1**", digest.read_text())
+                    for source in order:
+                        self.assertEqual(self.collect(source).new, 0)
+                    self.assertIn("新增 **0**", render(self.db, self.sources, now + timedelta(days=2)))
+
+    def test_reject_foreign_target_and_conflicting_details_without_losing_entries(self):
+        self.collect(self.blog)
+        self.redirect = Redirect("https://other.example/path/")
+        self.assertEqual(self.collect(self.dm).status, "baseline")
+        self.assertNotIn(self.article, self.calls)
+        self.assertNotIn(self.redirect.target, self.calls)
+        self.redirect = Redirect(self.article)
+        self.detail = self.detail.replace("Original", "Unrelated")
+        self.assertEqual(self.collect(self.dm).new, 0)
+        text = published_on(self.db, self.sources, self.day)
+        self.assertIn(self.origin, text)
+        self.assertIn(self.article, text)
+        self.assertIn("**2**", text)
+
+    def test_changed_destination_ends_a_previous_match_and_does_not_edit_a_saved_copy(self):
+        for source in self.sources:
+            self.collect(source)
+        path = save(self.db, self.sources, self.directory, datetime.fromisoformat(NOW))
+        original = path.read_bytes()
+        self.check_join(original.decode())
+        visible = self.card
+        self.card = visible.replace("Original", "Unrelated")
+        self.collect(self.dm)
+        self.check_join(published_on(self.db, self.sources, self.day))
+        self.card = visible.replace("/demo/test", "/demo/other")
+        self.calls.clear()
+        self.collect(self.dm)
+        self.assertNotIn(self.origin, self.calls)
+        self.assertIn("**2**", published_on(self.db, self.sources, self.day))
+        self.assertEqual(original, path.read_bytes())
+        self.assertEqual(self.db.execute("SELECT count(*) FROM changes").fetchone()[0], 0)
+
+    def test_late_cross_post_is_not_delivered_as_fresh_news(self):
+        for source in self.sources:
+            self.collect(source, fresh=False)
+        self.assertEqual(self.collect(self.dm).new, 1)
+        now = datetime.fromisoformat(NOW)
+        saved = save(self.db, self.sources, self.directory, now).read_text()
+        self.assertIn(self.origin, saved)
+        self.assertEqual(self.collect(self.blog).new, 0)
+        self.check_join(published_on(self.db, self.sources, self.day))
+        self.assertIn("新增 **0**", render(self.db, self.sources, now + timedelta(days=1)))
+
+    def test_redirect_change_before_delivery_preserves_both_pending_records(self):
+        for source in self.sources:
+            self.collect(source, fresh=False)
+        now = datetime.fromisoformat(NOW)
+        save(self.db, self.sources, self.directory, now)
+        for source in self.sources:
+            self.collect(source)
+        self.check_join(render(self.db, self.sources, now))
+        self.redirect = Redirect("https://blog.google/different/")
+        self.collect(self.dm)
+        digest = render(self.db, self.sources, now)
+        self.assertIn("新增 **2**", digest)
+        self.assertIn(self.origin, digest)
+        self.assertIn(self.article, digest)
+
+    def test_skip_unselected_blog_links_and_stop_at_access_prompt(self):
+        self.collect(self.dm)
+        self.assertEqual(self.calls, [self.dm.feed])
+        self.collect(self.blog, day="2026-02-02")
+        self.assertEqual(self.calls, [self.dm.feed, self.blog.feed])
+        self.redirect = Restricted("stop", host="deepmind.google")
+        result = self.collect(self.blog)
+        self.assertEqual(result.status, "partial")
+        self.assertNotIn(self.article, self.calls)
+        self.assertIn("deepmind.google", [r[0] for r in self.db.execute("SELECT host FROM access_stops")])
+        self.assertIn("**2**", published_on(self.db, self.sources, self.day))
 
 
 def sample(*names):

@@ -119,8 +119,8 @@ def read_page(source: Source, data: bytes) -> Page:
     raise CollectionError("未接入")
 
 
-def deepmind_cards(data: bytes) -> dict[str, tuple[str, str]]:
-    """Only unambiguous, dated DeepMind cards pointing directly to the Google blog."""
+def deepmind_cards(data: bytes) -> dict[str, tuple[str, str] | None]:
+    """Keep a visible conflict distinct from an article that has left the front page."""
     doc = html.fromstring(data.decode("utf-8"))
     cards = {}
     for card in doc.xpath("//main//article"):
@@ -141,7 +141,7 @@ def deepmind_cards(data: bytes) -> dict[str, tuple[str, str]]:
         except (CollectionError, ValueError):
             pass
         targets.add(None)  # A conflicting card with the same title invalidates the match.
-    return {title: next(iter(values)) for title, values in cards.items() if len(values) == 1 and None not in values}
+    return {title: next(iter(values)) if len(values) == 1 else None for title, values in cards.items()}
 
 
 def google_article_matches(data: bytes, target: str, title: str, day: str) -> bool:

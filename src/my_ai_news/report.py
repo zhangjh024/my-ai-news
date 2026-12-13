@@ -163,6 +163,37 @@ def _story(item: dict, labels: list[str], source: Source | None, previous: dict 
     return lines
 
 
+def _verified_articles(db, catalog):
+    """A proof is usable only while both original records and their dates still agree."""
+    if "deepmind-news" not in catalog or not db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='verified_google_articles'").fetchone():
+        return {}
+    rows = db.execute("""
+        SELECT v.origin, v.target, v.title, g.source, json_extract(g.item,'$.url') AS url
+        FROM verified_google_articles v
+        JOIN entries d ON d.link=v.origin AND d.source='deepmind-news'
+        JOIN entries g ON g.link=v.target AND g.source IN ('google-innovation','google-ai')
+        WHERE json_extract(d.item,'$.title')=v.title
+          AND substr(json_extract(d.item,'$.published'),1,10)=v.day
+          AND substr(json_extract(g.item,'$.published'),1,10)=v.day
+          AND eligible_news(d.source,d.item) AND eligible_news(g.source,g.item)
+          AND NOT json_extract(d.item,'$.review') AND NOT json_extract(g.item,'$.review')
+    """)
+    return {link: row for row in rows if row["source"] in catalog
+            for link in (row["origin"], row["target"])}
+
+
+def _story_link(link, verified):
+    return verified[link]["target"] if link in verified else link
+
+
+def _original(item, link, verified):
+    if link in verified:
+        proof = verified[link]
+        return dict(item, title=proof["title"], url=proof["url"])
+    return item
+
+
 def published_on(db: sqlite3.Connection, sources: list[Source], day: date) -> str:
     """Inspect the current archive without creating a delivery checkpoint."""
     selected = day.isoformat()
@@ -174,14 +205,16 @@ def published_on(db: sqlite3.Connection, sources: list[Source], day: date) -> st
         ORDER BY json_extract(item,'$.published') DESC, source, rowid
     """, (selected,))
     catalog = {s.id: s for s in sources}
+    verified = _verified_articles(db, catalog)
     stories = {}
     for row in rows:
         if _published_day(row["published"]) != selected:
             continue
-        _, bylines = stories.setdefault(row["link"], (row["item"], []))
+        link = _story_link(row["link"], verified)
+        _, bylines = stories.setdefault(link, (row["item"], []))
         bylines.append(row["source"])
     companies = defaultdict(list)
-    for payload, bylines in stories.values():
+    for link, (payload, bylines) in stories.items():
         first = catalog.get(bylines[0])
         labels = []
         for sid in dict.fromkeys(bylines):
@@ -190,7 +223,8 @@ def published_on(db: sqlite3.Connection, sources: list[Source], day: date) -> st
                 labels.append(source.name)
             else:
                 labels.append(source.label if source else sid)
-        companies[first.company if first else "其他"].extend(_story(json.loads(payload), labels, first))
+        item = _original(json.loads(payload), link, verified)
+        companies[first.company if first else "其他"].extend(_story(item, labels, first))
     lines = [f"# AI 官网发布回看 · {selected}", "",
              f"本地记录中有 **{len(stories)}** 条标注了这一天的发布日期。"
              "按当前库回看，不能代表当天实际收到的消息或全部发布。",
@@ -229,7 +263,7 @@ def _display_item(row, dates):
     return item
 
 
-def _baseline_preview(db, baseline, labels, stories, dates, catalog):
+def _baseline_preview(db, baseline, labels, stories, dates, catalog, verified):
     previews, empty = {}, []
     for sid in baseline:
         rows = db.execute("""
@@ -239,7 +273,8 @@ def _baseline_preview(db, baseline, labels, stories, dates, catalog):
         if not rows:
             empty.append(f"- {_safe(labels.get(sid, sid))} · 筛选后没有条目")
             continue
-        candidates = [(_display_item(row, dates), row["link"]) for row in rows if row["link"] not in stories]
+        candidates = [(_display_item(row, dates), link) for row in rows
+                      if (link := _story_link(row["link"], verified)) not in stories]
         if not candidates:
             continue
         # A partial date like "November 19" cannot be sorted against a prior year.
@@ -247,8 +282,10 @@ def _baseline_preview(db, baseline, labels, stories, dates, catalog):
             item, link = max(candidates, key=lambda pair: pair[0]["published"])
         else:
             item, link = candidates[0]
-        _, bylines, _ = previews.setdefault(link, (item, [], catalog.get(sid)))
+        _, bylines, _ = previews.setdefault(link, (_original(item, link, verified), [], catalog.get(sid)))
         bylines.append(labels.get(sid, sid))
+        if link in verified:
+            bylines.extend([labels["deepmind-news"], labels[verified[link]["source"]]])
     lines = []
     for item, bylines, source in previews.values():
         if origin := item.get("date_source"):
@@ -337,19 +374,24 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *,
     # Keep the initial kind, but take the most recent actual edit across listings.
     # Dict order reflects the first observation of each key, not its last edit.
     stories = {}
+    verified = _verified_articles(db, catalog)
     for first, row in events.values():
-        original, latest = stories.get(row["link"], (first, row))
+        link = _story_link(row["link"], verified)
+        original, latest = stories.get(link, (first, row))
         if row["run"] > latest["run"]:
             latest = row
-        stories[row["link"]] = original, latest
+        stories[link] = original, latest
     groups = defaultdict(list)
     dates = _publication_dates(db) if stories or baseline else {}
-    for first, row in stories.values():
+    for link, (first, row) in stories.items():
+        origin = verified[link]["origin"] if link in verified else None
         others = db.execute("""
-            SELECT source FROM entries WHERE link=? AND eligible_news(source,item) ORDER BY source
-        """, (row["link"],))
+            SELECT source FROM entries WHERE link IN (?,?) AND eligible_news(source,item) ORDER BY source
+        """, (link, origin))
         bylines = list(dict.fromkeys([first["source"], *(r[0] for r in others)]))
         item = _display_item(row, dates)
+        if first["kind"] == "new":
+            item = _original(item, link, verified)
         # An article can have different titles and excerpts on two listings.
         # Compare against the same listing before its first edit this period.
         initial, _ = events[row["source"], row["key"]]
@@ -407,7 +449,7 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *,
         for sid, item, bylines, old in sorted(groups[kind], key=lambda x: x[0]):
             lines.extend(_story(item, [labels.get(s, s) for s in bylines], catalog.get(sid), old))
 
-    preview = _baseline_preview(db, baseline, labels, stories, dates, catalog)
+    preview = _baseline_preview(db, baseline, labels, stories, dates, catalog, verified)
     if preview:
         lines.extend(["", "## 首次接入预览", "",
                       "以下是首次接入来源的样本，只作对照，不计入新增。", ""])

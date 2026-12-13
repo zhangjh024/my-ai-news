@@ -26,7 +26,7 @@ class TestDeepMindCards(TestCase):
         self.assertEqual(deepmind_cards(f"<main>{card}</main>".encode()), {"One": (target, "2026-06")})
         for changed in (card.replace("products", "other", 1), card.replace("June", "July"),
                         card.replace("blog.google", "elsewhere.example"), card.replace("products", "changelog")):
-            self.assertEqual(deepmind_cards(f"<main>{card}{changed}</main>".encode()), {})
+            self.assertEqual(deepmind_cards(f"<main>{card}{changed}</main>".encode()), {"One": None})
 
     def test_google_detail_checks_the_visible_title_date_and_publisher_metadata(self):
         target = "https://blog.google/models/demo"

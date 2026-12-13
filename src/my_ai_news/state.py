@@ -13,9 +13,9 @@ from lxml import etree
 
 from .catalog import RETIRED_LOGS, Source, is_changelog
 from .collect import Snapshot, collect
-from .http import Client, CollectionError, Restricted
-from .items import Item
-from .readers import claude_leads, feed_leads, research_lead
+from .http import Client, CollectionError, Redirect, Restricted
+from .items import Item, canonical
+from .readers import claude_leads, deepmind_cards, feed_leads, google_article_matches, research_lead
 
 DEFAULT_DIR = Path.home() / ".local" / "share" / "my-ai-news"
 
@@ -48,6 +48,13 @@ CREATE TABLE IF NOT EXISTS entries (
     PRIMARY KEY(source, key)
 );
 CREATE INDEX IF NOT EXISTS by_link ON entries(link);
+CREATE TABLE IF NOT EXISTS verified_google_articles (
+    origin TEXT PRIMARY KEY,
+    target TEXT NOT NULL,
+    title TEXT NOT NULL,
+    day TEXT NOT NULL,
+    observed TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS changes (
     run INTEGER NOT NULL REFERENCES runs(id),
     source TEXT NOT NULL,
@@ -179,11 +186,18 @@ class Result:
     preview: tuple[Item, ...] = ()
 
 
-def _already_known(db, source, item, last, now):
+def _already_known(db, source, item, last, now, partner=None):
     """A new listing's initial import must not mask another listing's actual update."""
+    # Preserve each pending observation until publication. A temporary redirect
+    # can change again while both items are waiting for the same edition.
+    if partner and db.execute("""
+        SELECT 1 FROM changes WHERE link=? AND kind='new'
+        AND run > (SELECT coalesce(max(through_run), 0) FROM reports) LIMIT 1
+    """, (partner,)).fetchone():
+        partner = None
     matches = db.execute("""
-        SELECT source, first_seen, item FROM entries WHERE link=? AND eligible_news(source,item)
-    """, (item.link,)).fetchall()
+        SELECT source, first_seen, item FROM entries WHERE link IN (?,?) AND eligible_news(source,item)
+    """, (item.link, partner)).fetchall()
     if not matches:
         return False
     if item.review or any(row["source"] == source for row in matches):
@@ -197,8 +211,8 @@ def _already_known(db, source, item, last, now):
         """, (row["source"], row["first_seen"], last["id"])).fetchone():
             return True
     if db.execute("""
-        SELECT 1 FROM changes WHERE run>? AND link=? AND eligible_news(source,item) LIMIT 1
-    """, (last["id"], item.link)).fetchone():
+        SELECT 1 FROM changes WHERE run>? AND link IN (?,?) AND eligible_news(source,item) LIMIT 1
+    """, (last["id"], item.link, partner)).fetchone():
         return True
     # Require an explicit, consistent publication time. A date without a
     # timezone, a future announcement or an old article isn't enough.
@@ -227,7 +241,7 @@ def _already_known(db, source, item, last, now):
 
 
 def _save(db: sqlite3.Connection, run: int, config: Source, now: str,
-          snapshot: Snapshot, last: sqlite3.Row | None) -> Result:
+          snapshot: Snapshot, last: sqlite3.Row | None, partners: dict[str, str]) -> Result:
     source = config.id
     baseline = last is None
     counts = {"new": 0, "revised": 0, "review": 0}
@@ -255,7 +269,7 @@ def _save(db: sqlite3.Connection, run: int, config: Source, now: str,
             if item.review:
                 kind = "review"
             # A later listing of the same original is another attribution, not another story.
-            if old or not _already_known(db, source, item, last, now):
+            if old or not _already_known(db, source, item, last, now, partners.get(item.link)):
                 db.execute("INSERT INTO changes VALUES (?, ?, ?, ?, ?, ?, ?)",
                            (run, source, item.key, kind, item.link, payload, old["item"] if old else None))
                 counts[kind] += 1
@@ -333,6 +347,77 @@ def _article_leads(db: sqlite3.Connection, source: Source, client: Client,
     return result, stopped.host if stopped is not None else ""
 
 
+def _google_articles(db, source, client, snapshot):
+    """Verify only pairs already selected by the two independent collectors."""
+    incoming = snapshot.batch.items
+    if source.id == "deepmind-news":
+        posts = incoming
+        blogs = [Item.from_record(json.loads(row[0])) for row in db.execute("""
+            SELECT item FROM entries WHERE source IN ('google-innovation','google-ai')
+            AND eligible_news(source,item)
+        """)]
+    else:
+        # The blog can arrive second. Don't recheck unchanged cards on every feed read.
+        known = {tuple(row) for row in db.execute("""
+            SELECT link, substr(json_extract(item,'$.published'),1,10) FROM entries WHERE source=?
+        """, (source.id,))}
+        blogs = [i for i in incoming if (i.link, i.published[:10]) not in known]
+        posts = [Item.from_record(json.loads(row[0])) for row in db.execute("""
+            SELECT item FROM entries WHERE source='deepmind-news' AND eligible_news(source,item)
+        """)] if blogs else []
+    targets = {(i.link, i.published[:10]): i.url for i in blogs if not i.review
+               and re.fullmatch(r"https://blog\.google(?:/[a-z0-9-]+)+", i.link)}
+    days = {day for _, day in targets if re.fullmatch(r"\d{4}-\d{2}-\d{2}", day)}
+    candidates = [i for i in posts if i.published[:10] in days and not i.review
+                  and re.fullmatch(r"https://deepmind\.google/blog/[a-z0-9-]+/?", i.url)]
+    checks = {}
+    if not candidates:
+        return snapshot, "", checks
+
+    # A temporary redirect is not permanent evidence. Recheck previously matched
+    # pairs still in the two listings and withdraw the match on conflicting data.
+    prior = {row["origin"]: row for row in db.execute("SELECT * FROM verified_google_articles")
+             if (row["target"], row["day"]) in targets}
+    candidates.sort(key=lambda i: prior[i.link]["observed"] if i.link in prior else "")
+    note, stopped = "", ""
+    try:
+        cards = deepmind_cards(client.get("https://deepmind.google/blog/"))
+        fetched = 0
+        for post in candidates:
+            if post.title not in cards:
+                continue
+            day = post.published[:10]
+            target, month = cards[post.title] or ("", "")
+            article = targets.get((target, day))
+            if not article or month != day[:7]:
+                if post.link in prior:
+                    checks[post.link] = None
+                continue
+            if fetched >= 3:
+                note = "本次只核对了 3 对 DeepMind 与 Google 博客的原文地址"
+                break
+            fetched += 1
+            checks[post.link] = None
+            try:
+                client.get(post.url, follow=False)
+            except Redirect as redirect:
+                # Never request an arbitrary Location. Read only the selected blog URL.
+                if canonical(redirect.target) == target and google_article_matches(
+                        client.get(article, follow=False), target, post.title, day):
+                    checks[post.link] = (target, post.title, day)
+    except Restricted as exc:
+        stopped = exc.host
+        note = f"已停止核对 DeepMind 与 Google 博客的原文地址：{exc}"
+    except (CollectionError, ValueError, etree.LxmlError):
+        note = "没能核实 DeepMind 与 Google 博客的原文地址"
+    if not note and None in checks.values():
+        note = "DeepMind 与 Google 博客的跳转或原文信息不一致，分开保留"
+    if note:
+        batch = replace(snapshot.batch, note="；".join(filter(None, (snapshot.batch.note, note))))
+        snapshot = replace(snapshot, batch=batch, partial=snapshot.partial or bool(stopped))
+    return snapshot, stopped, checks
+
+
 def update(db: sqlite3.Connection, source: Source, client: Client, now: str) -> Result:
     last = db.execute("""
         SELECT id, observed, anchors FROM runs WHERE source=? AND status IN ('baseline', 'ok', 'partial')
@@ -347,11 +432,23 @@ def update(db: sqlite3.Connection, source: Source, client: Client, now: str) -> 
         stopped = ""
         if (source.article_lead or source.lead_feed) and last:
             snapshot, stopped = _article_leads(db, source, client, snapshot)
+        checks = {}
+        if not stopped and source.id in ("google-innovation", "google-ai", "deepmind-news"):
+            snapshot, stopped, checks = _google_articles(db, source, client, snapshot)
         # No partial batch or progress marker survives a failed write.
         with db:
             if stopped:
                 db.execute("INSERT INTO access_stops VALUES (?, ?)", (run, stopped))
-            return _save(db, run, source, now, snapshot, last)
+            partners = {}
+            for origin, proof in checks.items():
+                if proof is None:
+                    db.execute("DELETE FROM verified_google_articles WHERE origin=?", (origin,))
+                    continue
+                target, title, day = proof
+                db.execute("INSERT OR REPLACE INTO verified_google_articles VALUES (?,?,?,?,?)",
+                           (origin, target, title, day, now))
+                partners[origin], partners[target] = target, origin
+            return _save(db, run, source, now, snapshot, last, partners)
     except (CollectionError, ValueError, OverflowError) as exc:
         with db:
             db.execute("UPDATE runs SET status='error', note=? WHERE id=?", (str(exc), run))
