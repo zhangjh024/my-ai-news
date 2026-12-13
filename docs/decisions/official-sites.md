@@ -1066,6 +1066,12 @@
 - **复核**：在待核对条目中单列本机首次发现时间。逐条按链接核对，和库中首次记录及当时的采集时刻都一致。按两天的发布日期回看，均没有把首次发现算成当天发布。连续预览结果相同，数据库与已保存的日报校验值未变。
 - **跨日回放**：模拟午夜前看到一篇，第二天又出现，之后再改标题。没有因换日重报，修订后仍能看到原来的发现时间和原标题。
 
+## 2026-12-13 同名的 OpenAI 新闻与系统卡是否应合并
+
+- **本地比对**：新闻总页和部署安全中心有 12 组标题逐字相同，另 3 组只差英文大小写。按 UTC 取发布日，15 组中 13 组同日。按日期回看，每个地址都只在各自标注的日子出现一次。
+- **同日抽查**：分别打开 [GPT-5.5 Instant 新闻](https://openai.com/index/gpt-5-5-instant-system-card)和[系统卡](https://deploymentsafety.openai.com/gpt-5-5-instant/)、[GPT-5.5 新闻](https://openai.com/index/gpt-5-5-system-card)和[系统卡](https://deploymentsafety.openai.com/gpt-5-5/)、[GPT-5.4 Thinking 新闻](https://openai.com/index/gpt-5-4-thinking-system-card)和[系统卡](https://deploymentsafety.openai.com/gpt-5-4-thinking/)。每组两页标注的日期一致，打开新闻地址仍停留在新闻正文。点击阅读系统卡才进入部署安全中心。
+- **不同日**：[GPT-5.3 Instant 新闻](https://openai.com/index/gpt-5-3-instant-system-card)和[系统卡](https://deploymentsafety.openai.com/gpt-5-3-instant/)分别标为 2026-03-03 和 2026-03-02，[GPT-5.1-Codex-Max 新闻](https://openai.com/index/gpt-5-1-codex-max-system-card)和[系统卡](https://deploymentsafety.openai.com/gpt-5-1-codex-max/)分别标为 2025-11-19 和 2025-11-18。新闻正文也都有指向对应系统卡的链接。保留各自的日期与原文，不把文内链接当成新闻地址的跳转。其余各组的网页关系没能核实。
+
 ## 待定
 
 - Google 开发者博客可以沿用全栏目、只收 AI 和 Gemini，或保留全栏目并单列疑似客户案例复核。建议选最后一种。抽查时白名单会漏掉 5 篇与 AI 相关的文章，不能把标签外的内容一概排除。
