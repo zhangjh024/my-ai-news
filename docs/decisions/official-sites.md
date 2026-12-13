@@ -1072,6 +1072,12 @@
 - **同日抽查**：分别打开 [GPT-5.5 Instant 新闻](https://openai.com/index/gpt-5-5-instant-system-card)和[系统卡](https://deploymentsafety.openai.com/gpt-5-5-instant/)、[GPT-5.5 新闻](https://openai.com/index/gpt-5-5-system-card)和[系统卡](https://deploymentsafety.openai.com/gpt-5-5/)、[GPT-5.4 Thinking 新闻](https://openai.com/index/gpt-5-4-thinking-system-card)和[系统卡](https://deploymentsafety.openai.com/gpt-5-4-thinking/)。每组两页标注的日期一致，打开新闻地址仍停留在新闻正文。点击阅读系统卡才进入部署安全中心。
 - **不同日**：[GPT-5.3 Instant 新闻](https://openai.com/index/gpt-5-3-instant-system-card)和[系统卡](https://deploymentsafety.openai.com/gpt-5-3-instant/)分别标为 2026-03-03 和 2026-03-02，[GPT-5.1-Codex-Max 新闻](https://openai.com/index/gpt-5-1-codex-max-system-card)和[系统卡](https://deploymentsafety.openai.com/gpt-5-1-codex-max/)分别标为 2025-11-19 和 2025-11-18。新闻正文也都有指向对应系统卡的链接。保留各自的日期与原文，不把文内链接当成新闻地址的跳转。其余各组的网页关系没能核实。
 
+## 2026-12-13 核对 Cursor 博客和 SpaceXSI 新闻的旧域名链接
+
+- **按原有条件复查**：Cursor 目录里 [Grok 4.7 的旧地址](https://x.ai/news/grok-4-7)返回 HTTP 308，目标与 SpaceXSI 新闻页指向的[文章](https://spacexsi.com/news/grok-4-7)一致。两边目录和原文都标为 Introducing Grok 4.7，日期都是 2026-09-21。原文规范地址与跳转目标相同。
+- **日期核对**：目标页除了标题区的日期，另有 4 个相关阅读的日期。只对照标题区、日期标记和文章结构化数据。用页面副本依次改掉可见标题、可见日期、日期标记、规范地址或结构化数据，5 种情况均未确认同一篇。
+- **边界**：沿用新闻页链接、跳转目标、原文标题和日期须一致的展示条件。只检查两个已收栏目中路径相同的旧域名新闻和新域名原文，不把其他同名材料或正文内的链接当成跳转。
+
 ## 待定
 
 - Google 开发者博客可以沿用全栏目、只收 AI 和 Gemini，或保留全栏目并单列疑似客户案例复核。建议选最后一种。抽查时白名单会漏掉 5 篇与 AI 相关的文章，不能把标签外的内容一概排除。

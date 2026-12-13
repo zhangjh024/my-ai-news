@@ -157,6 +157,32 @@ def google_article_matches(data: bytes, target: str, title: str, day: str) -> bo
             and stamps == [day] and date.fromisoformat(day).isoformat() == day)
 
 
+def spacexsi_article_matches(data: bytes, target: str, title: str, day: str) -> bool:
+    """The article header has one date. Other dates belong to related stories."""
+    doc = html.fromstring(data.decode("utf-8"))
+    links = doc.xpath("//link[@rel='canonical']/@href")
+    titles = doc.xpath("//header//h1")
+    dates = doc.xpath("//header[.//h1]//time")
+    if not (len(links) == 1 and canonical(links[0]) == target
+            and len(titles) == 1 and text(titles[0]) == title
+            and len(dates) == 1 and dates[0].get("datetime") == day
+            and listing_date(text(dates[0])) == day):
+        return False
+    articles = []
+    for raw in doc.xpath("//script[@type='application/ld+json']/text()"):
+        entry = json.loads(raw)
+        if isinstance(entry, dict) and entry.get("@type") == "NewsArticle":
+            articles.append(entry)
+    if len(articles) != 1 or articles[0].get("headline") != title:
+        return False
+    stamp = articles[0].get("datePublished")
+    try:
+        published = datetime.fromisoformat(stamp)
+        return bool(published.tzinfo and published.astimezone(timezone.utc).date().isoformat() == day)
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
 def research_lead(item: Item, data: bytes) -> str:
     """Read only the publisher's lead from a verified Google Research article."""
     doc = html.fromstring(data.decode("utf-8"))

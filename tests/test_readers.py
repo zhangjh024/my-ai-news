@@ -4,7 +4,7 @@ from unittest import TestCase
 from my_ai_news.catalog import Source
 from my_ai_news.http import CollectionError
 from my_ai_news.items import canonical, select
-from my_ai_news.readers import deepmind_cards, google_article_matches, read_page
+from my_ai_news.readers import deepmind_cards, google_article_matches, read_page, spacexsi_article_matches
 
 SOURCE = Source("demo", "Lab", "News", "https://example.org/news/",
                 rule="feed", feed="https://example.org/feed")
@@ -42,6 +42,28 @@ class TestDeepMindCards(TestCase):
         for old, new in (("demo", "other"), ("News", "Other"), ("Jun 10", "Jun 11"),
                          ("06-10", "06-11"), ("<h1>", "<h1>News</h1><h1>")):
             self.assertFalse(check(body.replace(old, new)))
+
+
+class TestSpaceXSIArticle(TestCase):
+    def test_only_the_article_header_and_matching_metadata_confirm_an_original(self):
+        target = "https://spacexsi.com/news/example"
+        metadata = """<script type="application/ld+json">{"@type":"NewsArticle",
+            "headline":"Original","datePublished":"2026-02-01T10:00:00Z"}</script>"""
+        page = f"""<link rel="canonical" href="{target}/">{metadata}
+            <header><time datetime="2026-02-01">Feb 1, 2026</time><h1>Original</h1></header>
+            <aside><time datetime="2026-02-01">Feb 1, 2026</time></aside>"""
+
+        def check(value):
+            return spacexsi_article_matches(value.encode(), target, "Original", "2026-02-01")
+
+        self.assertTrue(check(page))
+        for old, new in (("example", "other"), ("<h1>Original", "<h1>Other"),
+                         ("Feb 1,", "Feb 2,"), ('datetime="2026-02-01"', 'datetime="2026-02-02"'),
+                         ('"Original"', '"Other"'), ("T10:00:00Z", "T00:01:00+08:00"),
+                         ('"2026-02-01T10:00:00Z"', "null"), (metadata, ""), (metadata, metadata * 2),
+                         ("<h1>", "<h1>Original</h1><h1>")):
+            with self.subTest(old=old, new=new):
+                self.assertFalse(check(page.replace(old, new, 1)))
 
 
 class TestFeed(TestCase):
