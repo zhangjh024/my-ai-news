@@ -1107,6 +1107,11 @@
 - **先后不同**：Muse Ember 1.1 的[开发者公告](https://dev.meta.ai/resources/blog/build-with-muse-ember-1-1)标为 2026-12-07，介绍在 Muse Code 和 API 中上线。[研究文章](https://research.meta.ai/blog/muse-ember-1-1)标为 2026-12-08，介绍评测和效率。[Voice Transcribe 研究文章](https://research.meta.ai/blog/introducing-muse-voice-transcribe)标为 2026-09-01，[开发者文章](https://dev.meta.ai/resources/blog/meet-muse-voice-transcribe-streaming-speech-to-text)标为 2026-09-03。[Glimmer 研究文章](https://research.meta.ai/blog/introducing-muse-glimmer-open-agentic-model)标为 2026-08-10，[开发者文章](https://dev.meta.ai/resources/blog/build-with-muse-glimmer)标为 2026-08-12。
 - **回看**：按上述日期分别查询，每篇只在自己的标注日期出现 1 次。不能只凭模型名合并原文，也不能把任一栏目固定当作最早公布的日期。
 
+## 2026-12-13 OpenAI 新闻订阅复核遇到访问限制
+
+- **实测**：06:42 UTC 手动复核[新闻订阅](https://openai.com/news/rss.xml)，首次请求返回 HTTP 403。立即停止访问 openai.com，没能核实此时的分类和更新。未尝试换请求方式或重试。
+- **影响**：核对现有配置，新闻总页、安全与对齐和 Signals 都要从这个主机读取。在这次持续试跑的后续时段跳过这 3 个栏目，保留旧记录。只有订阅实际返回 403，其他两个栏目没有发起请求，不能据此判断停更。
+
 ## 待定
 
 - Google 开发者博客可以沿用全栏目、只收 AI 和 Gemini，或保留全栏目并单列疑似客户案例复核。建议选最后一种。抽查时白名单会漏掉 5 篇与 AI 相关的文章，不能把标签外的内容一概排除。
