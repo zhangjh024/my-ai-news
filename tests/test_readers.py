@@ -122,6 +122,26 @@ class TestFeed(TestCase):
 
 
 class TestPublicLists(TestCase):
+    def test_gemma_compares_model_card_targets_and_requires_the_date_anchor(self):
+        from my_ai_news.catalog import load
+        source = next(s for s in load() if s.id == "gemma-releases")
+        page = b"""<article>
+            <h2 id="one">May 2, 2026<a class="headerlink" href="#one">#</a></h2>
+            <ul><li>Release of <a href="../model/card/">Gemma</a></li></ul>
+            <h2 id="two">May 1, 2026<a class="headerlink" href="#two">#</a></h2>
+            <ul><li>Previous release</li></ul></article>"""
+        first, second = read_page(source, page).items
+        self.assertEqual(first.published, "2026-05-02")
+        self.assertEqual(first.summary, "Release of Gemma")
+        changed, same = read_page(source, page.replace(b"model/card", b"model/new")).items
+        self.assertNotEqual(first.fingerprint, changed.fingerprint)
+        self.assertEqual(first.key, changed.key)
+        self.assertEqual(second.fingerprint, same.fingerprint)
+        for invalid in (page.replace(b'id="one"', b""), page.replace(b"#one", b"#two"),
+                        page.replace(b"<ul>", b"<div>", 1).replace(b"</ul>", b"</div>", 1)):
+            with self.subTest(invalid=invalid), self.assertRaises(CollectionError):
+                read_page(source, invalid)
+
     def test_policy_revision_includes_nested_subheadings_only_until_next_update(self):
         from my_ai_news.catalog import load
         source = next(s for s in load() if s.id == "anthropic-rsp")
