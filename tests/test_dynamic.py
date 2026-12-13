@@ -247,7 +247,8 @@ class TestNewsMove(TestCase):
         items = [Item("Old", source.url + "/old", tags=("Research",))]
         if not baseline:
             link = url or (self.origin if source == self.cursor else self.target)
-            items.insert(0, Item(title, link, str(day or self.day), tags=("Research",)))
+            category = "Research" if source == self.cursor else "Product"
+            items.insert(0, Item(title, link, str(day or self.day), tags=(category,)))
         with patch("my_ai_news.state.collect", return_value=Snapshot(select(source, items), (), 1)):
             return update(db, source, self.client, NOW)
 
@@ -266,6 +267,8 @@ class TestNewsMove(TestCase):
                 for body in (render(db, order, self.now), published_on(db, order, self.day)):
                     self.assertEqual(body.count(f"[News]({self.target})"), 1)
                     self.assertNotIn(self.origin, body)
+                    self.assertIn("Research", body)
+                    self.assertIn("Product", body)
                     for s in order:
                         self.assertIn(s.name, body)
                 self.assertEqual(db.execute("SELECT count(*) FROM changes").fetchone()[0], 2)

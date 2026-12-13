@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 from .catalog import Source
 from .http import Client, CollectionError
 from .items import canonical, clean
-from .report import _original, _safe, _story_link, _verified_articles
+from .report import _listings, _original, _safe, _story_link, _verified_articles
 
 _SEARCH = "https://hn.algolia.com/api/v1/search_by_date"
 _SIZE = 60
@@ -458,11 +458,7 @@ def render_discussions(db: sqlite3.Connection, sources: list[Source], day: date,
             continue
         link = _story_link(post.link, verified)
         if link not in groups:
-            origin = verified[link]["origin"] if link in verified else None
-            rows = db.execute("""
-                SELECT source, item FROM entries
-                WHERE link IN (?,?) AND eligible_news(source,item) ORDER BY source
-            """, (link, origin)).fetchall()
+            rows = _listings(db, link, verified)
             if not rows:
                 continue
             groups[link] = rows, []

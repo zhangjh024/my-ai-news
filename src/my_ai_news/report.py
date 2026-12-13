@@ -137,6 +137,12 @@ def status(db: sqlite3.Connection, sources: list[Source], now: datetime | None =
     return "\n".join(lines) + "\n"
 
 
+def _lead(item):
+    if item["summary"] and item["summary"] not in (item["title"], *item["tags"]):
+        return item["summary"]
+    return item.get("article_lead", "")
+
+
 def _story(item: dict, labels: list[str], source: Source | None, previous: dict | None = None) -> list[str]:
     url = source.reader_url(item["url"]) if source else item["url"]
     link = quote(url, safe=":/#?&=%+,;@~-._")
@@ -158,10 +164,8 @@ def _story(item: dict, labels: list[str], source: Source | None, previous: dict 
             previous["summary"] == item["summary"] and previous["title"] == item["title"] and
             sorted(previous["tags"]) == sorted(item["tags"])):
         lines.append("  - 摘录未变，完整内容有修改，请打开原文核对。")
-    if item["summary"] and item["summary"] not in (item["title"], *item["tags"]):
-        lines.append(f"  - {_safe(item['summary'])}")
-    elif item.get("article_lead"):
-        lines.append(f"  - {_safe(item['article_lead'])}")
+    if lead := _lead(item):
+        lines.append(f"  - {_safe(lead)}")
     return lines
 
 
@@ -204,6 +208,37 @@ def _original(item, link, verified):
     return item
 
 
+def _listings(db, link, verified):
+    origin = verified[link]["origin"] if link in verified else None
+    return db.execute("""
+        SELECT source, item FROM entries
+        WHERE link IN (?,?) AND eligible_news(source,item) ORDER BY source
+    """, (link, origin)).fetchall()
+
+
+def _combined(item, link, verified, rows):
+    """Combine only compatible metadata for display. Never change revision comparisons."""
+    item = _original(item, link, verified)
+    day = _published_day(item["published"])
+    if len(rows) < 2 or not day or item.get("review"):
+        return item
+    tags = dict.fromkeys(item["tags"])
+    leads = set()
+    for row in rows:
+        other = json.loads(row["item"])
+        if other.get("review") or _published_day(other["published"]) != day:
+            continue
+        if other["title"] == item["title"]:
+            if lead := _lead(other):
+                leads.add(lead)
+        elif link not in verified or row["source"] != verified[link]["source"]:
+            continue
+        tags.update(dict.fromkeys(other["tags"]))
+    if not _lead(item) and len(leads) == 1:
+        item = dict(item, article_lead=next(iter(leads)))
+    return dict(item, tags=list(tags))
+
+
 def published_on(db: sqlite3.Connection, sources: list[Source], day: date) -> str:
     """Inspect the current archive without creating a delivery checkpoint."""
     selected = day.isoformat()
@@ -216,15 +251,15 @@ def published_on(db: sqlite3.Connection, sources: list[Source], day: date) -> st
     """, (selected,))
     catalog = {s.id: s for s in sources}
     verified = _verified_articles(db, catalog)
-    stories = {}
+    stories = defaultdict(list)
     for row in rows:
         if _published_day(row["published"]) != selected:
             continue
         link = _story_link(row["link"], verified)
-        _, bylines = stories.setdefault(link, (row["item"], []))
-        bylines.append(row["source"])
+        stories[link].append(row)
     companies = defaultdict(list)
-    for link, (payload, bylines) in stories.items():
+    for link, listings in stories.items():
+        bylines = [r["source"] for r in listings]
         first = catalog.get(bylines[0])
         labels = []
         for sid in dict.fromkeys(bylines):
@@ -233,7 +268,7 @@ def published_on(db: sqlite3.Connection, sources: list[Source], day: date) -> st
                 labels.append(source.name)
             else:
                 labels.append(source.label if source else sid)
-        item = _original(json.loads(payload), link, verified)
+        item = _combined(json.loads(listings[0]["item"]), link, verified, listings)
         companies[first.company if first else "其他"].extend(_story(item, labels, first))
     lines = [f"# AI 官网发布回看 · {selected}", "",
              f"本地记录中有 **{len(stories)}** 条标注了这一天的发布日期。"
@@ -292,7 +327,9 @@ def _baseline_preview(db, baseline, labels, stories, dates, catalog, verified):
             item, link = max(candidates, key=lambda pair: pair[0]["published"])
         else:
             item, link = candidates[0]
-        _, bylines, _ = previews.setdefault(link, (_original(item, link, verified), [], catalog.get(sid)))
+        if link not in previews:
+            previews[link] = _combined(item, link, verified, _listings(db, link, verified)), [], catalog.get(sid)
+        _, bylines, _ = previews[link]
         bylines.append(labels.get(sid, sid))
         if link in verified:
             bylines.extend([labels[verified[link][key]] for key in ("origin_source", "source")])
@@ -394,14 +431,11 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *,
     groups = defaultdict(list)
     dates = _publication_dates(db) if stories or baseline else {}
     for link, (first, row) in stories.items():
-        origin = verified[link]["origin"] if link in verified else None
-        others = db.execute("""
-            SELECT source FROM entries WHERE link IN (?,?) AND eligible_news(source,item) ORDER BY source
-        """, (link, origin))
-        bylines = list(dict.fromkeys([first["source"], *(r[0] for r in others)]))
+        others = _listings(db, link, verified)
+        bylines = list(dict.fromkeys([first["source"], *(r["source"] for r in others)]))
         item = _display_item(row, dates)
         if first["kind"] == "new":
-            item = _original(item, link, verified)
+            item = _combined(item, link, verified, others)
         elif first["kind"] == "review":
             item["first_seen"] = first["first_seen"]
         # An article can have different titles and excerpts on two listings.

@@ -309,6 +309,49 @@ class TestDigest(TestCase):
         self.assertNotIn("首次接入预览", text)
         self.assertIn("Lab · News · Lab · Blog", text)
 
+    def test_same_original_keeps_categories_and_a_single_unambiguous_lead(self):
+        from my_ai_news.report import published_on
+
+        listing = feed("item", "base").replace(
+            b"</item>", b"<pubDate>2026-02-01T10:00:00Z</pubDate><category>AI</category></item>", 1)
+        other = listing.replace(b"Z</pubDate>", b"+00:00</pubDate>").replace(
+            b"</category>", b"</category><category>Research</category><description>One lead</description>", 1)
+        for s in self.sources:
+            run(self.db, feed("base"), s)
+        run(self.db, listing)
+        run(self.db, other, OTHER)
+        before = self.db.total_changes
+        for text in (render(self.db, self.sources, TODAY),
+                     published_on(self.db, self.sources, TODAY.date())):
+            self.assertEqual(text.count("[item]"), 1)
+            self.assertIn(" · AI · Research", text)
+            self.assertEqual(text.count("One lead"), 1)
+        self.assertEqual(self.db.total_changes, before)
+        save(self.db, self.sources, self.path, TODAY)
+        run(self.db, other.replace(b"One lead", b"Changed lead"), OTHER)
+        revision = render(self.db, self.sources, TOMORROW)
+        self.assertIn("Changed lead", revision)
+        self.assertNotIn("One lead", revision)
+        self.assertIn("修订 **1**", revision)
+
+    def test_preview_does_not_borrow_ambiguous_or_unrelated_excerpts(self):
+        from dataclasses import replace
+        from my_ai_news.report import published_on
+
+        sources = [*self.sources, replace(OTHER, id="c", name="Archive")]
+        page = feed("common").replace(b"</item>", b"<pubDate>2026-02-01</pubDate></item>")
+        for source, summary in zip(sources, ("", "One", "Another")):
+            data = page.replace(b"</item>", f"<description>{summary}</description></item>".encode())
+            run(self.db, data, source)
+        for text in (render(self.db, sources, TODAY), published_on(self.db, sources, TODAY.date())):
+            self.assertNotIn("  - One", text)
+            self.assertNotIn("  - Another", text)
+        run(self.db, data.replace(b"Another", b"One"), sources[2])
+        self.assertIn("  - One", published_on(self.db, sources, TODAY.date()))
+        run(self.db, data.replace(b">common<", b">Other<"), sources[2])
+        run(self.db, data.replace(b"2026-02-01", b"2026-02-02"), OTHER)
+        self.assertNotIn("  - Another", published_on(self.db, sources, TODAY.date()))
+
     def test_original_title_comes_from_the_listing_with_the_latest_edit(self):
         def listed(title):
             return feed("same").replace(b">same<", f">{title}<".encode()).replace(
