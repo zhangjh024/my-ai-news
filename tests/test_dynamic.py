@@ -193,6 +193,21 @@ class TestGoogleOriginals(TestCase):
         self.assertIn("deepmind.google", [r[0] for r in self.db.execute("SELECT host FROM access_stops")])
         self.assertIn("**2**", published_on(self.db, self.sources, self.day))
 
+    def test_earlier_access_stop_keeps_news_but_marks_the_skipped_check_partial(self):
+        self.collect(self.dm)
+        client = Client(official=True)
+        client.skip_hosts({"deepmind.google"})
+        feed = f"""<rss><channel><item><title>Featured</title><link>{self.article}</link>
+            <pubDate>{self.day}</pubDate></item></channel></rss>""".encode()
+        with patch.object(client, "_fetch", return_value=feed) as fetch:
+            result = update(self.db, self.blog, client, NOW)
+        self.assertEqual([call.args[0] for call in fetch.call_args_list], [self.blog.feed])
+        self.assertEqual((result.status, result.count), ("partial", 1))
+        self.assertIn("同域名", result.note)
+        self.assertIn("**2**", published_on(self.db, self.sources, self.day))
+        # A skipped request must not extend the original stop into a new slot.
+        self.assertEqual(self.db.execute("SELECT count(*) FROM access_stops").fetchone()[0], 0)
+
 
 def sample(*names):
     extra = "".join(f"""<article>

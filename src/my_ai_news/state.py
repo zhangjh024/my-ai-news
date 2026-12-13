@@ -379,7 +379,7 @@ def _google_articles(db, source, client, snapshot):
     prior = {row["origin"]: row for row in db.execute("SELECT * FROM verified_google_articles")
              if (row["target"], row["day"]) in targets}
     candidates.sort(key=lambda i: prior[i.link]["observed"] if i.link in prior else "")
-    note, stopped = "", ""
+    note, stopped = "", None
     try:
         cards = deepmind_cards(client.get("https://deepmind.google/blog/"))
         fetched = 0
@@ -406,7 +406,8 @@ def _google_articles(db, source, client, snapshot):
                         client.get(article, follow=False), target, post.title, day):
                     checks[post.link] = (target, post.title, day)
     except Restricted as exc:
-        stopped = exc.host
+        # A host skipped due to an earlier stop has no new host to persist.
+        stopped = exc
         note = f"已停止核对 DeepMind 与 Google 博客的原文地址：{exc}"
     except (CollectionError, ValueError, etree.LxmlError):
         note = "没能核实 DeepMind 与 Google 博客的原文地址"
@@ -414,8 +415,8 @@ def _google_articles(db, source, client, snapshot):
         note = "DeepMind 与 Google 博客的跳转或原文信息不一致，分开保留"
     if note:
         batch = replace(snapshot.batch, note="；".join(filter(None, (snapshot.batch.note, note))))
-        snapshot = replace(snapshot, batch=batch, partial=snapshot.partial or bool(stopped))
-    return snapshot, stopped, checks
+        snapshot = replace(snapshot, batch=batch, partial=snapshot.partial or stopped is not None)
+    return snapshot, stopped.host if stopped is not None else "", checks
 
 
 def update(db: sqlite3.Connection, source: Source, client: Client, now: str) -> Result:
