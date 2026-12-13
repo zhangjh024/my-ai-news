@@ -21,6 +21,42 @@ class TestDigest(TestCase):
         self.db = self.enterContext(database(self.path))
         self.sources = [SOURCE, OTHER]
 
+    def test_review_discovery_time_is_stable_and_never_used_as_publication_time(self):
+        from unittest.mock import Mock
+        from my_ai_news.catalog import Selectors, Source
+        from my_ai_news.report import published_on
+        from my_ai_news.state import update
+
+        source = Source("papers", "Lab", "Papers", "https://example.org/pubs/",
+                        rule="html", review_only=True,
+                        selectors=Selectors(rows="//a", title=".", href="@href"))
+        client = Mock()
+
+        def read(when, title=""):
+            listing = '<a href="/base">Base</a>'
+            if title:
+                listing += f'<a href="/paper">{title}</a>'
+            client.get.return_value = listing.encode()
+            return update(self.db, source, client, when.isoformat())
+
+        read(TODAY)
+        save(self.db, [source], self.path, TODAY)
+        seen = TODAY.replace(hour=23, minute=59, second=20)
+        self.assertEqual(read(seen, "Paper").review, 1)
+        self.assertEqual(read(TOMORROW, "Paper").review, 0)
+        first = render(self.db, [source], TOMORROW)
+        self.assertIn("待核对 **1**", first)
+        self.assertIn(f"日期未知 · 本机首次发现 {seen.isoformat()}", first)
+        self.assertNotIn("[Paper]", published_on(self.db, [source], seen.date()))
+        path = save(self.db, [source], self.path, TOMORROW)
+        later = TOMORROW + timedelta(days=1)
+        self.assertEqual(read(later, "Corrected").review, 1)
+        changed = render(self.db, [source], later)
+        self.assertIn("[Corrected]", changed)
+        self.assertIn(f"本机首次发现 {seen.isoformat()}", changed)
+        self.assertIn("原标题为「Paper」", changed)
+        self.assertEqual(path.read_text(), first)
+
     def test_policy_page_reports_changed_targets_without_downloading_them(self):
         from unittest.mock import Mock
         from my_ai_news.catalog import load

@@ -141,6 +141,8 @@ def _story(item: dict, labels: list[str], source: Source | None, previous: dict 
     url = source.reader_url(item["url"]) if source else item["url"]
     link = quote(url, safe=":/#?&=%+,;@~-._")
     when = item["published"] or ("更新于 " + item["updated"] if item.get("updated") else "日期未知")
+    if item.get("first_seen"):
+        when += " · 本机首次发现 " + item["first_seen"]
     meta = " · ".join(filter(None, [*labels, when, *item["tags"]]))
     lines = [f"- [{_safe(item['title'])}]({link})", f"  - {_safe(meta)}"]
     if item.get("reverted"):
@@ -360,7 +362,7 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *,
     # for pending items without modifying the history or an already saved report.
     events = {}
     for row in db.execute("""
-        SELECT c.run, c.source, c.key, c.kind,
+        SELECT c.run, c.source, c.key, c.kind, e.first_seen,
                CASE WHEN c.previous IS NOT NULL AND eligible_news(c.source,c.previous)
                     THEN c.previous END AS previous, e.fingerprint,
                coalesce(e.link, c.link) AS link, coalesce(e.item, c.item) AS item
@@ -393,6 +395,8 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *,
         item = _display_item(row, dates)
         if first["kind"] == "new":
             item = _original(item, link, verified)
+        elif first["kind"] == "review":
+            item["first_seen"] = first["first_seen"]
         # An article can have different titles and excerpts on two listings.
         # Compare against the same listing before its first edit this period.
         initial, _ = events[row["source"], row["key"]]
