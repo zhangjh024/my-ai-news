@@ -1055,6 +1055,11 @@
 - **离线复核**：分别模拟 DeepMind 和 Google 博客先受限。续跑从另一边各保留 10 条和 100 条，均提示部分失败。受限域名没有收到新请求，也没有新增限制记录。同一时段再运行无待采项目，仍能看到两边的失败提示。
 - **恢复**：模拟下一时段恢复公开访问，按原网页和首次跳转回放，两种顺序均重新核实 1 对原文。没有新增、修订或待核对。
 
+## 2026-12-13 再核对 Google Research 两篇题名相近的 UFS 论文
+
+- **署名**：[目录中首次见到的页面](https://research.google/pubs/navigating-the-cutting-edge-strategic-verification-of-ufs-50-in-next-gen-ai-socs/)标题下和引用元数据都列 6 位作者，摘要开头却列 7 位，末尾有 Srinivasan。[标有 Full Paper 的页面](https://research.google/pubs/full-paper-navigating-the-cutting-edge-strategic-verification-of-ufs-50-in-next-generation-ai-socs/)标题下和引用元数据均列 7 位，和前一页的引用元数据相比多出的是 Nikhil Sharma。两页人数相同的名单也不同。
+- **日期**：两个规范地址不同，出版日期都只给到 2026 年。没能核实具体发表日、进入目录的时间或两页是否同一版本。保留原待核对记录，没有用后一个页面补日期或增加条目。
+
 ## 待定
 
 - Google 开发者博客可以沿用全栏目、只收 AI 和 Gemini，或保留全栏目并单列疑似客户案例复核。建议选最后一种。抽查时白名单会漏掉 5 篇与 AI 相关的文章，不能把标签外的内容一概排除。
