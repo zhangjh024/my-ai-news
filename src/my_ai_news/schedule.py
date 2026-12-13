@@ -18,6 +18,40 @@ def slot_start(now: datetime, hour: int, interval: int) -> datetime:
     return start
 
 
+def missed_checks(db: sqlite3.Connection, directory: Path, sources: list[Source],
+                  now: datetime, hour: int, interval: int) -> str:
+    """Look back one local daily cycle. A recorded failure is an attempt, not a skipped slot."""
+    last = db.execute("""
+        SELECT through_run, written FROM reports ORDER BY through_run DESC, written DESC LIMIT 1
+    """).fetchone()
+    draft = published_draft(db, directory)
+    if draft and (not last or (draft["through_run"], draft["written"]) > tuple(last)):
+        last = draft
+    cutoff = datetime.fromisoformat(last["written"]).astimezone(timezone.utc) if last else None
+    active = {s.id for s in sources if s.rule}
+    attempts = [(sid, datetime.fromisoformat(stamp).astimezone(timezone.utc))
+                for sid, stamp in db.execute("""
+                    SELECT source, observed FROM runs
+                    WHERE id>? OR id IN (SELECT min(id) FROM runs GROUP BY source)
+                """, (last["through_run"] if last else 0,)) if sid in active]
+    # Resolve both ends separately. A skipped spring hour has no duration,
+    # and both occurrences of a repeated hour belong to one wall-clock slot.
+    edges = [slot_start(now - timedelta(hours=h), hour, interval).astimezone(timezone.utc)
+             for h in range(24, -1, -interval)]
+    gaps = []
+    for start, end in zip(edges, edges[1:]):
+        if start >= end or (cutoff and start <= cutoff):
+            continue
+        known = {sid for sid, when in attempts if when < start}
+        missing = known - {sid for sid, when in attempts if start <= when < end}
+        if missing:
+            names = f"（{'、'.join(sorted(missing))}）" if len(missing) <= 4 else ""
+            gaps.append(f"{start.astimezone(now.tzinfo):%m-%d %H:%M} 起 {len(missing)} 个来源无采集记录{names}")
+    if not gaps:
+        return ""
+    return f"按本次每 {interval} 小时的设置回看最近一天，短列表可能漏收 · " + "。".join(gaps)
+
+
 def stopped_hosts(db: sqlite3.Connection, now: datetime, hour: int, interval: int) -> set[str]:
     # A read-only preview may be using a database from before access stops
     # were recorded. Only the next writer will initialize that table.
@@ -71,6 +105,8 @@ def preview(db: sqlite3.Connection | None, directory: Path, sources: list[Source
     if db is None:
         lines.append("尚无采集库，首次成功时只建基线。")
     else:
+        if gaps := missed_checks(db, directory, sources, now, hour, interval):
+            lines.append(gaps)
         if stopped := stopped_hosts(db, now, hour, interval):
             lines.append("本时段遇到访问限制，将跳过这些域名的请求 · " + "、".join(sorted(stopped)))
         future = {r[0] for r in db.execute("""

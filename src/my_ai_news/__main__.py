@@ -14,7 +14,7 @@ def run_collection(entries, args, parser):
     from .http import Client
     from .report import (file_differs, published_draft, published_on, render, report_path,
                          restore, save, saved_copy, status)
-    from .schedule import due, preview, stopped_hosts
+    from .schedule import due, missed_checks, preview, stopped_hosts
     from .state import DEFAULT_DIR, database, read_database, update
 
     directory = args.data_dir or DEFAULT_DIR
@@ -155,7 +155,9 @@ def run_collection(entries, args, parser):
             for item in result.preview:
                 print(f"  {item.date_label}  {item.title}  {source.reader_url(item.url)}", flush=True)
         if write_report:
-            print(save(db, entries, directory, datetime.now().astimezone(), scheduled=started))
+            gaps = missed_checks(db, directory, active, started, args.hour, args.interval)
+            print(save(db, entries, directory, datetime.now().astimezone(), scheduled=started,
+                       schedule_note=gaps))
         if args.command == "run" and started.hour >= args.hour:
             verify_report(db, started.date())
     return int(failed)

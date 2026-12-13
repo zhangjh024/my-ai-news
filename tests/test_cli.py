@@ -587,6 +587,29 @@ class TestCLI(TestCase):
         self.assertEqual(self.client.get.call_count, 2)
 
     @patch("my_ai_news.__main__.datetime")
+    def test_skipped_slot_survives_recovery_until_the_next_scheduled_edition(self, clock):
+        first = datetime(2026, 12, 12, 8, 1, tzinfo=timezone.utc)
+        self.client.get.return_value = feed("same")
+        for hours in (0, 16, 18):
+            clock.now.return_value = first + timedelta(hours=hours)
+            self.assertEqual(self.call("run")[0], 0)
+        clock.now.return_value = first + timedelta(days=1)
+        code, plan, _ = self.call("run", "--dry-run")
+        self.assertEqual(code, 0)
+        self.assertIn("12-12 14:00", plan)
+        self.assertIn("2 个来源无采集记录", plan)
+        self.assertEqual(self.client.get.call_count, 6)
+        self.assertEqual(self.call("run")[0], 0)
+        report = (Path(self.directory) / "reports/2026-12-13.md").read_text()
+        self.assertIn("12-12 14:00", report)
+        self.assertIn("2 个来源无采集记录", report)
+        self.assertNotIn("间隔超过 24 小时", report)
+        self.assertIn("已检查 2 / 2", report)
+        self.assertNotIn("无采集记录", self.call("run", "--dry-run")[1])
+        self.assertEqual(self.call("run")[0], 0)
+        self.assertEqual(self.client.get.call_count, 8)
+
+    @patch("my_ai_news.__main__.datetime")
     def test_dry_run_before_first_collection_does_not_create_anything(self, clock):
         clock.now.return_value = datetime(2026, 3, 1, 7, 50, tzinfo=timezone.utc)
         path = Path(self.directory) / "uninitialized"

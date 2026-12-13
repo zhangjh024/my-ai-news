@@ -7,7 +7,7 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from my_ai_news.report import save
-from my_ai_news.schedule import due, preview, slot_start
+from my_ai_news.schedule import due, missed_checks, preview, slot_start
 from my_ai_news.state import database, update
 from test_state import SOURCE, OTHER, feed
 
@@ -16,6 +16,39 @@ MORNING = datetime(2026, 2, 1, 8, 0, tzinfo=LOCAL)
 
 
 class TestSchedule(TestCase):
+    def test_count_only_previously_seen_sources_in_closed_slots(self):
+        with TemporaryDirectory() as tmp, database(Path(tmp)) as db:
+            client = Mock()
+            client.get.return_value = feed("same")
+            update(db, SOURCE, client, MORNING.isoformat())
+            # A failed attempt has its own warning. The other source is new.
+            db.execute("INSERT INTO runs(source,observed,status) VALUES (?,?, 'error')",
+                       (SOURCE.id, (MORNING + timedelta(hours=6)).isoformat()))
+            now = MORNING + timedelta(hours=12)
+            update(db, OTHER, client, now.isoformat())
+            self.assertFalse(missed_checks(db, Path(tmp), [SOURCE, OTHER], now, 8, 6))
+            later = now + timedelta(hours=6)
+            note = missed_checks(db, Path(tmp), [SOURCE, OTHER], later, 8, 6)
+            self.assertIn("02-01 20:00 起 1 个来源无采集记录（a）", note)
+            self.assertFalse(missed_checks(db, Path(tmp), [OTHER], later, 8, 6))
+            self.assertFalse(missed_checks(db, Path(tmp), [SOURCE, OTHER], later, 8, 12))
+
+    def test_skipped_checks_follow_local_slots_across_dst(self):
+        self.addCleanup(time.tzset)
+        self.enterContext(patch.dict(os.environ, TZ="America/New_York"))
+        time.tzset()
+        for now, observed in (
+                (datetime(2026, 3, 8, 4, 1), ["06:30", "07:00"]),  # 01:30, 03:00
+                (datetime(2026, 11, 1, 2, 1), ["04:30", "06:30"])):  # 00:30, second 01:30
+            with self.subTest(now=now), TemporaryDirectory() as tmp, database(Path(tmp)) as db:
+                for stamp in observed:
+                    db.execute("INSERT INTO runs(source, observed, status) VALUES ('a', ?, 'ok')",
+                               (f"{now.date()}T{stamp}:00+00:00",))
+                self.assertFalse(missed_checks(db, Path(tmp), [SOURCE], now, 8, 1))
+                note = missed_checks(db, Path(tmp), [SOURCE], now + timedelta(hours=1), 8, 1)
+                self.assertEqual(note.count("无采集记录"), 1)
+                self.assertIn(f"{now:%m-%d %H}:00", note)
+
     def test_slots_and_delayed_report(self):
         with TemporaryDirectory() as tmp, database(Path(tmp)) as db:
             sources = [SOURCE, OTHER]

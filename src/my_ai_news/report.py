@@ -276,7 +276,8 @@ def _collection_gaps(db: sqlite3.Connection, rows, after: int) -> set[str]:
 
 
 def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *,
-           edition: date | None = None, verified_draft: sqlite3.Row | None = None) -> str:
+           edition: date | None = None, verified_draft: sqlite3.Row | None = None,
+           schedule_note: str = "") -> str:
     last = db.execute("SELECT * FROM reports ORDER BY through_run DESC, written DESC LIMIT 1").fetchone()
     if verified_draft is not None and (last is None or (
             verified_draft["through_run"], verified_draft["written"]) > (last["through_run"], last["written"])):
@@ -370,8 +371,11 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *,
         lines.extend(["", "**本期只有部分页面可核实，仍可能漏收。**"])
     elif not checked:
         lines.extend(["", "**本期没有成功采集的来源，无法判断是否有更新。**"])
-    if failures or notes or missed or recovered or running or stale or future or gaps or partial or inactive or empty:
+    if (failures or notes or missed or recovered or running or stale or future or gaps or partial
+            or inactive or empty or schedule_note):
         lines.extend(["", "## 覆盖提醒", ""])
+        if schedule_note:
+            lines.append("- " + _safe(schedule_note))
         for r in empty:
             lines.append(f"- {_safe(labels[r['source']])} · 本次解析的 {r['scanned']} 条全部被筛掉，请核对分类")
         if inactive:
@@ -514,7 +518,7 @@ def restore(db: sqlite3.Connection, directory: Path, day: date) -> Path:
 
 
 def save(db: sqlite3.Connection, sources: list[Source], directory: Path, now: datetime,
-         *, scheduled: datetime | None = None) -> Path:
+         *, scheduled: datetime | None = None, schedule_note: str = "") -> Path:
     # Preserve the scheduled date even if a delayed collection ran past midnight.
     scheduled = scheduled or now
     day = scheduled.date().isoformat()
@@ -522,7 +526,7 @@ def save(db: sqlite3.Connection, sources: list[Source], directory: Path, now: da
     if db.execute("SELECT 1 FROM reports WHERE day=?", (day,)).fetchone():
         return restore(db, directory, scheduled.date())
     path = directory / report_path(scheduled.date())
-    body = render(db, sources, now, edition=scheduled.date())
+    body = render(db, sources, now, edition=scheduled.date(), schedule_note=schedule_note)
     end = db.execute("SELECT COALESCE(MAX(id), 0) FROM runs").fetchone()[0]
     written = now.isoformat(timespec="minutes")
     # A draft alone never advances the delivery checkpoint.
