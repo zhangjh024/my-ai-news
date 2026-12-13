@@ -27,13 +27,14 @@ def run_collection(entries, args, parser):
     # Build query results inside a consistent snapshot, then close the
     # database before a pager or slow pipe can block the next collection.
     if args.command == "discussions":
-        from .discussions import lookup, render_discussions, render_repositories, repository_evidence
+        from .discussions import (lookup, render_discussions, render_repositories,
+                                  render_text_posts, repository_evidence)
         now = datetime.now(timezone.utc)
         day = args.date or now.date() - timedelta(days=1)
         if day > now.date():
             parser.error("不能查未来的发帖日期")
         archive = None
-        if not args.github_links:
+        if not (args.github_links or args.text_posts):
             with read_database(directory) as db:
                 if args.repositories:
                     archive = repository_evidence(db)
@@ -43,7 +44,9 @@ def run_collection(entries, args, parser):
                     raise CollectionError("本地没有官网条目可供核对")
         posts = lookup(Client(), day)
         observed = datetime.now(timezone.utc)
-        if args.repositories or args.github_links:
+        if args.text_posts:
+            body = render_text_posts(day, posts, observed)
+        elif args.repositories or args.github_links:
             body = render_repositories(archive, day, posts, observed)
         else:
             with read_database(directory) as db:
@@ -186,6 +189,7 @@ def main() -> int:
     match = discussions.add_mutually_exclusive_group()
     match.add_argument("--repositories", action="store_true", help="改查主帖链接匹配的 GitHub 和论文榜仓库")
     match.add_argument("--github-links", action="store_true", help="列出主帖直接链接的 GitHub 项目和事件，无需本地库")
+    match.add_argument("--text-posts", action="store_true", help="列出未给出主帖外链的讨论，不打开评论区，无需本地库")
     discussions.add_argument("--date", type=date.fromisoformat, metavar="YYYY-MM-DD",
                              help="联网查询指定 UTC 发帖日，默认前一天")
     discussions.add_argument("--data-dir", type=Path, help="已有官网采集库所在目录")
@@ -278,7 +282,8 @@ def main() -> int:
             return 0
         independent = (args.command in ("trending", "github-search", "papers")
                        or (args.command == "report" and (args.restore or args.saved))
-                       or (args.command == "discussions" and (args.repositories or args.github_links)))
+                       or (args.command == "discussions" and
+                           (args.repositories or args.github_links or args.text_posts)))
         entries = [] if independent else catalog.load()
         if args.command == "audit":
             from .audit import check

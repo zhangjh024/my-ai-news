@@ -47,6 +47,8 @@ def _parse_story(hit, day):
     if created.date() != day or datetime.fromisoformat(hit["created_at"]) != created:
         raise CollectionError("主帖时间与发帖日不符")
     url = hit.get("url")
+    if url is not None and not isinstance(url, str):
+        raise CollectionError("主帖外链格式异常")
     title = hit.get("title") or ""
     if not isinstance(title, str):
         raise CollectionError("主帖标题格式异常")
@@ -445,6 +447,22 @@ def render_repositories(archive: dict[str, list[str]] | None, day: date,
              f"{scope}，未打开外链、正文或评论。仓库归属、AI 相关性和热度真实性仍需核实。"
              "发帖时间不代表事件发生时间。"]
     return "\n".join(lines + body) + "\n"
+
+
+def render_text_posts(day: date, posts: list[Discussion], observed: datetime) -> str:
+    """Surface threads omitted by outbound-link matching. No requests for comments."""
+    candidates = sorted((p for p in posts if not p.link), key=lambda p: -p.points)
+    stamp = observed.astimezone(timezone.utc).isoformat(timespec="seconds")
+    lines = [f"# Hacker News 无主帖外链的讨论 · {day}", "",
+             f"按 UTC 发帖日查询，截至 {stamp} 查到至少 50 分的主帖 {len(posts)} 篇。"
+             f"其中 {len(candidates)} 篇未提供主帖外链。", "",
+             "正文和评论中仍可能有链接。仅列出可单独核对的讨论，未打开帖子，未筛选 AI 相关性。"]
+    for post in candidates:
+        title = _safe(post.title) or "标题没能核实"
+        lines.extend(["", f"- [{title}](https://news.ycombinator.com/item?id={post.id})",
+                      f"  - {post.points} 分 · {post.comments} 条评论 · {post.created:%H:%M:%S} UTC 发帖",
+                      f"  - `./news thread --id {post.id}`"])
+    return "\n".join(lines) + "\n"
 
 
 def render_discussions(db: sqlite3.Connection, sources: list[Source], day: date,

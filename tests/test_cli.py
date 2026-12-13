@@ -275,6 +275,33 @@ class TestCLI(TestCase):
         self.assertIn("没有官网条目", error)
         self.client.get.assert_not_called()
 
+    def test_hn_text_posts_list_only_stories_without_a_url_and_never_read_threads(self):
+        from test_discussions import DAY, result, story
+        args = ("discussions", "--text-posts", "--date", str(DAY))
+        ask = dict(story(1, points=81), title="Ask HN: [Agents] <today>?",
+                   story_text='<a href="https://github.com/other/thing">ignored</a>')
+        del ask["url"]
+        self.client.get.return_value = result(
+            story(2, link=None), ask, dict(story(3, points=90), title="A linked article"))
+        with patch("my_ai_news.state.read_database", side_effect=AssertionError), \
+                patch("my_ai_news.catalog.load", side_effect=AssertionError):
+            code, text, _ = self.call(*args)
+        self.assertEqual(code, 0)
+        self.assertIn("3 篇", text)
+        self.assertIn("2 篇", text)
+        self.assertIn(r"Ask HN: \[Agents\] &lt;today&gt;?", text)
+        self.assertIn("81 分 · 3 条评论", text)
+        self.assertIn("./news thread --id 1", text)
+        self.assertLess(text.index("id=1)"), text.index("id=2)"))
+        self.assertNotIn("github.com", text)
+        self.assertNotIn("id=3)", text)
+        for mode in ("--github-links", "--repositories"):
+            self.assertEqual(self.call(*args, mode)[0], 2)
+        self.client.get.assert_called_once()
+        self.assertEqual(list(Path(self.directory).iterdir()), [])
+        self.client.get.return_value = result(story(1, link=[]))
+        self.assertEqual(self.call(*args)[0], 1)
+
     def test_hn_github_links_keep_distinct_events_without_an_archive(self):
         from test_discussions import DAY, result, story
         args = ("discussions", "--github-links", "--date", str(DAY))
