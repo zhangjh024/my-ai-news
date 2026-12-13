@@ -1101,6 +1101,12 @@
 - **复现**：沿用上一轮的两篇文章和两种入库顺序。第一期先报出一个地址，下一期收录另一地址时核对成功，出报前再模拟跳转改指别处。原程序按日期回看已经分成 2 条，这期日报却漏了晚到的那条。
 - **结果**：保留晚到的原始变更，采集时不重复计作新增，出报时依据当时仍有效的核对结果决定是否展示。4 种回放均在跳转冲突时恢复 1 条新增，恢复原跳转并重新核对后均为 0 条。另在冲突期间实际写出测试日报，未重发第一期的地址，下一期也没再报。没有改动已保存的日报。
 
+## 2026-12-13 对照 Meta 同一模型的研究文章与开发者文章
+
+- **怎么查**：从[研究主页](https://research.meta.ai/)和[开发者博客](https://dev.meta.ai/resources/blog)已有记录中选出 3 组，逐一打开原文，对照标题和页面署名区的日期。6 篇各有独立地址，日期均与库中相同。
+- **先后不同**：Muse Ember 1.1 的[开发者公告](https://dev.meta.ai/resources/blog/build-with-muse-ember-1-1)标为 2026-12-07，介绍在 Muse Code 和 API 中上线。[研究文章](https://research.meta.ai/blog/muse-ember-1-1)标为 2026-12-08，介绍评测和效率。[Voice Transcribe 研究文章](https://research.meta.ai/blog/introducing-muse-voice-transcribe)标为 2026-09-01，[开发者文章](https://dev.meta.ai/resources/blog/meet-muse-voice-transcribe-streaming-speech-to-text)标为 2026-09-03。[Glimmer 研究文章](https://research.meta.ai/blog/introducing-muse-glimmer-open-agentic-model)标为 2026-08-10，[开发者文章](https://dev.meta.ai/resources/blog/build-with-muse-glimmer)标为 2026-08-12。
+- **回看**：按上述日期分别查询，每篇只在自己的标注日期出现 1 次。不能只凭模型名合并原文，也不能把任一栏目固定当作最早公布的日期。
+
 ## 待定
 
 - Google 开发者博客可以沿用全栏目、只收 AI 和 Gemini，或保留全栏目并单列疑似客户案例复核。建议选最后一种。抽查时白名单会漏掉 5 篇与 AI 相关的文章，不能把标签外的内容一概排除。
