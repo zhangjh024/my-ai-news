@@ -198,6 +198,11 @@
 - **实测**：从上面的列表挑选 [AI 技术书讨论](https://news.ycombinator.com/item?id=50854831)，单独打开该页，主帖 356 分，页面标注和实际读到的评论都是 146 条。单独打开[提及 minGPT 的回复](https://news.ycombinator.com/item?id=50855899)，时间、链接和所属主帖与页面一致。评论分数没能核实。
 - **核对**：目标是 [karpathy/minGPT](https://github.com/karpathy/mingpt)。GitHub 显示仓库公开、没有正式归档，作者在 README 中于 2023 年 1 月注明已处于半归档状态。这是用于理解训练与推理的模型教学实现，未计入新工具。评论区另有 Gist 和 GitHub Pages 链接，未从这些地址推断仓库。
 
+## 2026-12-13 核对 Hacker News 滚动一天的主帖数
+
+- **怎么查**：用[公开查询](https://hn.algolia.com/api/v1/search_by_date?tags=story&numericFilters=created_at_i%3E%3D1797057300%2Ccreated_at_i%3C1797143700%2Cpoints%3E%3D50&hitsPerPage=60)限定发帖时间从 12 月 12 日 06:35 UTC 起至 13 日 06:35 UTC 前，分数至少 50。06:35:25 UTC 收到的完整结果共 33 个不同的主帖编号。逐条核对，12 日有 30 个，13 日有 3 个。
+- **对照**：把 05:52:36 UTC 查过的 12 日结果限定在重叠时段，30 个编号相同，其中 22 个分数已变。清单只记这次全站抽样的时间和数量，没能核实长期日均值。未改变按 UTC 发帖日查询的程序。
+
 ## 待定
 
 - 讨论里明确写出但不可点击的 GitHub 地址，可忽略，也可按原样单列给人核对。建议先单列，不推测不完整的仓库名，也不将文字引用计入已核实项目数。上面 Google 论坛的 issue 只出现在代码片段里。
