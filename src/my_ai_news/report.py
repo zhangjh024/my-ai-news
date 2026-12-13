@@ -13,7 +13,6 @@ from urllib.parse import quote
 
 from .catalog import RETIRED_LOGS, Source
 from .items import Item, clean
-from .state import reported_article
 
 
 def _safe(value: str) -> str:
@@ -203,6 +202,8 @@ def _story_link(link, verified):
 
 def _reported_partner(db, link, proof, through):
     """A late verification may connect a pending new listing to an earlier edition."""
+    from .state import reported_article
+
     partner = proof["target"] if link == proof["origin"] else proof["origin"]
     return reported_article(db, partner, proof["day"], through)
 

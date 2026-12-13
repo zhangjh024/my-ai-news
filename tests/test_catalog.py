@@ -1,4 +1,6 @@
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -6,6 +8,14 @@ from my_ai_news import catalog
 
 
 class TestCatalog(unittest.TestCase):
+    def test_catalog_check_runs_without_collection_dependencies(self):
+        result = subprocess.run(
+            [sys.executable, "-S", "-m", "my_ai_news", "sources", "--check"],
+            cwd=catalog.ROOT / "src", capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("清单与配置一致", result.stdout)
+
     def test_removed_logs_are_unavailable_but_related_publications_remain(self):
         sources = {s.id: s for s in catalog.load()}
         self.assertTrue(catalog.RETIRED_LOGS.isdisjoint(sources))
