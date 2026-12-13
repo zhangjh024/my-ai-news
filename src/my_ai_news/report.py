@@ -147,6 +147,9 @@ def _story(item: dict, labels: list[str], source: Source | None, previous: dict 
         lines.append("  - 本期曾有改动，采集到的内容已恢复到本期首次修订前的版本。")
     elif previous and previous["title"] != item["title"]:
         lines.append(f"  - 原标题为「{_safe(previous['title'])}」")
+    if (previous and previous.get("reference_hash") and item.get("reference_hash")
+            and previous["reference_hash"] != item["reference_hash"]):
+        lines.append("  - 页面中的引用链接有变化，链接指向的文件内容未核对。")
     if (previous and item["summary"] and
             previous.get("content_hash") and item.get("content_hash") and
             previous["content_hash"] != item["content_hash"] and

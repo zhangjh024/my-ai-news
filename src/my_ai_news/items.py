@@ -63,6 +63,7 @@ class Item:
     # An optional excerpt from the linked article is not a change to the feed.
     article_lead: str = ""
     legacy_caption_hash: str = ""
+    reference_hash: str = ""
 
     @classmethod
     def from_record(cls, record: dict) -> "Item":
@@ -98,6 +99,8 @@ class Item:
     @property
     def fingerprint(self) -> str:
         if self.content_hash:
+            if self.reference_hash:
+                return sha256((self.content_hash + self.reference_hash).encode()).hexdigest()
             return self.content_hash
         # Date-only corrections and tag reordering should not generate news.
         fields = [self.title, self.summary, sorted(set(self.tags))]
@@ -108,6 +111,8 @@ class Item:
             return True
         old = json.loads(previous)
         # On upgrade compare only fields actually available to the old reader.
+        if self.reference_hash and not old.get("reference_hash"):
+            return replace(self, reference_hash="").matches(fingerprint, previous)
         if ("legacy_caption_hash" not in old and self.legacy_caption_hash
                 and self.legacy_caption_hash == fingerprint and not self.content_hash):
             return True

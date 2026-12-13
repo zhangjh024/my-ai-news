@@ -21,6 +21,38 @@ class TestDigest(TestCase):
         self.db = self.enterContext(database(self.path))
         self.sources = [SOURCE, OTHER]
 
+    def test_policy_page_reports_changed_targets_without_downloading_them(self):
+        from unittest.mock import Mock
+        from my_ai_news.catalog import load
+        from my_ai_news.state import update
+
+        source = next(s for s in load() if s.id == "anthropic-rsp")
+        page = b"""<main><h2>Older table</h2><a href="/ignored">Report</a>
+          <h3 id="jan-1-2026">Jan 1, 2026</h3><p>Summary</p>
+          <p>See <a href="/a">here</a> and <a href="/b">here</a>.</p>
+          <h3 id="dec-1-2025">Dec 1, 2025</h3><p>Other</p></main>"""
+        self.assertEqual(run(self.db, page, source).status, "baseline")
+        with self.db:
+            self.db.execute("""UPDATE entries SET fingerprint=json_extract(item,'$.content_hash'),
+                               item=json_remove(item,'$.reference_hash')""")
+        self.assertEqual(run(self.db, page, source).revised, 0)
+        cosmetic = page.replace(b'"/ignored"', b'"/elsewhere"').replace(
+            b'"/a"', b'"https://www.anthropic.com/a/?utm_source=campaign"')
+        self.assertEqual(run(self.db, cosmetic, source).revised, 0)
+        changed = page.replace(b'"/a"', b'"/b"').replace(b'"/b">here</a>.', b'"/a">here</a>.')
+        client = Mock()
+        client.get.return_value = changed
+        result = update(self.db, source, client, TODAY.isoformat())
+        client.get.assert_called_once_with(source.url)
+        self.assertEqual((result.revised, result.new), (1, 0))
+        self.assertEqual(run(self.db, changed, source).revised, 0)
+        report = render(self.db, [source], TODAY)
+        self.assertIn("引用链接有变化", report)
+        self.assertNotIn("完整内容有修改", report)
+        self.assertEqual(run(self.db, page.replace(b' href="/a"', b''), source).revised, 1)
+        self.assertEqual(run(self.db, page, source).revised, 1)
+        self.assertNotIn("引用链接有变化", render(self.db, [source], TODAY))
+
     def test_retired_history_stays_in_original_only_and_cannot_hide_real_news(self):
         from my_ai_news.report import published_on, saved_copy
         from my_ai_news.state import read_database

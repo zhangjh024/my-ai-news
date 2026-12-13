@@ -503,13 +503,14 @@ def _listing(source: Source, data: bytes) -> Page:
         uid = first(row, selectors.uid)
         stamp = first(row, selectors.date)
         published = listing_date(stamp)
-        digest = ""
+        digest = reference_hash = ""
         summary = first(row, selectors.summary)
         if source.rule == "anchored-log":
             if not row.get("id") or link != "#" + row.get("id") or link in anchors:
                 raise CollectionError("更新小节锚点缺失、重复或与标题不一致")
             anchors.add(link)
             blocks = [title]
+            references = []
             # Some sites wrap just the heading in a span. Stop before
             # the next section or a new date, including wrapped headings.
             parent = row.getparent()
@@ -520,15 +521,24 @@ def _listing(source: Source, data: bytes) -> Page:
                 if isinstance(node.tag, str) and node.tag not in ("script", "style"):
                     if part := text(node):
                         blocks.append(part)
+                    # Preserve order: two report links may both be labelled "here".
+                    # Only compare destinations on this page, never fetch the files.
+                    for href in node.xpath("self::a/@href | .//a/@href"):
+                        if href.strip():
+                            try:
+                                references.append(canonical(urljoin(source.url, href.strip())))
+                            except (ValueError, CollectionError):
+                                continue
             if len(blocks) == 1 or not summary:
                 raise CollectionError("更新小节缺少说明")
             digest = sha256("\n".join(blocks).encode()).hexdigest()
+            reference_hash = sha256("\n".join(references).encode()).hexdigest()
         in_section = (source.browser_section
                       and next(row.iterancestors(source.browser_section), None) is not None)
         target = extra if in_section else items
         target.append(Item(selectors.prefix + title, urljoin(source.listing_url or source.url, link),
                            published, summary[:280], tags, uid, review=source.review_only,
-                           content_hash=digest))
+                           content_hash=digest, reference_hash=reference_hash))
     next_url = first(document, selectors.next)
     number = None
     if selectors.current_page:
