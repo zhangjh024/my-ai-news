@@ -13,6 +13,7 @@ from urllib.parse import quote
 
 from .catalog import RETIRED_LOGS, Source
 from .items import Item, clean
+from .state import reported_article
 
 
 def _safe(value: str) -> str:
@@ -203,12 +204,7 @@ def _story_link(link, verified):
 def _reported_partner(db, link, proof, through):
     """A late verification may connect a pending new listing to an earlier edition."""
     partner = proof["target"] if link == proof["origin"] else proof["origin"]
-    return db.execute("""
-        SELECT 1 FROM changes
-        WHERE run <= ? AND kind='new' AND link=? AND eligible_news(source,item)
-          AND substr(json_extract(item,'$.published'),1,10)=?
-        LIMIT 1
-    """, (through, partner, proof["day"])).fetchone() is not None
+    return reported_article(db, partner, proof["day"], through)
 
 
 def _original(item, link, verified):

@@ -191,6 +191,17 @@ class Result:
     preview: tuple[Item, ...] = ()
 
 
+def reported_article(db, link, day, through=None):
+    """Check the other listing against the edition boundary, including a recovered draft."""
+    return db.execute("""
+        SELECT 1 FROM changes
+        WHERE link=? AND kind='new' AND eligible_news(source,item)
+          AND substr(json_extract(item,'$.published'),1,10)=?
+          AND run <= coalesce(?, (SELECT max(through_run) FROM reports))
+        LIMIT 1
+    """, (link, day, through)).fetchone() is not None
+
+
 def _already_known(db, source, item, last, now, partner=None):
     """A new listing's initial import must not mask another listing's actual update."""
     # Preserve each pending observation until publication. A temporary redirect
@@ -273,11 +284,15 @@ def _save(db: sqlite3.Connection, run: int, config: Source, now: str,
             kind = "revised" if old else "new"
             if item.review:
                 kind = "review"
-            # A later listing of the same original is another attribution, not another story.
-            if old or not _already_known(db, source, item, last, now, partners.get(item.link)):
+            # Keep a late cross-post until delivery in case the redirect changes.
+            # Only a confirmed match to an earlier edition can suppress its count.
+            partner = partners.get(item.link)
+            delivered = kind == "new" and partner and reported_article(db, partner, item.published[:10])
+            if old or not _already_known(db, source, item, last, now, None if delivered else partner):
                 db.execute("INSERT INTO changes VALUES (?, ?, ?, ?, ?, ?, ?)",
                            (run, source, item.key, kind, item.link, payload, old["item"] if old else None))
-                counts[kind] += 1
+                if not delivered:
+                    counts[kind] += 1
         db.execute("""
             INSERT INTO entries VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(source, key) DO UPDATE SET

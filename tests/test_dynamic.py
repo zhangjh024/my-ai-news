@@ -185,6 +185,24 @@ class TestGoogleOriginals(TestCase):
         self.check_join(published_on(self.db, self.sources, self.day))
         self.assertIn("新增 **0**", render(self.db, self.sources, now + timedelta(days=1)))
 
+    def test_late_cross_post_survives_withdrawal_before_next_edition(self):
+        now = datetime.fromisoformat(NOW)
+        for source in self.sources:
+            self.collect(source, fresh=False)
+        self.collect(self.dm)
+        path = save(self.db, self.sources, self.directory, now)
+        first = path.read_bytes()
+        self.assertEqual(self.collect(self.blog).new, 0)
+        self.assertIn("新增 **0**", render(self.db, self.sources, now))
+        self.redirect = Redirect("https://blog.google/unrelated/")
+        self.collect(self.dm)
+        second = save(self.db, self.sources, self.directory, now + timedelta(days=1))
+        self.assertIn("新增 **1**", second.read_text())
+        self.assertIn(f"[Featured]({self.article})", second.read_text())
+        self.assertNotIn(self.origin, second.read_text())
+        self.assertEqual(first, path.read_bytes())
+        self.assertIn("新增 **0**", render(self.db, self.sources, now + timedelta(days=2)))
+
     def test_late_verification_before_delivery_deduplicates_only_the_new_event(self):
         now = datetime.fromisoformat(NOW)
         for first, second in (self.sources, self.sources[::-1]):
