@@ -8,7 +8,8 @@ from unittest.mock import Mock, patch
 from my_ai_news.catalog import load
 from my_ai_news.discussions import Discussion, render_discussions
 from my_ai_news.http import Client, Redirect, Restricted
-from my_ai_news.items import canonical
+from my_ai_news.collect import Snapshot
+from my_ai_news.items import Item, canonical, select
 from my_ai_news.report import published_on, render, save
 from my_ai_news.state import database, update
 from test_state import NOW
@@ -71,10 +72,27 @@ class TestGoogleOriginals(TestCase):
         self.check_join(published_on(self.db, self.sources, self.day))
         raw = {json.loads(row[0])["url"] for row in self.db.execute("SELECT item FROM entries")}
         self.assertTrue({self.origin, self.article} <= raw)
-        self.db.execute("DROP TABLE verified_google_articles")
+        self.db.execute("DROP TABLE verified_articles")
         original = published_on(self.db, self.sources, self.day)
         self.assertIn(self.origin, original)
         self.assertIn(self.article, original)
+
+    def test_legacy_google_proof_works_before_and_after_first_write(self):
+        from my_ai_news.state import read_database
+
+        for source in self.sources:
+            self.collect(source)
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            with database(directory) as legacy:
+                self.db.backup(legacy)
+                legacy.execute("ALTER TABLE verified_articles RENAME TO verified_google_articles")
+            with read_database(directory) as readonly:
+                self.check_join(published_on(readonly, self.sources, self.day))
+                original = tuple(readonly.execute("SELECT * FROM verified_google_articles").fetchone())
+            with database(directory) as upgraded:
+                self.check_join(published_on(upgraded, self.sources, self.day))
+                self.assertEqual(tuple(upgraded.execute("SELECT * FROM verified_articles").fetchone()), original)
 
     def test_discussions_keep_posts_and_use_only_verified_originals(self):
         self.collect(self.blog)
@@ -207,6 +225,72 @@ class TestGoogleOriginals(TestCase):
         self.assertIn("**2**", published_on(self.db, self.sources, self.day))
         # A skipped request must not extend the original stop into a new slot.
         self.assertEqual(self.db.execute("SELECT count(*) FROM access_stops").fetchone()[0], 0)
+
+
+class TestNewsMove(TestCase):
+    day = date(2026, 2, 1)
+    now = datetime.fromisoformat(NOW)
+    origin = "https://x.ai/news/test"
+    target = "https://spacexsi.com/news/test"
+    detail = b"""<link rel="canonical" href="https://spacexsi.com/news/test/">
+        <header><h1>News</h1><time datetime="2026-02-01">Feb 1, 2026</time></header>
+        <script type="application/ld+json">{"@type":"NewsArticle","headline":"News",
+        "datePublished":"2026-02-01T00:00:00Z"}</script>"""
+
+    def setUp(self):
+        sources = {s.id: s for s in load()}
+        self.cursor, self.news = sources["cursor-blog"], sources["spacexsi-news"]
+        self.sources = [self.cursor, self.news]
+        self.client = Mock()
+
+    def check(self, db, source, *, url=None, title="News", day=None, baseline=False):
+        items = [Item("Old", source.url + "/old", tags=("Research",))]
+        if not baseline:
+            link = url or (self.origin if source == self.cursor else self.target)
+            items.insert(0, Item(title, link, str(day or self.day), tags=("Research",)))
+        with patch("my_ai_news.state.collect", return_value=Snapshot(select(source, items), (), 1)):
+            return update(db, source, self.client, NOW)
+
+    def test_both_orders_keep_raw_rows_and_display_one_verified_story(self):
+        for order in (self.sources, self.sources[::-1]):
+            with self.subTest(first=order[0].id), TemporaryDirectory() as tmp, database(Path(tmp)) as db:
+                self.client.reset_mock()
+                self.client.get.side_effect = [Redirect(self.target), self.detail]
+                for s in order:
+                    self.check(db, s, baseline=True)
+                save(db, order, Path(tmp), self.now)
+                for s in order:
+                    self.check(db, s)
+                self.assertEqual([c.args[0] for c in self.client.get.call_args_list], [self.origin, self.target])
+                self.assertTrue(all(c.kwargs == {"follow": False} for c in self.client.get.call_args_list))
+                for body in (render(db, order, self.now), published_on(db, order, self.day)):
+                    self.assertEqual(body.count(f"[News]({self.target})"), 1)
+                    self.assertNotIn(self.origin, body)
+                    for s in order:
+                        self.assertIn(s.name, body)
+                self.assertEqual(db.execute("SELECT count(*) FROM changes").fetchone()[0], 2)
+                self.client.get.side_effect = [Redirect("https://other.example/news/test")]
+                self.check(db, self.cursor)
+                self.assertEqual(self.client.get.call_count, 3)
+                self.assertIn("新增 **2**", render(db, order, self.now))
+
+    def test_never_consult_unselected_or_mismatched_news(self):
+        for options in ({"url": "https://cursor.com/blog/test"}, {"url": self.origin + "-other"},
+                        {"title": "Other"}, {"day": "2026-02-02"}, {"title": "Release Notes"}):
+            with self.subTest(options=options), TemporaryDirectory() as tmp, database(Path(tmp)) as db:
+                self.check(db, self.news)
+                self.check(db, self.cursor, **options)
+                self.client.get.assert_not_called()
+                self.assertEqual(db.execute("SELECT count(*) FROM verified_articles").fetchone()[0], 0)
+
+    def test_restricted_target_stops_and_keeps_both_sources(self):
+        with TemporaryDirectory() as tmp, database(Path(tmp)) as db:
+            self.client.get.side_effect = [Redirect(self.target), Restricted("stop", host="spacexsi.com")]
+            self.check(db, self.news)
+            result = self.check(db, self.cursor)
+            self.assertEqual(result.status, "partial")
+            self.assertIn("**2**", published_on(db, self.sources, self.day))
+            self.assertEqual(db.execute("SELECT host FROM access_stops").fetchone()[0], "spacexsi.com")
 
 
 def sample(*names):

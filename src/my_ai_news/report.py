@@ -167,21 +167,28 @@ def _story(item: dict, labels: list[str], source: Source | None, previous: dict 
 
 def _verified_articles(db, catalog):
     """A proof is usable only while both original records and their dates still agree."""
-    if "deepmind-news" not in catalog or not db.execute(
-            "SELECT 1 FROM sqlite_master WHERE name='verified_google_articles'").fetchone():
+    if not ({"deepmind-news", "cursor-blog"} & catalog.keys()):
         return {}
-    rows = db.execute("""
-        SELECT v.origin, v.target, v.title, v.day, g.source, json_extract(g.item,'$.url') AS url
-        FROM verified_google_articles v
-        JOIN entries d ON d.link=v.origin AND d.source='deepmind-news'
-        JOIN entries g ON g.link=v.target AND g.source IN ('google-innovation','google-ai')
-        WHERE json_extract(d.item,'$.title')=v.title
+    tables = {r[0] for r in db.execute(
+        "SELECT name FROM sqlite_master WHERE name IN ('verified_articles','verified_google_articles')")}
+    if not tables:
+        return {}
+    table = "verified_articles" if "verified_articles" in tables else "verified_google_articles"
+    rows = db.execute(f"""
+        SELECT v.origin, v.target, v.title, v.day, d.source AS origin_source, g.source,
+               json_extract(g.item,'$.url') AS url
+        FROM {table} v
+        JOIN entries d ON d.link=v.origin
+        JOIN entries g ON g.link=v.target
+        WHERE ((d.source='deepmind-news' AND g.source IN ('google-innovation','google-ai'))
+            OR (d.source='cursor-blog' AND g.source='spacexsi-news' AND json_extract(g.item,'$.title')=v.title))
+          AND json_extract(d.item,'$.title')=v.title
           AND substr(json_extract(d.item,'$.published'),1,10)=v.day
           AND substr(json_extract(g.item,'$.published'),1,10)=v.day
           AND eligible_news(d.source,d.item) AND eligible_news(g.source,g.item)
           AND NOT json_extract(d.item,'$.review') AND NOT json_extract(g.item,'$.review')
     """)
-    return {link: row for row in rows if row["source"] in catalog
+    return {link: row for row in rows if row["source"] in catalog and row["origin_source"] in catalog
             for link in (row["origin"], row["target"])}
 
 
@@ -288,7 +295,7 @@ def _baseline_preview(db, baseline, labels, stories, dates, catalog, verified):
         _, bylines, _ = previews.setdefault(link, (_original(item, link, verified), [], catalog.get(sid)))
         bylines.append(labels.get(sid, sid))
         if link in verified:
-            bylines.extend([labels["deepmind-news"], labels[verified[link]["source"]]])
+            bylines.extend([labels[verified[link][key]] for key in ("origin_source", "source")])
     lines = []
     for item, bylines, source in previews.values():
         if origin := item.get("date_source"):
