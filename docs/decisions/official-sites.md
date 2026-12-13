@@ -1021,7 +1021,15 @@
 - **同名但署名有差异**：[芯片验证计划](https://research.google/pubs/trust-but-validate-the-instrument-auditing-ai-generated-rtl-verification-plans-on-authored-security-regression-proxies/)与[同名预印本](https://arxiv.org/abs/2609.19844)的后 3 个名字不同。[Surviving the Unseen](https://research.google/pubs/surviving-the-unseen-predictive-defense-for-novel-multi-turn-multimodal-attacks/)和[所链预印本](https://arxiv.org/abs/2605.18988)的作者姓氏不同。[智能体安全综述](https://research.google/pubs/sok-security-vulnerabilities-in-agentic-ai-systems/)列 2 位作者，[所链章节](https://www.researchgate.net/publication/412340066_SoK_Security_Vulnerabilities_in_Agentic_AI_Systems)列 3 位。没能核实版本关系，未按同一条记录补日期。
 - **没能核实**：[人工监督综述](https://research.google/pubs/human-oversight-trust-and-accountability-in-ai-assisted-decision-making-a-systematic-literature-review/)仍注明审稿中。核对相似题录时 PubMed 提示检查浏览器，已停止。
 
+## 2026-12-13 Google DeepMind 同一篇报道在两个栏目显示成两条
+
+- **核对**：DeepMind 新闻页上有 10 张卡片直接指向 Google 博客。按标题都能在 DeepMind 订阅找到，按原文地址与其他已接入栏目比对有 1 篇重合。只抽查其中最近 3 篇的订阅链接，均返回 HTTP 302，跳转目标与新闻页链接一致，原文标题和日历日期均与 DeepMind 订阅相符。
+- **重复**：按 2026-12-10 回看，[DeepMind 条目](https://deepmind.google/blog/accurate-robust-transcription-for-real-world-audio/)与 [Google 主发布页的条目](https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-transcribe-1/)指向同一篇 Gemini Transcribe 报道。精选卡片使用了不同标题，按标题或按订阅地址去重都识别不到这一次重复。
+- **另外两篇**：[Nano Banana 3](https://blog.google/innovation-and-ai/models-and-research/gemini-models/nano-banana-3/) 和 [CellGemma](https://blog.google/innovation-and-ai/models-and-research/google-deepmind/cellgemma/) 的目标地址未在本地其他栏目找到。未把临时跳转当作永久改址，也没有利用总订阅增补文章。
+
 ## 待定
+
+- **DeepMind 的跨站临时跳转**：可以保留两条，也可以只在 DeepMind 新闻页原文链接与订阅跳转目标一致、标题和日期均经核对时合并展示。建议后者，保留两处来源和原始记录。仅比标题会漏掉 Gemini Transcribe，直接信任所有 302 可能合错。
 
 - Google 开发者博客可以沿用全栏目、只收 AI 和 Gemini，或保留全栏目并单列疑似客户案例复核。建议选最后一种。抽查时白名单会漏掉 5 篇与 AI 相关的文章，不能把标签外的内容一概排除。
 
