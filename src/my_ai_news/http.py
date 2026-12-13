@@ -139,19 +139,24 @@ class Client:
                  official: bool = False):
         self._open = build_opener(_NoRedirect()).open
         self._blocked: set[str] = set()
+        self._explicit: set[str] = set()
         self._next: dict[str, float] = {}
         self.timeout = timeout
         self.pause = pause
         self.browser = browser
         self.official = official
 
-    def skip_hosts(self, hosts: set[str]) -> None:
-        """Apply earlier access stops when resuming a scheduled slot."""
+    def skip_hosts(self, hosts: set[str], *, explicit: bool = False) -> None:
+        """Skip prior stops, distinguishing a new instruction from a resumed slot."""
         self._blocked.update(hosts)
+        if explicit:
+            self._explicit.update(hosts)
 
     def get(self, url: str, *, section: str = "", until_ids: tuple[str, ...] = (),
             max_pages: int = 1, wait_for: str = "", follow: bool = True) -> bytes:
         host = urlsplit(url).hostname or ""
+        if host in self._explicit:
+            raise Restricted(f"按指定跳过 {host}，未发起请求", host=host)
         if host in self._blocked:
             raise Restricted("同域名本轮已遇到访问限制，跳过")
         try:
@@ -159,7 +164,8 @@ class Client:
                 if not follow:
                     raise CollectionError("仅直接请求支持核对跳转前的地址")
                 _check_url(url, host, self.official)
-                return _render(url, host, section, self.timeout, until_ids, max_pages, wait_for, self.official)
+                return _render(url, host, section, self.timeout, until_ids, max_pages, wait_for,
+                               self.official, self._blocked)
             return self._fetch(url, host, follow)
         except Restricted as exc:
             self._blocked.add(host)
@@ -215,7 +221,7 @@ class Client:
 
 
 def _render(url: str, host: str, section: str, timeout: float,
-            until_ids: tuple[str, ...], max_pages: int, wait_for: str, official: bool) -> bytes:
+            until_ids: tuple[str, ...], max_pages: int, wait_for: str, official: bool, blocked: set[str]) -> bytes:
     """Use a fresh Chrome context. A blocked visit is never retried by another client."""
     try:
         from playwright.sync_api import Error, sync_playwright
@@ -227,7 +233,7 @@ def _render(url: str, host: str, section: str, timeout: float,
     def readonly(route):
         nonlocal stopped
         req = route.request
-        if stopped or req.method not in ("GET", "HEAD"):
+        if stopped or req.method not in ("GET", "HEAD") or urlsplit(req.url).hostname in blocked:
             return route.abort()
         if req.is_navigation_request() or (
                 req.resource_type in ("fetch", "xhr") and urlsplit(req.url).hostname == host):

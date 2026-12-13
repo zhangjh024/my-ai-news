@@ -60,6 +60,25 @@ class TestBrowserAccess(TestCase):
         with self.assertRaisesRegex(Restricted, "同域名"):
             self.client.get(URL + "/next")
 
+    def test_skipped_hosts_receive_no_direct_or_embedded_browser_requests(self):
+        self.client.skip_hosts({"blocked.example.org"}, explicit=True)
+        self.client.skip_hosts({"earlier.example.org"})
+        for host in ("blocked.example.org", "earlier.example.org"):
+            with self.assertRaises(Restricted):
+                self.client.get(f"https://{host}/feed", wait_for="table")
+        self.browser.new_page.assert_not_called()
+        self.assertIn(b"Public", self.client.get(URL, wait_for="table"))
+        readonly = self.page.route.call_args.args[1]
+        for host in ("blocked.example.org", "earlier.example.org", "assets.example.org"):
+            route = Mock()
+            route.request.method = "GET"
+            route.request.resource_type = "image"
+            route.request.is_navigation_request.return_value = False
+            route.request.url = f"https://{host}/image"
+            readonly(route)
+            self.assertEqual(route.abort.called, host != "assets.example.org")
+            self.assertEqual(route.continue_.called, host == "assets.example.org")
+
     def test_browser_check_stops_before_waiting_for_a_refresh(self):
         self.page.content.return_value = "<h1 class='status'>Checking your browser...</h1>"
         with self.assertRaises(Restricted):

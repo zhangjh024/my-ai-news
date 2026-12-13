@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 import sqlite3
 import sys
+from urllib.parse import urlsplit
 
 from . import catalog
 from .discussions import FORUMS
@@ -124,6 +125,14 @@ def run_collection(entries, args, parser):
     selected = [s for s in active if not args.source or s.id in args.source]
     if not selected:
         parser.error("没有可采集的来源")
+    skip = set(args.skip_host)
+    if skip:
+        hosts = {urlsplit(url).hostname for s in active
+                 for url in (s.url, s.listing_url, s.feed, s.lead_feed) if url}
+        if "cursor-blog" in ids:
+            hosts.add("x.ai")  # First hop checked for existing SpaceXSI articles.
+        if unknown := skip - hosts:
+            parser.error("未知的域名，请核对后再采集：" + ", ".join(sorted(unknown)))
     if args.command == "run" and args.dry_run:
         if (directory.exists() or directory.is_symlink()) and not directory.is_dir():
             parser.error(f"不是数据目录：{directory}")
@@ -131,8 +140,12 @@ def run_collection(entries, args, parser):
         with (read_database(directory) if path.exists() or path.is_symlink() else nullcontext()) as db:
             plan = preview(db, directory, selected, datetime.now(), args.hour, args.interval)
         print(plan)
+        if skip:
+            print("本次指定跳过 · " + "、".join(sorted(skip)) + "。涉及的待采集请求将标为未核实。")
         return 0
     client = Client(browser=args.browser, official=True)
+    if skip:
+        client.skip_hosts(skip, explicit=True)
     failed = False
     with database(directory) as db:
         write_report = False
@@ -231,6 +244,8 @@ def main() -> int:
                      help="采集间隔小时数，默认 6")
     run.set_defaults(source=[])
     for command in (collect, run):
+        command.add_argument("--skip-host", action="append", default=[], type=str.lower, metavar="HOST",
+                             help="跳过已知受限的完整主机名，记录未核实，可重复指定")
         command.add_argument("--browser", action="store_true",
                              help="用临时 Chrome 会话加载配置的动态栏目，需要安装 playwright")
     report = commands.add_parser("report", help="预览尚未出报的消息")

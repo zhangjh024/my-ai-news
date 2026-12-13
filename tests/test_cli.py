@@ -816,6 +816,43 @@ class TestCLI(TestCase):
             self.assertEqual([r[0] for r in db.execute("SELECT source FROM entries")], [OTHER.id])
 
     @patch("my_ai_news.__main__.datetime")
+    def test_skip_host_from_a_manual_stop_is_explicit_and_scoped(self, clock):
+        from my_ai_news.state import read_database
+        clock.now.return_value = datetime(2026, 3, 1, 8, tzinfo=timezone.utc)
+        third = replace(OTHER, id="c", feed="https://different.example.org/news")
+        root = Path(self.directory)
+        with patch("my_ai_news.catalog.load", return_value=[SOURCE, OTHER, third]), \
+                patch("my_ai_news.http.Client", Client), patch("my_ai_news.http.build_opener") as opener:
+            fetch = opener.return_value.open
+            fetch.side_effect = [BytesIO(feed("first")), BytesIO(feed("second", "first"))]
+            for name in ("example.ogr", "https://example.org/", ""):
+                code, _, err = self.call("collect", "--skip-host", name)
+                self.assertEqual(code, 2)
+                self.assertIn("未知的域名", err)
+            args = ("--skip-host", "EXAMPLE.org")
+            code, plan, _ = self.call("run", "--dry-run", *args)
+            self.assertEqual(code, 0)
+            self.assertIn("本次指定跳过 · example.org", plan)
+            self.assertFalse(list(root.iterdir()))
+            code, _, err = self.call("collect", "--source", "a", *args)
+            self.assertEqual(code, 1)
+            self.assertIn("跳过 example.org，未发起请求", err)
+            fetch.assert_not_called()
+            code, out, err = self.call("run")
+            self.assertEqual(code, 1)
+            self.assertIn("同域名", err)
+            self.assertIn("c 首次建基线", out)
+            self.assertIn("跳过 example.org", Path(out.splitlines()[-1]).read_text())
+            clock.now.return_value += timedelta(hours=6)
+            self.assertEqual(self.call("run", *args)[0], 1)
+            self.assertEqual(self.call("run")[0], 1)
+            self.assertEqual([c.args[0].full_url for c in fetch.call_args_list], [third.feed] * 2)
+            with read_database(root) as db:
+                self.assertEqual({r[0] for r in db.execute("SELECT source FROM entries")}, {"c"})
+                self.assertEqual(db.execute("SELECT count(*) FROM changes WHERE source='c'").fetchone()[0], 1)
+                self.assertEqual(db.execute("SELECT count(*) FROM runs WHERE status='error'").fetchone()[0], 4)
+
+    @patch("my_ai_news.__main__.datetime")
     def test_run_resumes_domain_stops_after_a_separate_collection(self, clock):
         from urllib.error import HTTPError
         clock.now.return_value = datetime(2026, 3, 1, 8, tzinfo=timezone.utc)
