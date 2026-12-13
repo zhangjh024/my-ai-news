@@ -1027,6 +1027,11 @@
 - **重复**：按 2026-12-10 回看，[DeepMind 条目](https://deepmind.google/blog/accurate-robust-transcription-for-real-world-audio/)与 [Google 主发布页的条目](https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-transcribe-1/)指向同一篇 Gemini Transcribe 报道。精选卡片使用了不同标题，按标题或按订阅地址去重都识别不到这一次重复。
 - **另外两篇**：[Nano Banana 3](https://blog.google/innovation-and-ai/models-and-research/gemini-models/nano-banana-3/) 和 [CellGemma](https://blog.google/innovation-and-ai/models-and-research/google-deepmind/cellgemma/) 的目标地址未在本地其他栏目找到。未把临时跳转当作永久改址，也没有利用总订阅增补文章。
 
+## 2026-12-13 识别要求检查浏览器的等待页
+
+- **触发**：核对论文题录时遇到标题和主标题都是 “Checking your browser...” 的等待页，当场停止。只在本地构造响应，原程序会把这种成功状态的页面传给解析器，后面还可能继续访问同一域名。
+- **处理和复核**：直接请求和临时浏览器都识别该标题，立即结束本次访问。正文提到同一句话或文章标题谈浏览器设置仍可读。用同一域名的 4 个栏目模拟首个请求收到压缩等待页，关闭数据库后在同一时段续跑。合计只有 1 次模拟请求，均未写入条目或变更。未重试受限网站。
+
 ## 待定
 
 - **DeepMind 的跨站临时跳转**：可以保留两条，也可以只在 DeepMind 新闻页原文链接与订阅跳转目标一致、标题和日期均经核对时合并展示。建议后者，保留两处来源和原始记录。仅比标题会漏掉 Gemini Transcribe，直接信任所有 302 可能合错。

@@ -39,6 +39,7 @@ _GATE = re.compile((
     r"<title[^>]*>\s*(?:just a moment|access denied|attention required|"
     r"sign[ -]?in(?:\s|<)|log[ -]?in(?:\s|<)|security verification|verify you are human|captcha|"
     r"(?:环境异常|请先登录|登录|安全验证|人机验证)\s*(?:<|[-|]))"
+    r"|<(?:title|h1)\b[^>]*>\s*checking\s+your\s+browser\s*(?:\.{3}|…)?\s*<"
     r"|>\s*(?:正在进行安全检测|请完成安全验证)(?:\.|。|…|\s)*<"
     r"|>\s*access denied:\s*error code\b"
     r"|/cdn-cgi/challenge-platform/|id=['\"]challenge-form['\"]"

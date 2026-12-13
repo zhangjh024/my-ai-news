@@ -60,6 +60,15 @@ class TestBrowserAccess(TestCase):
         with self.assertRaisesRegex(Restricted, "同域名"):
             self.client.get(URL + "/next")
 
+    def test_browser_check_stops_before_waiting_for_a_refresh(self):
+        self.page.content.return_value = "<h1 class='status'>Checking your browser...</h1>"
+        with self.assertRaises(Restricted):
+            self.client.get(URL, wait_for="article")
+        self.wait.assert_not_called()
+        self.browser.close.assert_called_once()
+        with self.assertRaisesRegex(Restricted, "同域名"):
+            self.client.get(URL + "/feed")
+
     def test_official_browser_checks_the_final_page_before_reading_rows(self):
         client = Client(browser=True, official=True)
         self.page.url = "https://example.org/change-log/"
@@ -130,6 +139,8 @@ class TestClient(TestCase):
             ("<title>服务入口</title><div>正在进行安全检测...</div><p>请耐心等待</p>", {}),
             ("<title>请先登录</title>", {}),
             ("<title>安全验证</title>", {}),
+            ("<title>Checking your browser...</title>", {}),
+            ("<h1>Checking your browser…</h1><p>Please wait.</p>", {}),
             ("<title>Oh noes!</title><p>Access Denied: error code example.</p>", {}),
             ("<main>waiting</main>", {"cf-mitigated": "challenge"}),
             ("<main>waiting</main>", {"Retry-After": "300"}),
@@ -147,6 +158,7 @@ class TestClient(TestCase):
 
     def test_ordinary_article_mentioning_sign_in_does_not_block_the_host(self):
         news = ("<title>登录体验优化</title><nav>请先登录</nav><article>升级安全验证</article>"
+                "<h1>Checking your browser settings</h1><p>Checking your browser...</p>"
                 "<p>What to do when you see Access Denied: error code example.</p>").encode()
         self.client._open.side_effect = [BytesIO(news), BytesIO(b"next")]
         self.assertEqual(self.client.get(URL), news)
