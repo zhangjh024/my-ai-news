@@ -119,6 +119,44 @@ def read_page(source: Source, data: bytes) -> Page:
     raise CollectionError("未接入")
 
 
+def deepmind_cards(data: bytes) -> dict[str, tuple[str, str]]:
+    """Only unambiguous, dated DeepMind cards pointing directly to the Google blog."""
+    doc = html.fromstring(data.decode("utf-8"))
+    cards = {}
+    for card in doc.xpath("//main//article"):
+        titles = card.xpath(".//h3")
+        dates = card.xpath(".//time")
+        if len(titles) != 1 or not (title := text(titles[0])):
+            continue
+        targets = cards.setdefault(title, set())
+        try:
+            urls = {canonical(href) for href in card.xpath(".//a/@href")}
+            month = listing_date(text(dates[0])) if len(dates) == 1 else ""
+            if len(urls) == 1:
+                url, = urls
+                if (re.fullmatch(r"https://blog\.google(?:/[a-z0-9-]+)+", url)
+                        and re.fullmatch(r"\d{4}-\d{2}", month) and not is_changelog(title, url)):
+                    targets.add((url, month))
+                    continue
+        except (CollectionError, ValueError):
+            pass
+        targets.add(None)  # A conflicting card with the same title invalidates the match.
+    return {title: next(iter(values)) for title, values in cards.items() if len(values) == 1 and None not in values}
+
+
+def google_article_matches(data: bytes, target: str, title: str, day: str) -> bool:
+    """Compare the visible headline and date with the publisher's canonical metadata."""
+    doc = html.fromstring(data.decode("utf-8"))
+    links = doc.xpath("//link[@rel='canonical']/@href")
+    titles = doc.xpath("//main//article//h1")
+    dates = doc.xpath("//main//article//p[contains(@class, 'uni-article-hero__date')]")
+    stamps = doc.xpath("//meta[@property='article:published_time']/@content")
+    return (len(links) == 1 and canonical(links[0]) == target
+            and len(titles) == 1 and text(titles[0]) == title
+            and len(dates) == 1 and listing_date(text(dates[0])) == day
+            and stamps == [day] and date.fromisoformat(day).isoformat() == day)
+
+
 def research_lead(item: Item, data: bytes) -> str:
     """Read only the publisher's lead from a verified Google Research article."""
     doc = html.fromstring(data.decode("utf-8"))

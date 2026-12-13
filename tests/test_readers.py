@@ -4,7 +4,7 @@ from unittest import TestCase
 from my_ai_news.catalog import Source
 from my_ai_news.http import CollectionError
 from my_ai_news.items import canonical, select
-from my_ai_news.readers import read_page
+from my_ai_news.readers import deepmind_cards, google_article_matches, read_page
 
 SOURCE = Source("demo", "Lab", "News", "https://example.org/news/",
                 rule="feed", feed="https://example.org/feed")
@@ -16,6 +16,32 @@ RSS = b"""<rss><channel>
 <item><title>Promo</title><link>/sale</link><category>Startup</category></item>
 <item><title>Untitled tag</title><link>/story</link></item>
 </channel></rss>"""
+
+
+class TestDeepMindCards(TestCase):
+    def test_two_links_must_describe_the_same_original(self):
+        target = "https://blog.google/products/test"
+        card = f"""<article><a href="{target}/?utm_source=x"></a>
+            <h3>One</h3><time>June 2026</time><a href="{target}">Read</a></article>"""
+        self.assertEqual(deepmind_cards(f"<main>{card}</main>".encode()), {"One": (target, "2026-06")})
+        for changed in (card.replace("products", "other", 1), card.replace("June", "July"),
+                        card.replace("blog.google", "elsewhere.example"), card.replace("products", "changelog")):
+            self.assertEqual(deepmind_cards(f"<main>{card}{changed}</main>".encode()), {})
+
+    def test_google_detail_checks_the_visible_title_date_and_publisher_metadata(self):
+        target = "https://blog.google/models/demo"
+        body = f"""<link rel="canonical" href="{target}/">
+            <meta property="article:published_time" content="2026-06-10">
+            <main><article><h1>News</h1>
+            <p class="uni-article-hero__date font">Jun 10, 2026</p></article></main>"""
+
+        def check(page):
+            return google_article_matches(page.encode(), target, "News", "2026-06-10")
+
+        self.assertTrue(check(body))
+        for old, new in (("demo", "other"), ("News", "Other"), ("Jun 10", "Jun 11"),
+                         ("06-10", "06-11"), ("<h1>", "<h1>News</h1><h1>")):
+            self.assertFalse(check(body.replace(old, new)))
 
 
 class TestFeed(TestCase):

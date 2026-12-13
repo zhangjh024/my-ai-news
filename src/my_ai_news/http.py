@@ -20,6 +20,14 @@ class CollectionError(Exception):
     """The source did not provide a usable listing."""
 
 
+class Redirect(CollectionError):
+    """The first Location header, observed without requesting the target."""
+
+    def __init__(self, target: str):
+        super().__init__("原文地址发生跳转，未继续访问")
+        self.target = target
+
+
 class Restricted(CollectionError):
     """Stop fetching from this host for the rest of this run."""
 
@@ -142,15 +150,17 @@ class Client:
         self._blocked.update(hosts)
 
     def get(self, url: str, *, section: str = "", until_ids: tuple[str, ...] = (),
-            max_pages: int = 1, wait_for: str = "") -> bytes:
+            max_pages: int = 1, wait_for: str = "", follow: bool = True) -> bytes:
         host = urlsplit(url).hostname or ""
         if host in self._blocked:
             raise Restricted("同域名本轮已遇到访问限制，跳过")
         try:
             if self.browser and (section or until_ids or wait_for):
+                if not follow:
+                    raise CollectionError("仅直接请求支持核对跳转前的地址")
                 _check_url(url, host, self.official)
                 return _render(url, host, section, self.timeout, until_ids, max_pages, wait_for, self.official)
-            return self._fetch(url, host)
+            return self._fetch(url, host, follow)
         except Restricted as exc:
             self._blocked.add(host)
             exc.host = host
@@ -159,7 +169,7 @@ class Client:
             # Reading an error response can itself fail.
             raise CollectionError("读取响应时连接中断") from exc
 
-    def _fetch(self, url: str, host: str) -> bytes:
+    def _fetch(self, url: str, host: str, follow: bool) -> bytes:
         retries = redirects = 0
         while True:
             _check_url(url, host, self.official)
@@ -181,6 +191,10 @@ class Client:
                     if status in _STOP_STATUSES or _backoff(exc.headers):
                         raise Restricted(f"HTTP {status} 访问受限，已停止") from exc
                     if status in (301, 302, 303, 307, 308) and exc.headers.get("Location"):
+                        if not follow:
+                            target = urljoin(url, exc.headers["Location"])
+                            _check_url(target, urlsplit(target).hostname or "", self.official)
+                            raise Redirect(target) from exc
                         if redirects >= 3:
                             raise CollectionError("跳转过多")
                         redirects += 1

@@ -5,7 +5,7 @@ from unittest import TestCase
 from unittest.mock import MagicMock, Mock, patch
 from urllib.error import HTTPError, URLError
 
-from my_ai_news.http import Client, CollectionError, Restricted
+from my_ai_news.http import Client, CollectionError, Redirect, Restricted
 
 URL = "https://example.org/news"
 
@@ -132,6 +132,26 @@ class TestClient(TestCase):
         client._open = Mock(side_effect=[error(301, Location="./claude-one"), BytesIO(b"ok")])
         self.assertEqual(client.get(url), b"ok")
         self.assertEqual(client._open.call_count, 2)
+
+    def test_can_observe_a_redirect_without_following_or_weakening_access_checks(self):
+        target = "https://blog.example.org/post/"
+        self.client._open.side_effect = [error(302, Location=target), error(302, Location=target)]
+        with self.assertRaises(Redirect) as observed:
+            self.client.get(URL, follow=False)
+        self.assertEqual(observed.exception.target, target)
+        with self.assertRaisesRegex(CollectionError, "域名变化"):
+            self.client.get(URL)
+        self.assertEqual([c.args[0].full_url for c in self.client._open.call_args_list], [URL, URL])
+        for location in ("/login", "/release-notes", "http://blog.example.org/post"):
+            client = Client(official=True, pause=0)
+            client._open = Mock(side_effect=error(302, Location=location))
+            with self.assertRaises(CollectionError) as fail:
+                client.get(URL, follow=False)
+            self.assertNotIsInstance(fail.exception, Redirect)
+            if location == "/login":
+                with self.assertRaises(Restricted):
+                    client.get(URL)
+            client._open.assert_called_once()
 
     def test_success_status_with_access_prompt_or_backoff_stops_the_host(self):
         for html, headers in [
