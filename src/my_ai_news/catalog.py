@@ -65,6 +65,7 @@ class Source:
     notes: str = ""
     rule: str = ""
     article_lead: str = ""
+    lead_feed: str = ""  # Enrich existing cards only. Never a listing or a pagination source.
     deferred: str = ""
     prefer_https: bool = False
     track_details: bool = False
@@ -121,6 +122,9 @@ def load(path: Path = CONFIG) -> list[Source]:
             raise ValueError(f"不能同时启用和暂缓：{source.id}")
         if source.track_details and source.rule != "feed":
             raise ValueError(f"正文比对需要订阅：{source.id}")
+        if source.lead_feed and (source.rule != "html" or source.feed or
+                                 urlsplit(source.lead_feed).netloc != urlsplit(source.url).netloc):
+            raise ValueError(f"补导语的订阅必须与网页同站，不能用作采集入口：{source.id}")
         if source.article_lead and (source.article_lead not in ("google-research", "claude-articles") or
                                     source.rule != "feed" or
                                     urlsplit(source.feed).netloc != urlsplit(source.url).netloc):
@@ -146,7 +150,7 @@ def load(path: Path = CONFIG) -> list[Source]:
             raise ValueError(f"信源 ID 无效或重复：{source.id}")
         if source.id in RETIRED_LOGS:
             raise ValueError(f"已停收的更新日志标识不能复用：{source.id}")
-        for url in (source.url, source.feed, source.listing_url):
+        for url in (source.url, source.feed, source.listing_url, source.lead_feed):
             if not isinstance(url, str):
                 raise ValueError(f"缺少订阅地址：{source.id}")
             if url:

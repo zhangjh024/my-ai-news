@@ -21,6 +21,57 @@ def sample(*names):
 
 
 class TestDynamic(TestCase):
+    def test_supplementary_feed_can_only_supply_a_verified_lead_for_a_listed_article(self):
+        from datetime import datetime, timezone
+        from my_ai_news.report import render
+
+        def cards(*slugs):
+            blocks = "".join(f"""<uni-flex-card headline="{slug}" cta-url="/innovation-and-ai/lab/{slug}/"
+                data-ga4-analytics-lead-click='{{"publish_date":"2026-02-01"}}'
+                category-tag="AI"></uni-flex-card>""" for slug in slugs)
+            return sample().replace(b"<main>", b"<main>" + blocks.encode())
+
+        def article(slug, title=None, day=1, summary=None):
+            return f"""<item><title>{title or slug}</title><link>/innovation-and-ai/lab/{slug}</link>
+                <description>{summary or 'Lead for ' + slug}</description>
+                <pubDate>2026-02-{day:02}</pubDate></item>"""
+
+        feed = ("<rss><channel>" + article("first") + article("extra") + article("wrong", "Other title")
+                + article("stale", day=2) + article("duplicate") + article("duplicate", summary="Other lead")
+                + article("second") + article("log", "Release Notes") + "</channel></rss>").encode()
+        fresh = cards("first", "wrong", "stale", "duplicate", "second", "log")
+        client = Mock(browser=False)
+        client.get.side_effect = [sample(), fresh, feed, fresh]
+        with TemporaryDirectory() as tmp, database(Path(tmp)) as db:
+            self.assertEqual(update(db, SOURCE, client, NOW).status, "baseline")
+            result = update(db, SOURCE, client, NOW)
+            self.assertEqual((result.status, result.new, result.review, result.revised), ("ok", 6, 0, 0))
+            again = update(db, SOURCE, client, NOW)
+            self.assertEqual((again.status, again.new, again.revised), ("ok", 0, 0))
+            self.assertEqual([c.args[0] for c in client.get.call_args_list],
+                             [SOURCE.url, SOURCE.url, SOURCE.lead_feed, SOURCE.url])
+            self.assertEqual(db.execute("SELECT count(*) FROM entries").fetchone()[0], 7)
+            body = render(db, [SOURCE], datetime(2026, 2, 1, 1, tzinfo=timezone.utc))
+            for name in ("first", "second"):
+                self.assertIn("Lead for " + name, body)
+            for value in ("extra", "Lead for wrong", "Lead for stale", "Lead for duplicate",
+                          "Other lead", "Lead for log"):
+                self.assertNotIn(value, body)
+
+    def test_access_stop_at_lead_feed_preserves_the_page_and_does_not_repeat(self):
+        item = b"""<uni-flex-card headline="new" cta-url="/innovation-and-ai/new/"
+                   data-ga4-analytics-lead-click='{"publish_date":"2026-02-01"}'></uni-flex-card>"""
+        fresh = sample().replace(b"<main>", b"<main>" + item + item.replace(b"new", b"other"))
+        client = Mock(browser=False)
+        client.get.side_effect = [sample(), fresh, Restricted("stop", host="blog.google"), fresh]
+        with TemporaryDirectory() as tmp, database(Path(tmp)) as db:
+            update(db, SOURCE, client, NOW)
+            result = update(db, SOURCE, client, NOW)
+            self.assertEqual((result.status, result.new, client.get.call_count), ("partial", 2, 3))
+            self.assertEqual(db.execute("SELECT host FROM access_stops").fetchone()[0], "blog.google")
+            self.assertEqual(update(db, SOURCE, client, NOW).new, 0)
+            self.assertEqual(client.get.call_count, 4)
+
     def test_moving_between_featured_and_latest_keeps_detail_without_false_edits(self):
         featured = b"""<uni-flex-card headline="a" cta-url="/a" category-tag="AI"
             data-ga4-analytics-lead-click='{"publish_date":"2026-02-01"}'></uni-flex-card>"""

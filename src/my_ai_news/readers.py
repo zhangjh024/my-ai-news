@@ -10,7 +10,7 @@ from urllib.parse import urljoin
 
 from lxml import etree, html
 
-from .catalog import Source
+from .catalog import Source, is_changelog
 from .http import CollectionError
 from .items import Item, Page, canonical, clean, date_text
 
@@ -135,6 +135,25 @@ def research_lead(item: Item, data: bytes) -> str:
     return "" if lead in (item.title, *item.tags) else _excerpt(lead)
 
 
+def feed_leads(source: Source, data: bytes) -> dict[tuple[str, str, str], str]:
+    """Return matching metadata only. Never emit a story or follow another feed page."""
+    cards = {}
+
+    def inspect(item: Item, description: str, body: str) -> None:
+        if not description or description in (item.title, *item.tags) or is_changelog(
+                item.title, item.url, item.tags):
+            return
+        try:
+            day = date.fromisoformat(item.published[:10]).isoformat()
+            link = item.link
+        except (ValueError, CollectionError):
+            return
+        cards.setdefault(link, set()).add((item.title, day, description))
+
+    feed_page(replace(source, url=source.lead_feed), data, inspect_entry=inspect)
+    return _unique_leads(cards)
+
+
 def claude_leads(source: Source, data: bytes) -> dict[tuple[str, str, str], str]:
     """A featured article can appear twice. Ignore conflicting or incomplete cards."""
     doc = html.fromstring(data.decode("utf-8"))
@@ -155,6 +174,10 @@ def claude_leads(source: Source, data: bytes) -> dict[tuple[str, str, str], str]
         title, lead = text(titles[0]), text(leads[0])
         if lead and lead != title:
             cards.setdefault(url, set()).add((title, day, lead))
+    return _unique_leads(cards)
+
+
+def _unique_leads(cards) -> dict[tuple[str, str, str], str]:
     return {(url, title, day): _excerpt(lead) for url, values in cards.items()
             if len(values) == 1 for title, day, lead in values}
 

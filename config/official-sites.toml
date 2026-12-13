@@ -164,6 +164,7 @@ summary = "div[@class=\"description\"]"
 
 [[source]]
 id = "google-innovation"
+lead_feed = "https://blog.google/rss/"
 company = "Google"
 name = "Google 博客 · Innovation & AI（主发布渠道）"
 url = "https://blog.google/innovation-and-ai/"

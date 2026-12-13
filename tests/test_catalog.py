@@ -33,6 +33,20 @@ class TestCatalog(unittest.TestCase):
         sources = catalog.load()
         self.assertEqual(catalog.LIST.read_text(encoding="utf-8"), catalog.markdown(sources))
 
+    def test_supplementary_feed_is_same_site_and_never_a_collection_channel(self):
+        source = next(s for s in catalog.load() if s.id == "google-innovation")
+        self.assertEqual(source.rule, "html")
+        self.assertFalse(source.feed)
+        self.assertNotIn(source.lead_feed, catalog.markdown([source]))
+        config = catalog.CONFIG.read_text()
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "sources.toml"
+            for address in ("https://other.example/rss", "http://blog.google/rss/",
+                            "https://blog.google/release-notes/feed/"):
+                with self.subTest(address=address), self.assertRaises(ValueError):
+                    path.write_text(config.replace(source.lead_feed, address))
+                    catalog.load(path)
+
     def test_deferred_site_is_not_advertised_as_ready_for_direct_collection(self):
         source = catalog.Source("a", "Lab", "News", "https://example.org/news",
                                 feed="https://example.org/feed", deferred="验证受限，没能核实")
