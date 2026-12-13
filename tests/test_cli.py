@@ -275,6 +275,32 @@ class TestCLI(TestCase):
         self.assertIn("没有官网条目", error)
         self.client.get.assert_not_called()
 
+    def test_hn_github_links_keep_distinct_events_without_an_archive(self):
+        from test_discussions import DAY, result, story
+        args = ("discussions", "--github-links", "--date", str(DAY))
+        root = "https://github.com/Lab/Tool"
+        self.client.get.return_value = result(
+            story(1, root + "/blob/main/a.pdf", points=55),
+            dict(story(2, root.lower() + "/blob/main/b.pdf", points=81), title="Two [files]"),
+            story(3, root + "/"), story(4, "https://github.com/other/tool/issues/3"),
+            story(5, root + "/commits/main"), story(6, "https://example.org/lab/tool"))
+        with patch("my_ai_news.state.read_database", side_effect=AssertionError), \
+                patch("my_ai_news.catalog.load", side_effect=AssertionError):
+            code, text, _ = self.call(*args)
+        self.assertEqual(code, 0)
+        self.assertIn("4 篇主帖", text)
+        self.assertIn("2 个仓库名", text)
+        self.assertEqual(text.count("## `lab/tool`"), 1)
+        self.assertEqual(text.count("[文件]"), 2)
+        self.assertIn(root + "/blob/main/a.pdf", text)
+        self.assertIn(r"Two \[files\]", text)
+        self.assertLess(text.index("id=2)"), text.index("id=1)"))
+        self.assertNotIn("id=5)", text)
+        self.assertNotIn("id=6)", text)
+        self.assertEqual(self.call(*args, "--repositories")[0], 2)
+        self.client.get.assert_called_once()
+        self.assertEqual(list(Path(self.directory).iterdir()), [])
+
     def test_repository_discussions_join_dated_snapshots_without_registering_news(self):
         from my_ai_news.state import database
         from test_discussions import DAY, result, story

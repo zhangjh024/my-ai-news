@@ -404,7 +404,8 @@ def repository_evidence(db: sqlite3.Connection) -> dict[str, list[str]]:
     return evidence
 
 
-def render_repositories(archive: dict[str, list[str]], day: date, posts: list[Discussion], observed: datetime) -> str:
+def render_repositories(archive: dict[str, list[str]] | None, day: date,
+                        posts: list[Discussion], observed: datetime) -> str:
     groups = {}
     matched = 0
     for post in sorted(posts, key=lambda p: -p.points):
@@ -416,22 +417,32 @@ def render_repositories(archive: dict[str, list[str]], day: date, posts: list[Di
     body = []
     names = 0
     for repo, stories in groups.items():
-        evidence = archive.get(repo)
-        if not evidence:
+        evidence = archive.get(repo) if archive is not None else []
+        if evidence is None:
             continue
         names += 1
         matched += len(stories)
-        body.extend(["", f"## `{repo}`", "", *("- " + _safe(note) for note in evidence), ""])
+        body.extend(["", f"## `{repo}`", ""])
+        if evidence:
+            body.extend([*("- " + _safe(note) for note in evidence), ""])
         for kind, post in stories:
             title = _safe(post.title) or f"讨论 {post.id}"
             original = quote(post.original or post.link, safe=":/#?&=%+,;@~-._")
             body.append(f"- [{title}](https://news.ycombinator.com/item?id={post.id}) · [{kind}]({original})"
                         f" · {post.points} 分 · {post.comments} 条评论 · {post.created:%H:%M:%S} UTC 发帖")
     stamp = observed.astimezone(timezone.utc).isoformat(timespec="seconds")
-    lines = [f"# Hacker News 与本地仓库线索 · {day}", "",
+    if archive is None:
+        title = "Hacker News 主帖的 GitHub 链接"
+        summary = f"其中 {matched} 篇主帖直接链接到 {names} 个仓库名下的项目或事件。"
+        scope = "仅按主帖外链识别，未比对本地快照"
+    else:
+        title = "Hacker News 与本地仓库线索"
+        summary = f"其中 {matched} 篇主帖的外链匹配本地快照中的 {names} 个仓库名。"
+        scope = "仅按完整仓库名跨日比对"
+    lines = [f"# {title} · {day}", "",
              f"按 UTC 发帖日查询，截至 {stamp} 查到至少 50 分的主帖 {len(posts)} 篇。"
-             f"其中 {matched} 篇主帖的外链匹配本地快照中的 {names} 个仓库名。", "",
-             "仅按完整仓库名跨日比对，未打开外链、正文或评论。仓库归属、AI 相关性和热度真实性仍需核实。"
+             f"{summary}", "",
+             f"{scope}，未打开外链、正文或评论。仓库归属、AI 相关性和热度真实性仍需核实。"
              "发帖时间不代表事件发生时间。"]
     return "\n".join(lines + body) + "\n"
 
