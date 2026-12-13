@@ -200,6 +200,17 @@ def _story_link(link, verified):
     return verified[link]["target"] if link in verified else link
 
 
+def _reported_partner(db, link, proof, through):
+    """A late verification may connect a pending new listing to an earlier edition."""
+    partner = proof["target"] if link == proof["origin"] else proof["origin"]
+    return db.execute("""
+        SELECT 1 FROM changes
+        WHERE run <= ? AND kind='new' AND link=? AND eligible_news(source,item)
+          AND substr(json_extract(item,'$.published'),1,10)=?
+        LIMIT 1
+    """, (through, partner, proof["day"])).fetchone() is not None
+
+
 def _original(item, link, verified):
     if link in verified:
         proof = verified[link]
@@ -405,6 +416,7 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *,
     # A corrected URL or date alone doesn't trigger a revision. Use live metadata
     # for pending items without modifying the history or an already saved report.
     events = {}
+    verified = _verified_articles(db, catalog)
     for row in db.execute("""
         SELECT c.run, c.source, c.key, c.kind, e.first_seen,
                CASE WHEN c.previous IS NOT NULL AND eligible_news(c.source,c.previous)
@@ -415,13 +427,17 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *,
           AND (e.item IS NULL OR eligible_news(e.source,e.item))
         ORDER BY c.run, c.rowid
     """, (after,)):
+        # Leave both observations intact. A withdrawn proof must restore the
+        # pending item, and any subsequent edits still belong in this edition.
+        if (after and row["kind"] == "new" and row["link"] in verified
+                and _reported_partner(db, row["link"], verified[row["link"]], after)):
+            continue
         key = (row["source"], row["key"])
         first = events.get(key, (row, row))[0]
         events[key] = first, row
     # Keep the initial kind, but take the most recent actual edit across listings.
     # Dict order reflects the first observation of each key, not its last edit.
     stories = {}
-    verified = _verified_articles(db, catalog)
     for first, row in events.values():
         link = _story_link(row["link"], verified)
         original, latest = stories.get(link, (first, row))

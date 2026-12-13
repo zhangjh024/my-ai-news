@@ -36,9 +36,10 @@ class TestGoogleOriginals(TestCase):
         self.redirect = Redirect(self.article)
         self.calls = []
 
-    def collect(self, source, *, fresh=True, day=None):
+    def collect(self, source, *, fresh=True, day=None, description=""):
         url, title = ((self.origin, "Original") if source == self.dm else (self.article, "Featured"))
-        posted = f"<item><title>{title}</title><link>{url}</link><pubDate>{day or self.day}</pubDate></item>"
+        posted = (f"<item><title>{title}</title><link>{url}</link><pubDate>{day or self.day}</pubDate>"
+                  f"<description>{description}</description></item>")
         old = f"<item><title>Base</title><link>{source.url}old/</link></item>"
         feed = f"<rss><channel>{posted if fresh else ''}{old}</channel></rss>".encode()
 
@@ -183,6 +184,36 @@ class TestGoogleOriginals(TestCase):
         self.assertEqual(self.collect(self.blog).new, 0)
         self.check_join(published_on(self.db, self.sources, self.day))
         self.assertIn("新增 **0**", render(self.db, self.sources, now + timedelta(days=1)))
+
+    def test_late_verification_before_delivery_deduplicates_only_the_new_event(self):
+        now = datetime.fromisoformat(NOW)
+        for first, second in (self.sources, self.sources[::-1]):
+            with self.subTest(first=first.id), TemporaryDirectory() as tmp, database(Path(tmp)) as self.db:
+                for source in self.sources:
+                    self.collect(source, fresh=False)
+                self.collect(first)
+                previous = save(self.db, self.sources, Path(tmp), now)
+                before = previous.read_bytes()
+                self.assertIn("新增 **1**", before.decode())
+                match = self.card
+                self.card = "<main/>"
+                self.assertEqual(self.collect(second).new, 1)
+                self.assertIn("新增 **1**", render(self.db, self.sources, now))
+                self.card = match
+                self.collect(self.dm)
+                self.assertIn("新增 **0**", render(self.db, self.sources, now))
+                self.check_join(published_on(self.db, self.sources, self.day))
+                self.assertEqual(self.collect(second, description="New excerpt").revised, 1)
+                self.card = match.replace("/demo/test", "/demo/elsewhere")
+                self.collect(self.dm, description="New excerpt" if second == self.dm else "")
+                self.assertIn("新增 **1**", render(self.db, self.sources, now))
+                self.card = match
+                self.collect(self.dm, description="New excerpt" if second == self.dm else "")
+                next_day = save(self.db, self.sources, Path(tmp), now + timedelta(days=1)).read_text()
+                self.assertIn("新增 **0** 条，修订 **1**", next_day)
+                self.assertIn("New excerpt", next_day)
+                self.assertEqual(self.db.execute("SELECT count(*) FROM changes").fetchone()[0], 3)
+                self.assertEqual(previous.read_bytes(), before)
 
     def test_redirect_change_before_delivery_preserves_both_pending_records(self):
         for source in self.sources:
