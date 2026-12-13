@@ -6,7 +6,9 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from my_ai_news.catalog import load
+from my_ai_news.discussions import Discussion, render_discussions
 from my_ai_news.http import Client, Redirect, Restricted
+from my_ai_news.items import canonical
 from my_ai_news.report import published_on, render, save
 from my_ai_news.state import database, update
 from test_state import NOW
@@ -73,6 +75,36 @@ class TestGoogleOriginals(TestCase):
         original = published_on(self.db, self.sources, self.day)
         self.assertIn(self.origin, original)
         self.assertIn(self.article, original)
+
+    def test_discussions_keep_posts_and_use_only_verified_originals(self):
+        self.collect(self.blog)
+        self.collect(self.dm, day=f"{self.day}T17:06:40Z")
+        now = datetime.fromisoformat(NOW)
+        first = Discussion(1, now, 51, 3, canonical(self.origin))
+        second = Discussion(2, now, 62, 4, canonical(self.article))
+        unrelated = Discussion(3, now, 80, 7, canonical(self.article + "#another"), "Original")
+
+        def query(*posts):
+            return render_discussions(self.db, self.sources, self.day, list(posts), now)
+
+        changes = self.db.total_changes
+        self.check_join(query(second))
+        text = query(first, second, unrelated)
+        self.check_join(text)
+        self.assertIn("2 篇直接链接到本地库里的 1 篇", text)
+        self.assertIn(f"原文日期 {self.day}\n", text)
+        self.assertNotIn("17:06:40", published_on(self.db, self.sources, self.day))
+        self.assertNotIn("讨论 3", text)
+        self.assertLess(text.index("讨论 2"), text.index("讨论 1"))
+        self.assertIn("62 分 · 4 条评论", text)
+        self.assertIn("51 分 · 3 条评论", text)
+        self.assertEqual(changes, self.db.total_changes)
+        self.redirect = Redirect("https://blog.google/no-longer-the-same/")
+        self.collect(self.dm)
+        separate = query(first, second)
+        self.assertIn("2 篇直接链接到本地库里的 2 篇", separate)
+        self.assertIn(self.origin, separate)
+        self.assertIn("[Featured]", separate)
 
     def test_two_new_stories_either_order_only_one_in_saved_digest(self):
         for order in (self.sources, self.sources[::-1]):

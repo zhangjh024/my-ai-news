@@ -169,7 +169,7 @@ def _verified_articles(db, catalog):
             "SELECT 1 FROM sqlite_master WHERE name='verified_google_articles'").fetchone():
         return {}
     rows = db.execute("""
-        SELECT v.origin, v.target, v.title, g.source, json_extract(g.item,'$.url') AS url
+        SELECT v.origin, v.target, v.title, v.day, g.source, json_extract(g.item,'$.url') AS url
         FROM verified_google_articles v
         JOIN entries d ON d.link=v.origin AND d.source='deepmind-news'
         JOIN entries g ON g.link=v.target AND g.source IN ('google-innovation','google-ai')
@@ -190,7 +190,8 @@ def _story_link(link, verified):
 def _original(item, link, verified):
     if link in verified:
         proof = verified[link]
-        return dict(item, title=proof["title"], url=proof["url"])
+        # A feed's posting time may differ from the article's. Only the day was verified.
+        return dict(item, title=proof["title"], url=proof["url"], published=proof["day"])
     return item
 
 

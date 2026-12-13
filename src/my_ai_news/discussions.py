@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 from .catalog import Source
 from .http import Client, CollectionError
 from .items import canonical, clean
-from .report import _safe
+from .report import _original, _safe, _story_link, _verified_articles
 
 _SEARCH = "https://hn.algolia.com/api/v1/search_by_date"
 _SIZE = 60
@@ -450,20 +450,23 @@ def render_repositories(archive: dict[str, list[str]] | None, day: date,
 def render_discussions(db: sqlite3.Connection, sources: list[Source], day: date,
                        posts: list[Discussion], observed: datetime) -> str:
     catalog = {source.id: source for source in sources}
+    verified = _verified_articles(db, catalog)
     groups = {}
     matches = 0
     for post in sorted(posts, key=lambda p: -p.points):
         if not post.link:
             continue
-        if post.link not in groups:
+        link = _story_link(post.link, verified)
+        if link not in groups:
+            origin = verified[link]["origin"] if link in verified else None
             rows = db.execute("""
                 SELECT source, item FROM entries
-                WHERE link=? AND eligible_news(source,item) ORDER BY source
-            """, (post.link,)).fetchall()
+                WHERE link IN (?,?) AND eligible_news(source,item) ORDER BY source
+            """, (link, origin)).fetchall()
             if not rows:
                 continue
-            groups[post.link] = rows, []
-        groups[post.link][1].append(post)
+            groups[link] = rows, []
+        groups[link][1].append(post)
         matches += 1
 
     stamp = observed.astimezone(timezone.utc).isoformat(timespec="seconds")
@@ -472,8 +475,10 @@ def render_discussions(db: sqlite3.Connection, sources: list[Source], day: date,
              f"其中 {matches} 篇直接链接到本地库里的 {len(groups)} 篇官网原文。",
              "", "按单帖分数排列。分数和评论数取自本次查询。原文可能更早发布。"
              "仅比较主帖外链，未核对正文、评论或跳转后的其他网址。"]
-    for rows, stories in groups.values():
-        item = json.loads(rows[0]["item"])
+    if groups.keys() & verified.keys():
+        lines.append("同一原文的两个出处沿用官网采集时的核对结果，讨论帖分别列出。")
+    for key, (rows, stories) in groups.items():
+        item = _original(json.loads(rows[0]["item"]), key, verified)
         source = catalog.get(rows[0]["source"])
         url = source.reader_url(item["url"]) if source else item["url"]
         link = quote(url, safe=":/#?&=%+,;@~-._")
