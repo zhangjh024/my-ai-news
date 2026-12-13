@@ -979,9 +979,12 @@
 - **额外内容**：余下 10 个链接中，[Chrome 里的技能](https://blog.google/products-and-platforms/products/chrome/gemini-chrome-skills-update/)介绍创建和使用方式的变化，[医疗 AI 研究回顾](https://blog.google/innovation-and-ai/technology/health/10-years-health-ai-research/)与研究博客的眼科筛查回顾有交集，[Nano Banana 趋势](https://blog.google/products-and-platforms/products/gemini/nano-banana-trends-2026/)是应用盘点。它们都没有 AI 分类标签。链接不同不能推出都是新事件。
 - **边界**：[购物协议](https://blog.google/products-and-platforms/products/shopping/ucp-checkout-expansion/)谈到未来的 Gemini 使用场景，[防诈骗通报](https://blog.google/innovation-and-ai/technology/safety-security/fraud-scams-advisory-december-2026/)涉及 AI 的滥用与防护。总订阅还混有非 AI 游戏和手环更新。未改变正式清单和收录规则。
 
-## 待定
+## 2026-12-12 Google 博客总页只核对已有文章的导语
 
-- **Google 博客总页**可以只用来核对已有文章，可以把其他栏目没覆盖的链接单列待核对，也可以全收。建议单列待核对，保留原来的主发布页和 AI 栏目，不把总页当作替代。现有栏目漏了 Chrome 技能等报道，但总页也有非 AI 消息。
+- **用户决定**：维持当前清单。主发布页先确定收录哪些文章，总订阅只给这些文章核对导语。不能单凭总订阅创建条目、增加来源或放入待核对。
+- **取舍**：总订阅里的 20 篇有 10 篇和现有栏目重合，另外的内容既有技能报道也有非 AI 消息。放弃把额外内容全部收进来或单列待核对的方案。接受只在总页出现的报道可能漏收。链接、标题和日期对不上时不补导语。
+
+## 待定
 
 - Google 开发者博客可以沿用全栏目、只收 AI 和 Gemini，或保留全栏目并单列疑似客户案例复核。建议选最后一种。抽查时白名单会漏掉 5 篇与 AI 相关的文章，不能把标签外的内容一概排除。
 
