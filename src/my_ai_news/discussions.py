@@ -252,7 +252,15 @@ def v2ex_links(client: Client, story_id: int) -> str:
             raise CollectionError("V2EX 回复编号或楼层重复、缺失")
         seen.add(rid)
         floors.add(floor)
-        inspect(reply, f"第 {floor} 楼")
+        if not reply.xpath(".//a[@href]"):
+            continue
+        try:
+            stamp, = rows[0].xpath('.//span[@class="ago" and not(ancestor::div[@class="reply_content"])]/@title')
+            sent = datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S %z").astimezone(timezone.utc)
+            when = sent.isoformat() if sent >= created else "时间没能核实"
+        except (ValueError, OverflowError):
+            when = "时间没能核实"
+        inspect(reply, f"第 {floor} 楼 · {when}")
 
     count = sum(map(len, groups.values()))
     lines = ["# V2EX 单帖中的 GitHub 线索", "",

@@ -122,7 +122,7 @@ class V2ThreadTests(TestCase):
         self.assertIn("2026-02-01T16:00:00+00:00", result)
         self.assertIn("2 个仓库名、5 个不同", result)
         self.assertIn("主帖正文、附言 1", result)
-        self.assertIn("第 1 楼、第 2 楼", result)
+        self.assertIn("第 1 楼 · 时间没能核实、第 2 楼 · 时间没能核实", result)
         self.assertEqual(result.count("/issues/2"), 1)
         for label in ("问题列表", "里程碑", "最新版本入口", "issue"):
             self.assertIn(f"[{label}]", result)
@@ -130,6 +130,24 @@ class V2ThreadTests(TestCase):
             self.assertNotIn(text, result)
         for path in ("issues", "milestone/9", "releases/latest"):
             self.assertIsNone(_repository(f"https://github.com/org/forum/{path}"))
+
+    def test_v2ex_dates_are_per_reply_not_from_the_topic_or_quoted_text(self):
+        client = Mock()
+        first = b'<span class="ago" title="2026-02-02 00:07:00 +08:00"></span>'
+        second = b'<span class="ago" title="2026-02-02 17:05:01 +08:00"></span>'
+        data = v2_page().replace(b'<span class="no">1', first + b'<span class="no">1')
+        data = data.replace(b'<span class="no">2', second + b'<span class="no">2')
+        data = data.replace(b'<div class="reply_content">', b'<div class="reply_content">' + first)
+        client.get.return_value = data
+        body = v2ex_links(client, 7)
+        self.assertIn("第 1 楼 · 2026-02-01T16:07:00+00:00、第 2 楼 · 2026-02-02T09:05:01+00:00", body)
+        self.assertEqual(body.count("/issues/2"), 1)
+        for bad in (b"", first + second, second.replace(b" +08:00", b""),
+                    second.replace(b"02-02", b"01-31"), second.replace(b"17:", b"29:")):
+            client.get.return_value = data.replace(second, bad)
+            changed = v2ex_links(client, 7)
+            self.assertIn("第 1 楼 · 2026-02-01T16:07:00+00:00", changed)
+            self.assertIn("第 2 楼 · 时间没能核实", changed)
 
     def test_partial_page_and_inconsistent_metadata(self):
         client = Mock()
