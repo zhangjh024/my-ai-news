@@ -194,6 +194,9 @@ def render(result, *, as_json=False):
                 lines.append(f"    仓库简介  {source['description']}")
             if source["via"] and source["via"] != source["url"] and source["channel"] == "hn":
                 lines.append(f"    讨论帖  {source['via']}")
+            if source["channel"] == "weekly":
+                metrics = source["metrics"]
+                lines.append(f"    第 {metrics['issue']} 期工具栏第 {metrics['position']} 项  {source['via']}")
             if proof := source["metrics"].get("repo_check"):
                 lines.append(f"    仓库 README 所列论文  {proof['href']}")
     # Titles and URLs are untrusted terminal input.

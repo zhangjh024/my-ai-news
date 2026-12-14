@@ -92,6 +92,8 @@ def classify(event: Event, *, edition=None) -> Choice:
         return choice("review", "热门模型样本，需核实首次发布和模型归属")
     if channel == "skills":
         return choice("review", "只有技能榜卡片，安装统计窗口和项目归属待核对")
+    if channel == "weekly":
+        return choice("review", "周刊列出的工具，未确认 AI 用途及项目发布时间")
     if channel == "papers":
         if "github" in channels:
             if "hn" in channels:

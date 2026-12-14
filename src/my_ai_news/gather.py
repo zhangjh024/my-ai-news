@@ -7,7 +7,7 @@ import re
 import sys
 
 from . import (discussions, forum, github_search, hf_blog, jike, media, models, papers, skills,
-               terminal_bench, trending, wechat)
+               terminal_bench, trending, wechat, weekly)
 from .catalog import is_changelog
 from .http import CollectionError, Restricted
 from .items import canonical, clean
@@ -249,6 +249,16 @@ def _news(client):
     return Batch(items, f"首页主列表 {total} 项，只取公开标题、日期、分类和链接，未读取正文")
 
 
+def _weekly(client):
+    issue = weekly.current(client.get(weekly.INDEX, follow=False))
+    links, total = weekly.tools(client.get(issue.url, follow=False), issue)
+    items = [Signal(f"{issue.number}:{repo}", name, url, issue.month, via=issue.url,
+                    metrics=dict(issue=issue.number, repo=repo, position=position))
+             for repo, (position, name, url) in links.items()]
+    return Batch(items, f"第 {issue.number} 期工具栏共 {total} 项，仅取直达 GitHub 的项目，"
+                        "未访问所列仓库，AI 用途待核对")
+
+
 def _skills(client):
     listings, shown, through = skills.listing(client)
     items = []
@@ -441,6 +451,8 @@ def gather(args, sources, channels):
             ok &= collect_feed(db, "hf-blog", lambda: _hf_blog(client))
         if "news" in channels:
             ok &= collect_feed(db, "news/the-verge", lambda: _news(client))
+        if "weekly" in channels:
+            ok &= collect_feed(db, "weekly", lambda: _weekly(client))
         if "skills" in channels:
             ok &= collect_feed(db, "skills", lambda: _skills(client))
         if "terminal-bench" in channels:

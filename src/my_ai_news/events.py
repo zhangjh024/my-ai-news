@@ -125,7 +125,7 @@ def observations(db, sources, snapshots=None):
             matched[key] = (row["repo_id"], row["day"]) if key not in matched else None
     labels = {"trending": "GitHub Trending", "github-search": "GitHub 搜索",
               "hn": "Hacker News", "v2ex": "V2EX", "forum/google": "Google AI 开发者论坛",
-              "papers": "Hugging Face 每日论文",
+              "papers": "Hugging Face 每日论文", "weekly": "科技爱好者周刊",
               "hf-blog": "Hugging Face 博客", "terminal-bench": "Terminal-Bench",
               "skills": "skills.sh", "models": "Hugging Face 热门模型", "news/the-verge": "The Verge"}
     for row in db.execute("""
