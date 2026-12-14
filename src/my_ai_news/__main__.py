@@ -236,7 +236,7 @@ def main() -> int:
     search_mode.add_argument("--on", type=date.fromisoformat, metavar="YYYY-MM-DD",
                              help="只读查看指定 UTC 观察日的已有搜索快照")
     gather = commands.add_parser("gather", help="统一采集多个渠道，分开保存原始出处，不出报")
-    channels = ("official", "github", "wechat", "hn", "papers")
+    channels = ("official", "github", "wechat", "hn", "v2ex", "papers")
     gather.add_argument("--channel", action="append", choices=channels,
                         help="只采指定渠道，可重复，默认采全部已接入渠道")
     gather.add_argument("--source", action="append", help="限制官网采集到指定来源 ID，可重复")

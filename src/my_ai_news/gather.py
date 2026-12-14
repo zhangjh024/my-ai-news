@@ -138,6 +138,15 @@ def _hn(client, day):
     return Batch(items, f"UTC 发帖日 {day}，读取时至少 50 分，未访问主帖外链")
 
 
+def _v2ex(client):
+    topics = discussions.latest_topics(client)
+    items = [Signal(str(t.id), t.title, t.url, t.created.isoformat(), via=t.url,
+                    metrics=dict(comments=t.replies, node=t.node,
+                                 references=[r for r in t.references if not is_changelog("", r["url"])]))
+             for t in topics]
+    return Batch(items, "仅最新主题窗口，可能漏收。只记录主帖里的 GitHub 链接，不打开外链")
+
+
 def _record(db, feed, observed, batch):
     accepted, seen = [], set()
     for item in batch.items:
@@ -222,6 +231,8 @@ def gather(args, sources, channels):
             days = [args.hn_date] if args.hn_date else [today - timedelta(days=n) for n in (1, 2)]
             for day in days:
                 ok &= collect_feed(db, "hn", lambda: _hn(client, day))
+        if "v2ex" in channels:
+            ok &= collect_feed(db, "v2ex", lambda: _v2ex(client))
         if "papers" in channels:
             ok &= collect_feed(db, "papers", lambda: _papers(db, client))
     return int(not ok)

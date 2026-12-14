@@ -153,6 +153,33 @@ class GatherTest(TestCase):
         self.assertEqual(self.call("--channel", "hn", "--hn-date", "2999-01-01")[0], 1)
         self.assertEqual(self.call("--channel", "papers", "--hn-date", str(first))[0], 1)
 
+    def test_public_v2ex_topics_preserve_only_explicit_repository_links_and_post_time(self):
+        thread = "https://www.v2ex.com/t/8"
+        repo = "https://github.com/Team/Demo"
+        body = "".join(f'<a href="{url}">link</a>' for url in (
+            repo, repo, repo + "/issues/9", repo + "/blob/main/CHANGELOG.md", "https://other.org"))
+        post = dict(id=8, title="AI Agent", url=thread, created=1769904000, last_touched=1,
+                    replies=0, deleted=0, node=dict(name="share"), content_rendered=body,
+                    member=dict(username="private_user"))
+        inputs = [[post], [dict(post, replies=5)], [], [post, post], [dict(post, deleted=1)],
+                  [dict(post, url="https://example.org/t/8")], [dict(post, replies=True)],
+                  [post, dict(post, id=9, url=thread[:-1] + "9", created=post["created"] + 1)]]
+        self.client.get.side_effect = [json.dumps(x).encode() for x in inputs]
+        args = ("--channel", "v2ex")
+        self.assertIn("首次入库 1", self.call(*args)[1])
+        self.assertIn("首次入库 0", self.call(*args)[1])
+        for _ in inputs[2:]:
+            self.assertEqual(self.call(*args)[0], 1)
+        self.assertTrue(all(c.args == ("https://www.v2ex.com/api/topics/latest.json",)
+                            for c in self.client.get.call_args_list))
+        with read_database(self.directory) as db:
+            row, = db.execute("SELECT * FROM channel_entries")
+            self.assertNotIn("private_user", row["item"])
+            item = json.loads(row["item"])
+            self.assertEqual(item["published"], "2026-02-01T00:00:00+00:00")
+            self.assertEqual(item["metrics"]["comments"], 5)
+            self.assertEqual([r["kind"] for r in item["metrics"]["references"]], ["项目", "issue"])
+
     def test_invalid_batch_not_partially_recorded_and_changelogs_not_selected(self):
         self.client.get.return_value = page(paper())
         self.call("--channel", "papers")

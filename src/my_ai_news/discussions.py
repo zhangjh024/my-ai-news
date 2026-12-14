@@ -122,6 +122,52 @@ def _collect_link(groups: dict, address: str, location: str, *, context: bool = 
             locations.append(location)
 
 
+@dataclass(frozen=True)
+class Topic:
+    id: int
+    title: str
+    url: str
+    created: datetime
+    replies: int
+    node: str
+    references: list[dict[str, str]]
+
+
+def latest_topics(client: Client) -> list[Topic]:
+    """One anonymous V2EX snapshot. Never follow links or save user profiles."""
+    from lxml import etree, html
+
+    raw = client.get("https://www.v2ex.com/api/topics/latest.json")
+    try:
+        rows = json.loads(raw)
+        if not isinstance(rows, list) or not rows:
+            raise CollectionError("V2EX 最新主题为空或格式不符")
+        topics = []
+        seen = set()
+        for row in rows:
+            tid, url, stamp = row["id"], row["url"], row["created"]
+            title, node, replies = clean(row["title"]), clean(row["node"]["name"]), row["replies"]
+            if (type(tid) is not int or tid < 1 or tid in seen or url != f"https://www.v2ex.com/t/{tid}"
+                    or type(stamp) is not int or stamp < 1 or type(replies) is not int or replies < 0
+                    or not title or not node or row["deleted"] != 0):
+                raise CollectionError("V2EX 的主题编号、地址、标题或计数异常")
+            seen.add(tid)
+            created = datetime.fromtimestamp(stamp, timezone.utc)
+            if topics and created > topics[-1].created:
+                raise CollectionError("V2EX 未按发帖时间排序")
+            body = html.fragment_fromstring(row["content_rendered"], create_parent=True)
+            groups = {}
+            for link in body.xpath(".//a/@href"):
+                _collect_link(groups, link, "主帖正文")
+            references = [dict(repo=repo, kind=kind, url=link)
+                          for repo, links in groups.items() for kind, link in links]
+            topics.append(Topic(tid, title, url, created, replies, node, references))
+        return topics
+    except (AttributeError, ValueError, KeyError, TypeError, OverflowError, OSError,
+            RecursionError, etree.LxmlError) as exc:
+        raise CollectionError("没能核实 V2EX 最新主题") from exc
+
+
 def _render_links(lines: list[str], groups: dict) -> str:
     for repo, targets in groups.items():
         lines.extend(["", f"## `{repo}`", ""])
