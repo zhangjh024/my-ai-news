@@ -1,7 +1,9 @@
 """Explainable first-pass triage of events. Never treat popularity as verification."""
 
+from collections import defaultdict
 from dataclasses import dataclass
 import re
+from statistics import median
 import unicodedata
 
 from .events import Event, _launch, _utc_day
@@ -50,7 +52,21 @@ class Choice:
     reason: str
 
 
-def classify(event: Event) -> Choice:
+def assess(events):
+    """Use all observed papers in an edition, independent of query filters."""
+    votes = defaultdict(list)
+    for event in events:
+        for ref in event.sources:
+            if ref.feed == "papers":
+                metrics = ref.item.metrics
+                votes[metrics["listed"]].append(metrics["votes"])
+    peers = {day: (len(values), median(values)) for day, values in votes.items()}
+    for event in events:
+        day = event.primary.item.metrics.get("listed")
+        yield classify(event, edition=peers.get(day))
+
+
+def classify(event: Event, *, edition=None) -> Choice:
     ref = event.primary
     item = ref.item
     channel = ref.channel
@@ -81,9 +97,18 @@ def classify(event: Event) -> Choice:
             return choice("keep", "论文与新仓库相互指向，未验证代码")
         if "hn" in channels:
             return choice("priority", "上榜论文另有社区讨论直接引用同一论文编号")
-        if item.metrics["repo"] and item.metrics["votes"] > 0:
-            return choice("keep", "上榜论文有投票和仓库链接，未确认是否含复现代码")
-        return choice("review", "只有论文榜记录，缺少投票或仓库线索")
+        votes, repo = item.metrics["votes"], item.metrics["repo"]
+        if not repo or not votes:
+            return choice("review", "只有论文榜记录，缺少投票或仓库线索")
+        if not edition or edition[0] < 2:
+            return choice("keep", "上榜论文有投票和仓库链接，同期样本不足以比较")
+        size, midpoint = edition
+        comparison = f"论文获 {votes} 票，同期样本 {size} 篇，中位数 {midpoint:g}"
+        if votes < midpoint:
+            return choice("review", comparison + "，有仓库线索但关注度低于同期中位数")
+        if re.search(r"/awesome[-_.]", repo, re.I):
+            return choice("keep", comparison + "，仓库名提示可能为资料合集，未确认复现代码")
+        return choice("keep", comparison + "，有仓库链接，未确认是否含复现代码")
     if channel == "hf-blog" and not item.metrics["all_hf"]:
         return choice("review", "作者标记不全或含外部署名，不能认作平台发布")
     if channel == "github":

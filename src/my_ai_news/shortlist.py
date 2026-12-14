@@ -6,7 +6,7 @@ import json
 import re
 
 from .events import _utc_day, channel_for, from_archive
-from .priority import LEVELS, classify
+from .priority import LEVELS, assess
 
 
 def _basis(ref):
@@ -111,13 +111,14 @@ def select(db, sources, today, *, since=None, level="selected", cross_platform=F
     if limit is not None and limit < 1:
         raise ValueError("--limit 必须为正整数")
     choices = []
-    for event in from_archive(db, sources):
+    for choice in assess(from_archive(db, sources)):
+        event = choice.event
         if not _in_window(event.primary, start.isoformat(), today.isoformat()):
             continue
         platforms = {r.channel for r in event.sources}
         if (cross_platform and len(platforms) < 2) or (channels and platforms.isdisjoint(channels)):
             continue
-        choices.append(classify(event))
+        choices.append(choice)
     counts = Counter(c.level for c in choices)
     allowed = {"selected": {"priority", "keep"}, "all": set(LEVELS)}.get(level, {level})
     hits = sorted((c for c in choices if c.level in allowed), key=_rank)

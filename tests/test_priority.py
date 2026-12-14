@@ -2,7 +2,7 @@ from dataclasses import replace
 from unittest import TestCase
 
 from my_ai_news.events import Event
-from my_ai_news.priority import classify
+from my_ai_news.priority import assess, classify
 from test_events import ref
 
 
@@ -73,3 +73,19 @@ class TestPriority(TestCase):
         self.assertEqual(decision("papers", "Tools", votes=0, repo="org/repo"), "review")
         self.assertEqual(decision("papers", "Tools", votes=1, repo="org/repo"), "keep")
         self.assertEqual(decision("papers", "Tools", votes=0, repo="", support=("hn",)), "priority")
+
+    def test_papers_use_only_their_edition_and_keep_ties_and_cross_platform_evidence(self):
+        def paper(pid, votes, repo="lab/tool", day="2026-02-03", discussion=False):
+            primary = ref("papers", "https://huggingface.co/papers/" + pid, votes=votes, listed=day, repo=repo)
+            sources = [primary, replace(primary, feed="hn")] if discussion else [primary]
+            return Event(("paper", pid), sources)
+
+        events = [paper("1", 1), paper("2", 7), paper("3", 7), paper("4", 21, "lab/awesome-studies"),
+                  paper("5", 99, ""), paper("6", 0, discussion=True),
+                  paper("7", 1, day="2026-02-04"), paper("8", 2, day="2026-02-04")]
+        choices = list(assess(events))
+        self.assertEqual([c.level for c in choices],
+                         ["review", "keep", "keep", "keep", "review", "priority", "review", "keep"])
+        self.assertIn("同期样本 6 篇，中位数 7", choices[1].reason)
+        self.assertIn("资料合集", choices[3].reason)
+        self.assertIn("同期样本 2 篇，中位数 1.5", choices[-1].reason)
