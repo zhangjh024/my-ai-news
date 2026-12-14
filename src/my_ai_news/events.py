@@ -115,12 +115,19 @@ def _paper_id(link):
     return match[1] if match else None
 
 
-def _identity(ref, repo_ids):
+def _identity(ref, repo_ids, ranked):
     item = ref.item
     if ref.feed == "terminal-bench":
         return ("benchmark", item.uid)
     if ref.feed == "models":
         return ("model", item.metrics["group"])
+    if ref.feed == "skills":
+        name = item.metrics["origin"].casefold()
+        # Require both a visible skill card naming the exact repository and
+        # an unambiguous same-day GitHub ID. A site or skill name alone is not a repo.
+        ids = repo_ids.get(name, set())
+        if "/" in name and len(ids) == 1 and (name, ref.day) in ranked:
+            return ("repo-id", str(next(iter(ids))))
     if ref.channel == "wechat":
         return ("wechat", item.uid)
     link = canonical(ref.original or item.url)
@@ -155,14 +162,18 @@ def _order(ref):
 def group(records, repo_ids=None):
     records = list(records)
     ids = defaultdict(set)
+    ranked = set()
     for name, rid in repo_ids or ():
         ids[name.casefold()].add(rid)
     for ref in records:
         if ref.channel == "github" and (rid := ref.item.metrics.get("repo_id")):
-            ids[ref.item.metrics["repo"].casefold()].add(rid)
+            name = ref.item.metrics["repo"].casefold()
+            ids[name].add(rid)
+            if ref.item.metrics.get("observed"):
+                ranked.add((name, ref.day))
     groups = defaultdict(list)
     for ref in records:
-        groups[_identity(ref, ids)].append(ref)
+        groups[_identity(ref, ids, ranked)].append(ref)
     return [Event(key, sorted(items, key=_order)) for key, items in groups.items()]
 
 

@@ -64,6 +64,24 @@ class TestEventIdentity(TestCase):
         self.assertEqual(events[0].primary.day, "2026-02-02")
         self.assertEqual(events[0].primary.item.published, "2026-01-02")
 
+    def test_skills_need_visible_repository_full_name_and_same_day_unambiguous_id(self):
+        def repo(stamp, rid=1):
+            return ref("trending", "https://github.com/Owner/Tools", repo="Owner/Tools",
+                       observed=stamp, repo_id=rid)
+
+        def skill(origin, name="build"):
+            return ref("skills", f"https://www.skills.sh/{origin}/{name}", title=name, origin=origin)
+
+        items = [skill("owner/tools"), skill("owner/tools", "test"),
+                 skill("team/tools"), skill("tools.dev")]
+        groups = group([*items, repo(NOW)])
+        self.assertEqual(len(groups), 3)
+        self.assertEqual(groups[0].primary.feed, "trending")
+        self.assertEqual([i.item.title for i in groups[0].sources[1:]], ["build", "test"])
+        self.assertEqual(len(group([*items, repo("2026-02-02T23:59:59Z")])), 5)
+        self.assertEqual(len(group([*items, repo(NOW, None)])), 5)
+        self.assertEqual(len(group([*items, repo(NOW)], [("owner/tools", 2)])), 5)
+
     def test_quantized_groups_use_the_checked_parent_and_keep_originals(self):
         refs = [ref("models", "https://huggingface.co/" + slug, slug, slug, group=key) for slug, key in
                 [("org/q", "lab/base"), ("lab/base", "lab/base"), ("org/adapter", "org/adapter")]]
