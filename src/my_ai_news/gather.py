@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import sys
 
-from . import discussions, github_search, hf_blog, papers, trending, wechat
+from . import discussions, github_search, hf_blog, papers, skills, trending, wechat
 from .catalog import is_changelog
 from .http import CollectionError, Restricted
 from .items import canonical, clean
@@ -155,6 +155,19 @@ def _hf_blog(client):
     return Batch(items, f"{marked} 篇作者均有 HF 标记，不能由此认定机构正式发稿")
 
 
+def _skills(client):
+    listings, shown, through = skills.listing(client)
+    items = []
+    for rank, url in shown.items():
+        row = listings[rank - 1]
+        source = row["source"]
+        uid = source.casefold() + "/" + row["skillId"]
+        items.append(Signal(uid, row["name"], url, via=skills.URL,
+                            metrics=dict(rank=rank, origin=source, installs=row["installs"])))
+    return Batch(items, f"仅取有详情链接的卡片，折叠 {through - len(shown)} 项、"
+                        f"仅页面数据 {len(listings) - through} 项未收。安装统计窗口待核实")
+
+
 def _record(db, feed, observed, batch):
     accepted, seen = [], set()
     for item in batch.items:
@@ -245,4 +258,6 @@ def gather(args, sources, channels):
             ok &= collect_feed(db, "papers", lambda: _papers(db, client))
         if "hf-blog" in channels:
             ok &= collect_feed(db, "hf-blog", lambda: _hf_blog(client))
+        if "skills" in channels:
+            ok &= collect_feed(db, "skills", lambda: _skills(client))
     return int(not ok)

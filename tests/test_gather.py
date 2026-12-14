@@ -209,3 +209,18 @@ class GatherTest(TestCase):
             posts = [json.loads(r[0]) for r in db.execute("SELECT item FROM channel_entries ORDER BY rowid")]
             self.assertEqual([i["title"] for i in posts], ["all", "mixed", "unknown", "outside"])
             self.assertEqual([i["metrics"]["all_hf"] for i in posts], [True, False, False, False])
+
+    def test_only_linked_skills_with_distinct_origins_are_saved(self):
+        from test_skills import listing, URL
+
+        self.client.get.return_value = listing()
+        code, out, _ = self.call("--channel", "skills")
+        self.assertEqual(code, 0)
+        self.assertIn("折叠 1 项", out)
+        self.client.get.assert_called_once_with(URL)
+        with read_database(self.directory) as db:
+            items = [json.loads(r[0]) for r in db.execute("SELECT item FROM channel_entries ORDER BY rowid")]
+            self.assertEqual([i["uid"] for i in items], ["owner/tools/agent", "site.example/agent"])
+            self.assertEqual([i["title"] for i in items], ["agent", "agent"])
+            self.assertEqual([i["metrics"]["rank"] for i in items], [1, 3])
+            self.assertFalse(any(i["published"] for i in items))

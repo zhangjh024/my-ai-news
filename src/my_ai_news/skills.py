@@ -11,7 +11,7 @@ from .http import Client, CollectionError
 from .readers import next_data, text
 from .report import _safe
 
-_URL = "https://www.skills.sh/trending"
+URL = "https://www.skills.sh/trending"
 
 
 def _validate(items):
@@ -76,32 +76,36 @@ def _cards(page, items):
                 or href != prefix + item["source"] + "/" + item["skillId"]
                 or not _agrees(text(link[-1]), item["installs"])):
             raise CollectionError(f"技能榜第 {offset} 名与页面列表不一致")
-        shown[offset] = urljoin(_URL, href)
+        shown[offset] = urljoin(URL, href)
     if len(shown) != len(anchors):
         raise CollectionError("技能榜有未经核对的卡片")
     return shown, offset
 
 
-def check(client: Client, name: str | None = None) -> str:
-    if name is not None and not name.strip():
-        raise CollectionError("请指定要核对的技能名称")
-    data = client.get(_URL)
-    observed = datetime.now(timezone.utc).isoformat(timespec="seconds")
+def listing(client: Client) -> tuple[list[dict], dict[int, str], int]:
+    data = client.get(URL)
     try:
         page = html.fromstring(data.decode("utf-8"))
-        if page.xpath('//link[@rel="canonical"]/@href') != [_URL]:
+        if page.xpath('//link[@rel="canonical"]/@href') != [URL]:
             raise CollectionError("没有读到 skills.sh Trending 榜单")
         items, = next_data(page, "initialSkills")
         if not isinstance(items, list) or not items:
             raise CollectionError("技能榜未返回条目")
         _validate(items)
         shown, through = _cards(page, items)
-    except (etree.LxmlError, ValueError, KeyError, TypeError, IndexError) as exc:
+        return items, shown, through
+    except (etree.LxmlError, ValueError, KeyError, TypeError, IndexError, RecursionError) as exc:
         raise CollectionError("技能榜结构变化，无法核实条目和名次") from exc
 
+
+def check(client: Client, name: str | None = None) -> str:
+    if name is not None and not name.strip():
+        raise CollectionError("请指定要核对的技能名称")
+    items, shown, through = listing(client)
+    observed = datetime.now(timezone.utc).isoformat(timespec="seconds")
     names = Counter(i["name"].casefold() for i in items)
     lines = ["# skills.sh Trending 核对", "",
-             f"[公开榜单]({_URL}) · {observed}", "",
+             f"[公开榜单]({URL}) · {observed}", "",
              f"页面所带列表共 {len(items)} 项。初始网页显示 {len(shown)} 项，折叠 {through - len(shown)} 项，"
              f"其余 {len(items) - through} 项只在列表中读到。{sum(n > 1 for n in names.values())} 个名称重复。",
              "", "名次按本次列表顺序，折叠项只核对了来源与数量。统计窗口、安装量真实性及包的归属仍需核实。", "",
