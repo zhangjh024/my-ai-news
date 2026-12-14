@@ -35,6 +35,8 @@ def _match(event):
         return "单条"
     kind = event.key[0]
     if kind == "release":
+        if any(s.channel == "news" for s in event.sources):
+            return "同一发布，媒体与官网的发布方、产品和发布时间一致"
         return "同日同产品同发布阶段，独立报道"
     if kind == "url" and any(r.original for r in event.sources):
         return "已核实跳转和原文"

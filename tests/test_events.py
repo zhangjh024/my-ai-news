@@ -175,6 +175,33 @@ class TestReleaseMatching(TestCase):
             other = ref("wechat/news", "https://example.org/other", "Lab-3.1 Nova发布", published=day)
             self.assertEqual(len(self.releases(source, other)), 2)
 
+    def test_media_requires_attribution_product_full_instant_and_release_action(self):
+        from dataclasses import replace
+
+        source = ref("official/lab", "https://example.org/post", "Introducing Lab‑3.1 Nova",
+                     publisher="Lab", published="2026-02-03T00:15:00Z")
+        article = ref("news/site", "https://example.org/story",
+                      "Lab says Lab-3.1 Nova now natively understands sound and video",
+                      published="2026-02-02T19:15:00-05:00", kind="post")
+        launch, = self.releases(source, article)
+        self.assertEqual(launch.key, ("release", "lab-3.1 nova", "launch", "2026-02-03"))
+        self.assertEqual(launch.sources, [source, article])
+        for updates in (dict(published="2026-02-03T00:15:01Z"), dict(published="2026-02-03"),
+                        dict(published="2026-02-03T00:15:00"), dict(metrics=dict(kind="quickPost")),
+                        dict(title="Rival launches Lab-3.1 Nova"), dict(title="Lab launches Lab-3.1 Nova Mini"),
+                        dict(title="Lab launches Lab-3.1 Nova with new pricing"),
+                        dict(title="Lab announces Lab-3.1 Nova with preview access"),
+                        dict(title="Lab says Lab-3.1 Nova now costs less"), dict(title="Lab-3.1 Nova review")):
+            with self.subTest(updates=updates):
+                other = replace(article, item=replace(article.item, **updates))
+                self.assertEqual(len(self.releases(source, other)), 2)
+        duplicate = replace(source, item=replace(source.item, url="https://example.org/second"))
+        self.assertEqual(len(self.releases(source, duplicate, article)), 3)
+        later = replace(duplicate, item=replace(duplicate.item, published="2026-02-03T12:00:00Z"))
+        self.assertEqual(len(self.releases(source, later, article)), 3)
+        second = replace(article, item=replace(article.item, url="https://example.org/another"))
+        self.assertEqual(len(self.releases(source, article, second)), 3)
+
     def test_preserve_different_phases_and_keep_other_products_in_original_titles(self):
         rows = [ref("wechat/A", "https://example.org/a", "Lab4-Max 预览版首发上线"),
                 ref("wechat/B", "https://example.org/b", "Lab4-Max 预览版上线，Tool 1.0 Preview 发布"),

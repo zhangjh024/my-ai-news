@@ -88,7 +88,8 @@ def observations(db, sources):
         record = json.loads(row["item"])
         item = Signal(row["key"], record["title"], source.reader_url(record["url"]),
                       record["published"], _lead(record), via=source.url,
-                      metrics={"tags": record["tags"], "review": bool(record.get("review") or source.review_only)})
+                      metrics={"tags": record["tags"], "publisher": source.company,
+                               "review": bool(record.get("review") or source.review_only)})
         proof = verified.get(row["link"])
         yield Evidence("official/" + source.id, source.label, item, row["first_seen"], row["last_seen"],
                        proof["url"] if proof else "", proof["title"] if proof else "")
@@ -306,6 +307,54 @@ def _same_release(events):
     return len(leads[0]) >= 40 and leads[0].endswith(".") and leads[1].startswith(leads[0])
 
 
+def _instant(value):
+    if not _published_day(value) or not re.search(r"T\d\d:\d\d:\d\d", value):
+        return None
+    stamp = datetime.fromisoformat(value)
+    return stamp.astimezone(timezone.utc) if stamp.tzinfo else None
+
+
+def _attach_media(events):
+    """Match an attributed release at the same instant, never a follow-up."""
+    launches = defaultdict(list)
+    days = defaultdict(list)
+    for event in events:
+        ref = event.primary
+        if ref.channel != "official" or not (launch := _launch(ref)) or launch[1] != "launch":
+            continue
+        publisher = ref.item.metrics.get("publisher")
+        if publisher and (stamp := _instant(ref.item.published)):
+            launches[stamp].append((event, publisher.casefold(), launch[0]))
+            days[(*launch, ref.day)].append(event.key)
+    matches = defaultdict(list)
+    for event in events:
+        ref = event.primary
+        if ref.channel != "news" or ref.item.metrics.get("kind") != "post":
+            continue
+        title = unicodedata.normalize("NFKC", ref.item.title).translate(_DASHES).casefold()
+        if _NON_LAUNCH.search(title) or re.search(r"\b(?:price|cost|test|comparison|preview|beta|leak)\b", title):
+            continue
+        found = []
+        for original, publisher, product in launches.get(_instant(ref.item.published), ()):
+            company, name = re.escape(publisher), re.escape(product)
+            if re.match(rf"^{company} (?:announces|launches|releases|introduces) {name}(?:$|[,:]| with )"
+                        rf"|^{company} says {name} now (?:natively )?(?:can|supports|understands|offers)\b", title):
+                found.append(original.key)
+        if len(found) == 1:
+            matches[found[0]].append(event)
+    combined, used = [], set()
+    for original in events:
+        articles = matches.get(original.key, [])
+        if not articles:
+            continue
+        identity = (*_launch(original.primary), original.primary.day)
+        if len(days[identity]) == 1 and _same_release([original, *articles]):
+            refs = [r for e in (original, *articles) for r in e.sources]
+            combined.append(Event(("release", *identity), sorted(refs, key=_order)))
+            used.update(e.key for e in (original, *articles))
+    return [e for e in events if e.key not in used] + combined
+
+
 def combine_releases(events):
     """A release can have several original URLs. A common topic is insufficient."""
     candidates = defaultdict(list)
@@ -334,7 +383,7 @@ def combine_releases(events):
         if event.key not in used and ref.channel == "wechat" and (launch := _launch(ref)):
             candidates[(*launch, ref.item.published[:10])].append(event)
     merge(local=True)
-    return [e for e in events if e.key not in used] + combined
+    return _attach_media([e for e in events if e.key not in used] + combined)
 
 
 def from_archive(db, sources):
