@@ -309,6 +309,41 @@ class TestDigest(TestCase):
         self.assertNotIn("首次接入预览", text)
         self.assertIn("Lab · News · Lab · Blog", text)
 
+    def test_classification_only_revisions_show_the_original_labels(self):
+        page = feed("item", "other").replace(
+            b"</item>", b"<category>[Old]</category><category>Product</category>"
+            b"<description>Excerpt</description></item>", 1)
+        run(self.db, page)
+        save(self.db, self.sources, self.path, TODAY)
+        run(self.db, page.replace(b"[Old]", b"Intermediate"))
+        run(self.db, page.replace(b"[Old]", b"New"))
+        before = self.db.total_changes
+        text = render(self.db, self.sources, TOMORROW)
+        self.assertEqual(self.db.total_changes, before)
+        self.assertIn("修订 **1**", text)
+        self.assertIn("New · Product", text)
+        self.assertIn("修订中有 **1** 条只观察到分类变化", text)
+        self.assertIn(r"采集到的字段中，只有分类变化。原分类为「\[Old\]、Product」", text)
+        self.assertNotIn("Intermediate", text)
+        self.assertEqual(text.count("Excerpt"), 1)
+        run(self.db, page.replace(b"[Old]", b"New").replace(b"Excerpt", b"Revised"))
+        mixed = render(self.db, self.sources, TOMORROW)
+        self.assertNotIn("只有分类变化", mixed)
+        self.assertNotIn("只观察到分类变化", mixed)
+        self.assertIn("Revised", mixed)
+        run(self.db, page)
+        reverted = render(self.db, self.sources, TOMORROW)
+        self.assertNotIn("只有分类变化", reverted)
+        self.assertIn("已恢复", reverted)
+
+    def test_added_classification_is_not_an_article_rewrite(self):
+        run(self.db, feed("item"))
+        save(self.db, self.sources, self.path, TODAY)
+        run(self.db, feed("item").replace(b"</item>", b"<category>AI</category></item>"))
+        text = render(self.db, self.sources, TOMORROW)
+        self.assertIn("只有分类变化。此前未标分类", text)
+        self.assertIn("修订 **1**", text)
+
     def test_same_original_keeps_categories_and_a_single_unambiguous_lead(self):
         from my_ai_news.report import published_on
 

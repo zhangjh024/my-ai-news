@@ -143,6 +143,11 @@ def _lead(item):
     return item.get("article_lead", "")
 
 
+def _only_tags(item, previous):
+    return (previous is not None and set(previous["tags"]) != set(item["tags"])
+            and dict(previous, tags=item["tags"]) == item)
+
+
 def _story(item: dict, labels: list[str], source: Source | None, previous: dict | None = None) -> list[str]:
     url = source.reader_url(item["url"]) if source else item["url"]
     link = quote(url, safe=":/#?&=%+,;@~-._")
@@ -155,6 +160,10 @@ def _story(item: dict, labels: list[str], source: Source | None, previous: dict 
         lines.append("  - 本期曾有改动，采集到的内容已恢复到本期首次修订前的版本。")
     elif previous and previous["title"] != item["title"]:
         lines.append(f"  - 原标题为「{_safe(previous['title'])}」")
+    elif _only_tags(item, previous):
+        old = _safe("、".join(previous["tags"]))
+        prior = f"原分类为「{old}」" if old else "此前未标分类"
+        lines.append(f"  - 采集到的字段中，只有分类变化。{prior}。")
     if (previous and previous.get("reference_hash") and item.get("reference_hash")
             and previous["reference_hash"] != item["reference_hash"]):
         lines.append("  - 页面中的引用链接有变化，链接指向的文件内容未核对。")
@@ -463,9 +472,11 @@ def render(db: sqlite3.Connection, sources: list[Source], now: datetime, *,
     day = (edition or now.date()).isoformat()
     since = f"自上次出报（{last['written']}）以来" if last else "自开始采集以来"
     in_progress = f"尚未完成 {len(running)} 个，" if running else ""
+    retagged = sum(_only_tags(item, old) for _, item, _, old in groups["revised"])
+    detail = f"修订中有 **{retagged}** 条只观察到分类变化。" if retagged else ""
     lines = [f"# AI 官网日报 · {day}", "",
              f"{since}，新增 **{len(groups['new'])}** 条，修订 **{len(groups['revised'])}** 条，"
-             f"待核对 **{len(groups['review'])}** 条。", "",
+             f"待核对 **{len(groups['review'])}** 条。{detail}", "",
              f"已检查 {checked} / {len(sources)} 个来源，失败 {len(failures)} 个，"
              f"{in_progress}本期未查 {len(missed)} 个，尚未接入 {len(pending)} 个。"]
     if not checked and any(r["status"] == "partial" for r in failures):
