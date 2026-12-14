@@ -19,6 +19,17 @@ def _basis(ref):
     return "发表" if _utc_day(ref.item.published) else "首次发现"
 
 
+def _in_window(ref, start, end):
+    if not start <= ref.day <= end:
+        return False
+    # First observation can date a discovery, but cannot make an article
+    # from a known earlier month current. Do not invent a publication day.
+    month = ref.item.published
+    if _basis(ref) == "首次发现" and re.fullmatch(r"\d{4}-(?:0[1-9]|1[0-2])", month):
+        return start[:7] <= month <= end[:7]
+    return True
+
+
 def _match(event):
     if len(event.sources) == 1:
         return "单条"
@@ -38,8 +49,10 @@ def _rank(choice):
     metrics = ref.item.metrics
     measure = {"hn": "points", "v2ex": "comments", "papers": "votes"}.get(ref.feed)
     rank = -metrics[measure] if measure else metrics.get("rank", 0)
+    background = choice.level == "review" and (
+        _basis(ref) == "首次发现" or ref.channel in ("skills", "terminal-bench", "models"))
     return (tuple(LEVELS).index(choice.level), -len({s.channel for s in choice.event.sources}),
-            -date.fromisoformat(ref.day).toordinal(), ref.feed, rank, choice.event.key)
+            background, -date.fromisoformat(ref.day).toordinal(), ref.feed, rank, choice.event.key)
 
 
 def _evidence(ref):
@@ -65,7 +78,7 @@ def select(db, sources, today, *, since=None, level="selected", cross_platform=F
         raise ValueError("--limit 必须为正整数")
     choices = []
     for event in from_archive(db, sources):
-        if not start.isoformat() <= event.primary.day <= today.isoformat():
+        if not _in_window(event.primary, start.isoformat(), today.isoformat()):
             continue
         platforms = {r.channel for r in event.sources}
         if (cross_platform and len(platforms) < 2) or (channels and platforms.isdisjoint(channels)):

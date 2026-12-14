@@ -74,6 +74,32 @@ class TestShortlist(TestCase):
         self.assertEqual((item["date_basis"], item["day"]), ("上榜", "2026-02-03"))
         self.assertEqual(item["sources"][0]["published"], "2025-12-31")
 
+    def test_discovery_cannot_override_an_explicit_month_outside_the_window(self):
+        for stamp, visible in (("2025-12", False), ("2026-01", True), ("2026-02", True),
+                               ("2026-03", False), ("", True)):
+            with self.subTest(stamp=stamp), database(self.root) as db:
+                db.execute("UPDATE entries SET item=json_set(item, '$.published', ?) WHERE link=?",
+                           (stamp, ORIGINAL))
+                db.commit()
+                result = self.query(cross_platform=True, level="all")
+                self.assertEqual(result["events"], int(visible))
+                if visible:
+                    row, = result["items"]
+                    self.assertEqual((row["level"], row["date_basis"]), ("review", "首次发现"))
+                    self.assertEqual(row["sources"][0]["published"], stamp)
+                if stamp == "2025-12":
+                    restored = self.query(since=date(2025, 12, 31), cross_platform=True, level="all")
+                    self.assertEqual(restored["events"], 1)
+
+    def test_dated_discussions_precede_single_board_snapshots_in_review(self):
+        with database(self.root) as db:
+            _record(db, "skills", NOW, Batch([
+                Signal("a", "New skill", "https://skills.sh/a", metrics=dict(rank=1, origin="lab/repo"))]))
+            _record(db, "wechat/News", "2026-02-01", Batch([
+                Signal("b", "AI 讨论", "https://example.org/story", "2026-01-30")]))
+        rows = self.query(level="review")["items"]
+        self.assertEqual([s["title"] for s in rows], ["Ask HN: Claude?", "AI 讨论", "New skill"])
+
     def test_cli_never_fetches_or_changes_the_archive(self):
         data = self.root / "news.sqlite3"
         before = data.read_bytes()
