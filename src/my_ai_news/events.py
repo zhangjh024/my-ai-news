@@ -51,6 +51,8 @@ class Evidence:
         if self.feed == "papers":
             return self.item.metrics["listed"]
         if self.channel == "github":
+            if self.item.metrics.get("homepage"):
+                return _utc_day(self.first_seen)
             return _utc_day(self.item.metrics["observed"])
         if self.feed in ("skills", "terminal-bench", "models"):
             return _utc_day(self.observed)
@@ -104,7 +106,7 @@ def observations(db, sources):
               "hf-blog": "Hugging Face 博客", "terminal-bench": "Terminal-Bench",
               "skills": "skills.sh", "models": "Hugging Face 热门模型"}
     for row in db.execute("""
-        SELECT e.feed, e.item, f.observed AS first_seen, l.observed
+        SELECT e.feed, e.item, f.observed AS first_seen, l.observed, e.last_run
         FROM channel_entries e JOIN channel_runs f ON e.first_run=f.id
         JOIN channel_runs l ON e.last_run=l.id ORDER BY e.rowid
     """):
@@ -114,6 +116,9 @@ def observations(db, sources):
         feed = row["feed"]
         if feed.startswith("github/"):
             labels[feed] = "GitHub 项目页"
+            latest = db.execute("SELECT max(id) FROM channel_runs WHERE feed=?", (feed,)).fetchone()[0]
+            if row["last_run"] != latest:
+                item.metrics["review"] = True
         if feed == "papers" and (proof := proofs.get(item.uid)):
             if proof["repo"] == item.metrics["repo"] and paper_id(proof["href"]) == item.uid:
                 item.metrics["repo_check"] = {k: proof[k] for k in ("repo_id", "href", "observed")}
@@ -121,7 +126,28 @@ def observations(db, sources):
         yield Evidence(feed, label, item, row["first_seen"], row["observed"])
 
 
-def _identity(ref, repo_ids, ranked):
+def _introduced_project(ref, checked):
+    item = ref.item
+    links = item.metrics.get("references", ())
+    if (len(links) != 1 or links[0]["kind"] != "项目" or item.metrics.get("node") == "promotions"
+            or not re.search(r"开源|发布|上线|做了|我开发", item.title)
+            or _NON_LAUNCH.search(item.title)
+            or re.search(r"求助|请教|如何|踩坑|吐槽|复盘|推广|送码|抽奖|优惠", item.title)):
+        return None
+    name = links[0]["repo"].casefold()
+    if ((name, ref.day) not in checked
+            or canonical(links[0]["url"]).casefold() != "https://github.com/" + name):
+        return None
+    slug = name.partition("/")[2]
+    if not re.search("[a-z0-9]", slug):
+        return None
+    pattern = r"[-_. ]+".join(re.escape(word) for word in re.split(r"[-_.]+", slug))
+    if re.search(r"(?<![a-z0-9._-])" + pattern + r"(?![a-z0-9._-])", item.title, re.I):
+        return name
+    return None
+
+
+def _identity(ref, repo_ids, ranked, checked):
     item = ref.item
     if ref.feed == "terminal-bench":
         return ("benchmark", item.uid)
@@ -136,6 +162,10 @@ def _identity(ref, repo_ids, ranked):
             return ("repo-id", str(next(iter(ids))))
     if ref.channel == "wechat":
         return ("wechat", item.uid)
+    if ref.feed == "v2ex" and (name := _introduced_project(ref, checked)):
+        ids = repo_ids[name]
+        if len(ids) == 1:
+            return ("repo-id", str(next(iter(ids))))
     link = canonical(ref.original or item.url)
     if pid := paper_id(link):
         return ("paper", pid)
@@ -161,6 +191,7 @@ def _order(ref):
     derivative = ref.feed == "models" and ref.item.metrics["group"] != ref.item.uid
     return (bool(ref.item.metrics.get("review")), order.get(ref.channel, 5),
             ref.feed == "official/openai-community", derivative,
+            ref.channel == "github" and not ref.item.metrics.get("homepage"),
             bool(ref.original and canonical(ref.original) != canonical(ref.item.url)),
             ref.feed, ref.item.uid)
 
@@ -168,18 +199,21 @@ def _order(ref):
 def group(records, repo_ids=None):
     records = list(records)
     ids = defaultdict(set)
-    ranked = set()
+    ranked, checked = set(), set()
     for name, rid in repo_ids or ():
         ids[name.casefold()].add(rid)
     for ref in records:
         if ref.channel == "github" and (rid := ref.item.metrics.get("repo_id")):
             name = ref.item.metrics["repo"].casefold()
             ids[name].add(rid)
-            if ref.item.metrics.get("observed"):
+            if ref.item.metrics.get("homepage"):
+                if not ref.item.metrics.get("review"):
+                    checked.add((name, ref.day))
+            elif ref.item.metrics.get("observed"):
                 ranked.add((name, ref.day))
     groups = defaultdict(list)
     for ref in records:
-        groups[_identity(ref, ids, ranked)].append(ref)
+        groups[_identity(ref, ids, ranked, checked)].append(ref)
     _join_paper_projects(groups, ids)
     return [Event(key, sorted(items, key=_order)) for key, items in groups.items()]
 

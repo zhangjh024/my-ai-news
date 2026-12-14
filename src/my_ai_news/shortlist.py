@@ -40,6 +40,8 @@ def _match(event):
         return "已核实跳转和原文"
     if kind == "paper" and any(s.channel == "github" for s in event.sources):
         return "已核对论文编号与 GitHub README 双向链接"
+    if kind == "repo-id" and any(s.feed == "v2ex" for s in event.sources):
+        return "同日项目介绍，已核对仓库名、原帖链接和项目编号"
     return {"repo": "同一仓库全名", "repo-id": "同一仓库，按编号归组",
             "paper": "同一论文编号", "model": "已核实量化关系",
             "wechat": "同一公众号文章标识"}.get(kind, "相同原文地址")

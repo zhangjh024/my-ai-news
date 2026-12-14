@@ -90,6 +90,32 @@ class TestEventIdentity(TestCase):
         self.assertEqual(len(a.sources), 2)
         self.assertEqual(b.title, "org/adapter")
 
+    def test_community_project_needs_one_direct_link_matching_announcement_and_same_day_check(self):
+        from dataclasses import replace
+
+        url = "https://github.com/Lab/Agent-UI"
+        link = dict(kind="项目", url=url, repo="lab/agent-ui")
+        home = ref("github/lab/agent-ui", url, title="Lab/Agent-UI", repo="Lab/Agent-UI",
+                   repo_id=27, observed=NOW, homepage=True, summary="AI agent tool")
+
+        def post(title="做了个小工具 Agent UI", links=None, **metrics):
+            return ref("v2ex", "https://www.v2ex.com/t/7", title, references=links or [link], **metrics)
+
+        event, = group([post(), home])
+        self.assertEqual(event.primary, home)
+        self.assertEqual(event.key, ("repo-id", "27"))
+        self.assertEqual(event.sources[1].item.url, "https://www.v2ex.com/t/7")
+        for other in (post("Agent UI 开源了吗？"), post("Agent UI 新版发布后实测"), post("开源 Agent UIx"),
+                      post("开源 Another Tool"), post("给开源 Agent UI 提价格建议"), post(node="promotions"),
+                      post(links=[dict(link, kind="issue")]), post(links=[link, link]),
+                      post(links=[dict(link, url=url + "/pull/7")]), post(published="2026-02-02")):
+            self.assertEqual(len(group([home, other])), 2, other)
+        self.assertEqual(len(group([post(), home], [("Lab/Agent-UI", 55)])), 2)
+        for state in (dict(homepage=False), dict(review=True)):
+            metrics = {**home.item.metrics, **state}
+            changed = replace(home, item=replace(home.item, metrics=metrics))
+            self.assertEqual(len(group([post(), changed])), 2)
+
     def test_old_archive_read_only_and_new_channels_do_not_import_retired_entries(self):
         tmp = Path(self.enterContext(TemporaryDirectory()))
         with database(tmp) as db:
