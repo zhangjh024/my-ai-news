@@ -104,7 +104,7 @@ def observations(db, sources):
     labels = {"trending": "GitHub Trending", "github-search": "GitHub 搜索",
               "hn": "Hacker News", "v2ex": "V2EX", "papers": "Hugging Face 每日论文",
               "hf-blog": "Hugging Face 博客", "terminal-bench": "Terminal-Bench",
-              "skills": "skills.sh", "models": "Hugging Face 热门模型"}
+              "skills": "skills.sh", "models": "Hugging Face 热门模型", "news/the-verge": "The Verge"}
     for row in db.execute("""
         SELECT e.feed, e.item, f.observed AS first_seen, l.observed, e.last_run
         FROM channel_entries e JOIN channel_runs f ON e.first_run=f.id
@@ -187,7 +187,7 @@ def _identity(ref, repo_ids, ranked, checked):
 def _order(ref):
     # Prefer the original publisher over a discussion or a ranking. Keep every
     # headline, link and metric on the underlying observations.
-    order = {"official": 0, "hf-blog": 1, "papers": 2, "github": 3, "wechat": 4}
+    order = {"official": 0, "hf-blog": 1, "papers": 2, "github": 3, "wechat": 4, "news": 4}
     derivative = ref.feed == "models" and ref.item.metrics["group"] != ref.item.uid
     return (bool(ref.item.metrics.get("review")), order.get(ref.channel, 5),
             ref.feed == "official/openai-community", derivative,

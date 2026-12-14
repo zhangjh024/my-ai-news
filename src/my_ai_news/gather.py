@@ -6,7 +6,7 @@ import json
 import re
 import sys
 
-from . import discussions, github_search, hf_blog, jike, models, papers, skills, terminal_bench, trending, wechat
+from . import discussions, github_search, hf_blog, jike, media, models, papers, skills, terminal_bench, trending, wechat
 from .catalog import is_changelog
 from .http import CollectionError, Restricted
 from .items import canonical, clean
@@ -223,6 +223,13 @@ def _jike(client, name, url):
     return Batch(items, f"首页 {total} 张卡片，只取文字线索，非连续时间线，可能漏收")
 
 
+def _news(client):
+    articles, total = media.verge(client.get(media.VERGE))
+    items = [Signal(a.uid, a.title, a.url, a.published, via=media.VERGE,
+                    metrics=dict(tags=[a.category], kind=a.kind)) for a in articles]
+    return Batch(items, f"首页主列表 {total} 项，只取公开标题、日期、分类和链接，未读取正文")
+
+
 def _skills(client):
     listings, shown, through = skills.listing(client)
     items = []
@@ -381,6 +388,8 @@ def gather(args, sources, channels):
             ok &= collect_feed(db, "papers/" + pid, lambda: _paper_repo(db, client, pid))
         if "hf-blog" in channels:
             ok &= collect_feed(db, "hf-blog", lambda: _hf_blog(client))
+        if "news" in channels:
+            ok &= collect_feed(db, "news/the-verge", lambda: _news(client))
         if "skills" in channels:
             ok &= collect_feed(db, "skills", lambda: _skills(client))
         if "terminal-bench" in channels:

@@ -84,7 +84,7 @@ def classify(event: Event, *, edition=None) -> Choice:
         return choice("skip", "招聘、促销或交易信息")
     if item.metrics.get("review"):
         return choice("review", "原采集记录待核对，不能据此确认新发布")
-    if channel in ("official", "hf-blog", "wechat") and not _utc_day(item.published):
+    if channel in ("official", "hf-blog", "wechat", "news") and not _utc_day(item.published):
         return choice("review", "只有首次观察时间或不完整日期")
     if channel == "terminal-bench":
         return choice("review", "榜单快照，不能由名次或发布日期判定新上榜")
@@ -131,7 +131,7 @@ def classify(event: Event, *, edition=None) -> Choice:
     # A publisher naming itself in the lead may be discussing an unrelated activity.
     topic = " ".join([title, tags, _PUBLISHER.sub("", item.summary)]) if channel == "official" else context
     ai = _AI.search(topic) or _AI_BENCHMARK.search(topic)
-    if not ai and channel in ("hn", "v2ex", "jike"):
+    if not ai and channel in ("hn", "v2ex", "jike", "news"):
         return choice("skip", "现有标题与说明没有明确 AI 线索")
     if _UNCERTAIN.search(title):
         return choice("review", "标题带有未确认说法，需要一手出处")
@@ -155,6 +155,10 @@ def classify(event: Event, *, edition=None) -> Choice:
         return choice("review", "官网栏目中未能确认具体 AI 动态")
     if channel == "hf-blog":
         return choice("keep", "博客主列表作者均有 HF 标记，机构归属未独立核实")
+    if channel == "news":
+        if item.metrics.get("kind") == "quickPost" or title.endswith(("?", "？")):
+            return choice("review", "仅有媒体快讯或问题式标题，需回查原始出处")
+        return choice("keep", "媒体标题或分类明确涉及 AI，只核对了首页信息")
     if channel == "wechat" and event.key[0] == "release":
         return choice("keep", "多个公众号订阅报道同一发布，正文未核实")
     if not ai:
