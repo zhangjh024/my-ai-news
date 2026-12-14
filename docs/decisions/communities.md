@@ -234,6 +234,14 @@
 - [sfumato-ai/seppia](https://github.com/sfumato-ai/seppia) · [评论 50876205](https://news.ycombinator.com/item?id=50876205)。推理引擎，按项目约定不列为 GitHub 工具候选。
 - 两个候选仓库创建时间都早于最近 7 天。没有在本机已有的日榜、新仓库搜索和论文榜快照中找到这两个完整仓库名。抽样范围有限，没能核实评论得分、项目热度是否真实或是否应该收录。
 
+## 2026-12-13 核对项目分享帖里隔天才出现的仓库链接
+
+- 12 月 14 日 02:29:44 UTC，用单帖命令核对 [Ask HN 十二月项目分享](https://news.ycombinator.com/item?id=50880426)。网页标注 168 分、572 条评论，读到 572 条正文。主帖没有外链。
+- 77 条评论含有指向具体仓库或事件的链接，共 99 个不同地址，按完整仓库名归为 96 组。另有 2 个个人主页，未计入。按网页标注的日期，13 条含链接的评论发在次日，涉及 18 个仓库名，在这页前一天的评论里都没有出现。
+- [12 月 13 日 22:36:44 的评论](https://news.ycombinator.com/item?id=50882338)链接到 [mainplane-ai/mainplane](https://github.com/mainplane-ai/mainplane)。README 介绍在多台自有机器上调度编程 agent。
+- [12 月 14 日 02:10:13 的评论](https://news.ycombinator.com/item?id=50884134)链接到 [orbi-build/orbi](https://github.com/orbi-build/orbi)。README 介绍从 GitHub issue 到实现、测试和审查 PR 的流程。
+- 单独打开这两条回复，核对主帖、时间、原始链接和公开仓库。两条都符合工具范围。其余的仓库没有逐个核实。评论得分和热度真实性没能核实，不能用主帖分数为各个项目计分。
+
 ## 待定
 
 - 讨论里明确写出但不可点击的 GitHub 地址，可忽略，也可按原样单列给人核对。建议先单列，不推测不完整的仓库名，也不将文字引用计入已核实项目数。上面 Google 论坛的 issue 只出现在代码片段里。
