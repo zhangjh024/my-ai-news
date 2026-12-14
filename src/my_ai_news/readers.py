@@ -514,6 +514,40 @@ def listing_date(value: str) -> str:
     return date_text(value)
 
 
+def engineering_archive(source: Source, data: bytes, url: str, previous: str) -> Page:
+    """Read the dated WordPress cards, including categories not shown in the byline."""
+    document = html.fromstring(data.decode("utf-8"))
+    if (document.xpath('//link[@rel="canonical"]/@href') != [url]
+            or previous and document.xpath('//link[@rel="prev"]/@href') != [previous]):
+        raise CollectionError("工程博客归档页地址或上一页不符")
+    items = []
+    for card in document.xpath("//main//article"):
+        links = card.xpath('.//*[@class="entry-title"]//a[@rel="bookmark"][@href]')
+        category = card.xpath('.//a[@class="category"]')
+        classes = card.get("class", "").split()
+        labels = [c.partition("-")[2] for c in classes if c.startswith(("category-", "tag-"))]
+        if (len(links) != 1 or not text(links[0]) or len(category) != 1 or not text(category[0])
+                or not any(c.startswith("category-") for c in classes)):
+            raise CollectionError("工程博客归档卡片缺少原文或分类")
+        href = links[0].get("href")
+        if not re.fullmatch(re.escape(source.url) + r"\d{4}/\d{2}/\d{2}/[^/?#]+/[^/?#]+/?", href):
+            raise CollectionError("工程博客归档的原文地址异常")
+        # The first card can omit its date. Do not infer it from the URL.
+        times = card.xpath(".//time")
+        published = listing_date(text(times[0])) if times else ""
+        if times and (len(times) != 1 or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", published)
+                      or not href.startswith(source.url + published.replace("-", "/") + "/")):
+            raise CollectionError("工程博客归档卡片日期不符")
+        tags = [text(category[0])]
+        tags.extend(tag for tag in (*source.include, *source.exclude) if tag.lower().replace(" ", "-") in labels)
+        tags.extend(label for label in labels if is_changelog("", "", (label,)))
+        items.append(Item(text(links[0]), href, published, tags=tuple(dict.fromkeys(tags))))
+    links = document.xpath('//link[@rel="next"]/@href')
+    if not items or len(links) > 1:
+        raise CollectionError("工程博客归档为空或下一页不唯一")
+    return Page(items, links[0] if links else "")
+
+
 def _cursor_directory(source: Source, document, visible: list[Item], has_more: bool) -> Page:
     # The page embeds the Press carousel alongside the expandable directory.
     rows = next((group for group in next_data(document, "posts")

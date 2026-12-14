@@ -1161,6 +1161,12 @@
 - 首页另外 3 篇也符合现有分类。逐篇打开原文，[Intelligent Delivery](https://engineering.fb.com/2026/11/11/ml-applications/intelligent-delivery-serve-better-ads/)发表于 11 月 11 日，[Your Algorithm](https://engineering.fb.com/2026/11/10/ml-applications/your-algorithm-giving-people-more-ways-to-personalize-facebook-recommendations/)和 [TLX](https://engineering.fb.com/2026/11/10/open-source/tlx-a-hardware-native-gpu-compiler-for-production-ml/)发表于 11 月 10 日。TLX 卡片上只显示 Open Source，页面的分类标记和原文都列出 ML Applications。只看卡片上的第一个分类会漏掉这篇。
 - 用两页中连续 9 个原文地址模拟上一次成功的订阅，逐次平移，得到 16 种位置。移过 0 至 7 篇都能接上，移过 8 至 15 篇都报重叠不足。订阅没提供下一页，再读同一份订阅仍接不上。这是离线模拟，没能核实实际停机期间是否漏收。
 
+## 2026-12-13 用 Meta 工程博客网页接续短订阅
+
+- 初次建基线和订阅能接上时只读订阅。重叠不足且订阅没有提供下一页时，才读同一博客的首页和页面明确给出的下一页。核对前后页地址、订阅与网页的标题、地址、日期、筛选结果和旧条目顺序。合计仍受每次 5 页的上限约束。
+- 归档卡片只用来填补缺口。按原来的分类筛选，未显示日期的卡片留空，已有导语不拿卡片覆盖，不收旧记录之后更早的文章。缺页、顺序不符、重复和访问受限时均未推进成功位置。
+- 把实读的两页和订阅放入独立临时库回放上面的 16 种位置。8 种只读订阅，3 种另读首页，5 种还读第二页。逐一对照日报，原文链接集合都和预期一致。模拟移过 12 篇时收回符合分类的 8 篇，包含先前核过原文的 3 篇。每种再次采集都只读订阅，没有新增或修订。
+
 ## 待定
 
 - Google 开发者博客可以沿用全栏目、只收 AI 和 Gemini，或保留全栏目并单列疑似客户案例复核。建议选最后一种。抽查时白名单会漏掉 5 篇与 AI 相关的文章，不能把标签外的内容一概排除。

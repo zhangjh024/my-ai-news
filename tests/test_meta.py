@@ -1,10 +1,15 @@
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import Mock, call
 
-from my_ai_news.catalog import Source
-from my_ai_news.http import CollectionError
+from my_ai_news.catalog import Source, load
+from my_ai_news.collect import collect
+from my_ai_news.http import CollectionError, Restricted
 from my_ai_news.items import select
 from my_ai_news.readers import read_page
+from my_ai_news.state import database, update
 
 
 def cards(visible, *groups):
@@ -13,9 +18,93 @@ def cards(visible, *groups):
     return (visible + script).encode()
 
 
+class TestEngineering(TestCase):
+    def setUp(self):
+        self.source = next(s for s in load() if s.id == "meta-engineering")
+        self.home = self.source.url
+        self.second = self.home + "page/2/"
+        self.client = Mock()
+
+    def feed(self, *names):
+        return ("<rss><channel>" + "".join(
+            f"<item><title>{name}</title><link>{self.home}2026/01/15/ml/{name}/</link>"
+            f"<category>ML Applications</category><description>Lead for {name}</description>"
+            "<pubDate>Thu, 15 Jan 2026 12:00:00 GMT</pubDate></item>"
+            for name in names) + "</channel></rss>").encode()
+
+    def archive(self, number, *names):
+        url = self.home if number == 1 else self.second
+        links = (f'<link rel="next" href="{self.second}">' if number == 1
+                 else f'<link rel="prev" href="{self.home}">')
+        rows = []
+        for index, name in enumerate(names):
+            tags = 'category-open-source category-ml-applications'
+            if name == "podcast":
+                tags += ' tag-meta-tech-podcast'
+            if name == "log":
+                tags += ' category-release-notes'
+            stamp = '<time datetime="JAN 15, 2026">JAN 15, 2026</time>' if index else ''
+            rows.append(f'<article class="post {tags}"><a class="category">Open Source</a>{stamp}'
+                        f'<div class="entry-title"><a rel="bookmark" href="{self.home}2026/01/15/ml/{name}/">'
+                        f'{name}</a></div></article>')
+        return (f'<link rel="canonical" href="{url}">{links}<main>' + ''.join(rows) + '</main>').encode()
+
+    def test_gap_only_collects_missing_articles_before_old_window(self):
+        newest = self.feed("one", "two")
+        self.client.get.side_effect = [
+            self.feed("known", "previous"), newest, self.archive(1, "one", "two", "extra", "podcast"),
+            self.archive(2, "more", "release-notes", "log", "known", "previous", "ancient"), newest]
+        with TemporaryDirectory() as tmp, database(Path(tmp)) as db:
+            for day, count in ((1, 0), (2, 4), (3, 0)):
+                result = update(db, self.source, self.client, f"2026-02-0{day}T08:00:00+00:00")
+                self.assertEqual((result.new, result.revised), (count, 0), result.note)
+            rows = (json.loads(r[0]) for r in db.execute("SELECT item FROM entries"))
+            items = {row["title"]: row for row in rows}
+            self.assertEqual(set(items), {"one", "two", "extra", "more", "known", "previous"})
+            self.assertEqual(items["known"]["summary"], "Lead for known")
+            self.assertEqual(items["extra"]["published"], "2026-01-15")
+            self.assertEqual(items["more"]["published"], "")  # Do not date an undated card from its URL.
+            self.assertIn("ML Applications", items["extra"]["tags"])
+        check = call(self.source.feed)
+        self.assertEqual(self.client.get.call_args_list, [check, check, call(self.home), call(self.second), check])
+
+    def test_incomplete_archive_keeps_the_checkpoint_and_old_excerpts(self):
+        current = self.feed("one", "two")
+        home = self.archive(1, "one", "two", "again")
+        self.client.get.side_effect = [
+            self.feed("again", "known", "previous"), self.feed("known", "previous"),
+            current, home, Restricted("stop", host="engineering.fb.com"),
+            current, home, self.archive(2, "known", "previous")]
+        with TemporaryDirectory() as tmp, database(Path(tmp)) as db:
+            for day, status in enumerate(("baseline", "ok", "error", "ok"), 1):
+                result = update(db, self.source, self.client, f"2026-02-0{day}T08:00:00+00:00")
+                self.assertEqual(result.status, status)
+                if status == "error":
+                    self.assertEqual(db.execute("SELECT count(*) FROM entries").fetchone()[0], 3)
+                    self.assertEqual(db.execute("SELECT host FROM access_stops").fetchone()[0], "engineering.fb.com")
+            self.assertEqual((result.new, result.revised), (2, 0))
+            self.assertIn("Lead for again", db.execute("SELECT item FROM entries WHERE link LIKE '%/again'").fetchone()[0])
+
+    def test_inconsistent_or_incomplete_archive_fails_closed(self):
+        home = self.archive(1, "one", "two")
+        end = self.archive(2, "known", "previous")
+        self.client.get.return_value = self.feed("known", "previous")
+        prior = collect(self.source, self.client).anchors
+        for pages in ([home.replace(b"one", b"other")], [home.replace(b"page/2/", b"page/3/")],
+                      [home.replace(b"page/2/", b"login/")], [home, home], [home, end.replace(b"known", b"two")],
+                      [home, self.archive(2, "known")], [home, self.archive(2, "previous", "known")],
+                      [home.replace(b"JAN 15", b"JAN 16")], [home.replace(b"category-ml-applications", b"")]):
+            with self.subTest(pages=pages):
+                self.client.get.side_effect = [self.feed("one", "two"), *pages]
+                with self.assertRaises(CollectionError):
+                    collect(self.source, self.client, prior)
+        self.client.get.side_effect = [self.feed("one", "two"), home]
+        with self.assertRaises(CollectionError):
+            collect(self.source, self.client, prior, max_pages=2)
+
+
 class TestMeta(TestCase):
     def test_publication_titles_and_topics_are_separate_from_unreliable_dates(self):
-        from my_ai_news.catalog import load
         source = next(s for s in load() if s.id == "meta-publications")
         raw = b"""<main><div><div><h4>NLP</h4><h4>Paper title</h4></div>
             <p>December 1, 2025</p><a href="/research/publications/abc/">Read</a></div>

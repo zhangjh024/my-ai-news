@@ -267,6 +267,8 @@ def _save(db: sqlite3.Connection, run: int, config: Source, now: str,
         old = db.execute("""
             SELECT fingerprint, item FROM entries WHERE source=? AND key=? AND eligible_news(source,item)
         """, (source, item.key)).fetchone()
+        if old and item.key in snapshot.discovery_only_keys:
+            continue
         fingerprint = old["fingerprint"] if old else None
         if old and config.browser_section:
             # Compare like-for-like when the same link moves between kinds of cards.

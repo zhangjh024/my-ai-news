@@ -7,8 +7,8 @@ from lxml import etree
 
 from .catalog import RETIRED_LOGS, Source, is_changelog
 from .http import Client, CollectionError
-from .items import Batch, canonical, select
-from .readers import expanded_articles, prompt_dates, prompt_models, read_page
+from .items import Batch, canonical, exclusion_reason, select
+from .readers import engineering_archive, expanded_articles, prompt_dates, prompt_models, read_page
 
 
 @dataclass(frozen=True)
@@ -19,6 +19,7 @@ class Snapshot:
     baseline_keys: frozenset[str] = frozenset()
     partial: bool = False
     partial_tag_keys: frozenset[str] = frozenset()
+    discovery_only_keys: frozenset[str] = frozenset()
 
 
 def _older_keys(items, previous) -> frozenset[str]:
@@ -109,12 +110,49 @@ def collect(source: Source, client: Client, previous: tuple[str, ...] = (),
             batch = select(source, items, "；".join(dict.fromkeys(notes)))
             return Snapshot(batch, anchors + extra_prior, number, initial)
         if not page.next_url:
+            if source.id == "meta-engineering" and number == 1 and max_pages > 1:
+                return _engineering_gap(source, client, previous, page.items, anchors, max_pages)
             if (source.rule == "anthropic" and page.note and client.browser is True
                     and number == 1 and max_pages > 1):
                 return _catch_up(source, client, previous, page.items, anchors, max_pages)
             raise CollectionError("与上次成功列表重叠不足，未找到可继续的下一页，可能漏收")
         url = urljoin(url, page.next_url)
     raise CollectionError(f"读取 {max_pages} 页仍未接上上次记录，可能漏收")
+
+
+def _engineering_gap(source, client, previous, feed, anchors, max_pages):
+    """Bridge a short feed only through consecutive pages of the same listing."""
+    url, prior = source.url, ""
+    archive = {}
+    for number in range(1, max_pages):  # The feed already used one request.
+        try:
+            page = engineering_archive(source, client.get(url), url, prior)
+        except (ValueError, etree.LxmlError) as exc:
+            raise CollectionError("无法读取工程博客归档页") from exc
+        if number == 1 and (len(page.items) < len(feed) or any(
+                a.key != b.key or a.title != b.title or (a.published and a.published != b.published[:10])
+                or exclusion_reason(source, a) != exclusion_reason(source, b)
+                for a, b in zip(page.items, feed))):
+            raise CollectionError("工程博客首页与订阅的顺序、文章或分类不符")
+        for item in page.items:
+            if item.key in archive:
+                raise CollectionError("工程博客归档文章重复，未确认连续性")
+            archive[item.key] = item
+        overlap = [key for key in archive if key in previous]
+        if len(overlap) >= min(2, len(previous)):
+            if overlap != [key for key in previous if key in archive]:
+                raise CollectionError("工程博客归档与上次记录顺序不符")
+            # Keep the feed's full metadata and checkpoint. Ignore cards older
+            # than the overlap and never overwrite an old excerpt with a card.
+            end = list(archive).index(overlap[-1])
+            extra = [item for item in list(archive.values())[len(feed):end] if item.key not in previous]
+            batch = select(source, feed + extra, f"订阅不足，通过工程博客 {number} 页归档接上旧记录")
+            return Snapshot(batch, anchors, number + 1,
+                            discovery_only_keys=frozenset(item.key for item in extra))
+        if page.next_url != f"{source.url}page/{number + 1}/":
+            raise CollectionError("工程博客归档缺少连续的下一页，可能漏收")
+        prior, url = url, page.next_url
+    raise CollectionError("工程博客归档仍未接上上次记录，可能漏收")
 
 
 def _catch_up(source, client, previous, first_page, anchors, max_pages):
