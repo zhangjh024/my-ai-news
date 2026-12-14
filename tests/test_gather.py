@@ -45,6 +45,38 @@ class GatherTest(TestCase):
         self.client.get.assert_not_called()
         self.assertEqual(list(self.directory.iterdir()), [])
 
+    def test_one_call_collects_across_five_channels_and_reuses_snapshots(self):
+        from datetime import datetime, timezone
+        from test_discussions import DAY, result, story
+        from test_github_search import search
+        from test_trending import with_id
+        from test_wechat import entry, xml, SOURCE as CATALOG
+
+        now = datetime.now(timezone.utc)
+        site = feed("News")
+        repo = with_id("Org/Project", 12)
+        hits = search((13, "Org/Tool", 120), day=now.date())
+        message = xml(entry(7, 1))
+        thread = result(dict(story(7, "https://example.org/News"), title="AI"))
+        board = page(paper())
+        self.client.get.side_effect = [site, repo, hits, message, thread, board,
+                                       site, message, thread, board]
+        args = ("--channel", "official", "--source", "a", "--channel", "github",
+                "--channel", "wechat", "--account", "Sample", "--channel", "hn", "--hn-date", str(DAY),
+                "--channel", "papers")
+        with patch("my_ai_news.wechat.LIST") as sources:
+            sources.read_text.return_value = CATALOG
+            self.assertEqual(self.call(*args)[0], 0)
+            code, out, err = self.call(*args)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out.count("首次入库 0"), 5)
+        self.assertEqual(self.client.get.call_count, 10)
+        with read_database(self.directory) as db:
+            self.assertEqual({r[0] for r in db.execute("SELECT feed FROM channel_entries")},
+                             {"trending", "github-search", "wechat/Sample", "hn", "papers"})
+            self.assertEqual(db.execute("SELECT count(*) FROM entries").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT count(*) FROM changes").fetchone()[0], 0)
+
     def test_github_same_repository_two_observations_and_no_fake_publish_date(self):
         from datetime import datetime, timezone
         from test_github_search import search

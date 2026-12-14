@@ -1,6 +1,6 @@
 # my-ai-news
 
-从公开官网收集 AI 生态动态，在本机生成 Markdown 日报。当前日报覆盖[官网清单](docs/sources/official-sites/official-sites.md)，运行 `./news sources` 可查看逐项接入状态。GitHub 日榜和新仓库搜索可单独保存，其他平台仍在试跑。
+从官网、GitHub、公众号、社区和论文榜等公开渠道采集 AI 生态动态。用 `./news gather` 统一采集。原有的本地 Markdown 日报仍只覆盖[官网清单](docs/sources/official-sites/official-sites.md)。
 
 官网不收更新日志和版本说明。新闻和博客中独立发表的产品报道、Gemma 模型发布年表、Claude 系统提示词和 Anthropic 政策页仍在范围内。沿用旧库即可，新日报与按发布日期回看会排除停收的内容。已保存的日报保留出报时的原文，`report --saved` 和 `report --restore` 仍返回历史原版。
 
@@ -19,7 +19,23 @@ trial="$(mktemp -d)"
 
 首次成功时只建基线，预览里的历史文章不计入新增。再运行同一采集命令，程序会检查新增和修订。试跑目录仅供测试，日常使用要固定数据目录。
 
-## 收集和看日报
+## 多渠道采集
+
+```sh
+./news gather --data-dir "$trial" \
+  --channel official --source anthropic-news \
+  --channel github --channel wechat --account 智谱 --account DeepSeek \
+  --channel hn --channel papers
+```
+
+可以重复指定 `--channel`。省略时采集已接入的官网、GitHub 日榜和新仓库搜索、公众号样本、Hacker News、V2EX、Hugging Face 每日论文与博客、skills.sh 可见卡片。另可单独指定 `--channel models` 核对热门模型的公开卡片，或用 `--channel terminal-bench --browser` 读成绩表。
+
+- `--source` 只限制官网。`--account` 只限制公众号，用清单全名。默认小样本为千问AI平台、阿里技术、机器之心和量子位。只查公开订阅，不访问微信正文。
+- GitHub 使用同一 UTC 日首次保存的快照。新仓库搜索默认只查首页，首次采样可加 `--github-pages 2`。同日重复调用不会扩大已保存的样本。
+- Hacker News 默认回看最近两个完整 UTC 日，按主帖编号更新。加 `--hn-date` 可指定发帖日。V2EX 只读最新主题窗口。
+- 数据写入同一目录的 SQLite。首次入库可能包含历史文章。单个来源失败后继续其他来源，命令以非零状态退出。可用 `--skip-host` 跳过已知受限的主机。采集不生成日报。
+
+## 收集和看官网日报
 
 ```sh
 ./news collect
