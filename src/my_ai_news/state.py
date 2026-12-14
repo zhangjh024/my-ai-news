@@ -383,7 +383,17 @@ def _deepmind_pairs(db, client, posts, blogs):
     prior = {row["origin"]: row for row in db.execute("SELECT * FROM verified_articles")
              if (row["target"], row["day"]) in targets}
     candidates.sort(key=lambda i: prior[i.link]["observed"] if i.link in prior else "")
-    cards = deepmind_cards(client.get("https://deepmind.google/blog/"))
+    try:
+        cards = deepmind_cards(client.get("https://deepmind.google/blog/"))
+        if not cards:
+            raise CollectionError("未能识别 DeepMind 新闻卡片")
+    except (CollectionError, ValueError, etree.LxmlError):
+        # A failed check isn't evidence that the card simply left the front
+        # page. Withdraw only the pairs in this check before reporting failure.
+        for post in candidates:
+            if post.link in prior:
+                yield post, None
+        raise
     for post in candidates:
         if post.title not in cards:
             continue

@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 from my_ai_news.catalog import load
 from my_ai_news.discussions import Discussion, render_discussions
-from my_ai_news.http import Client, Redirect, Restricted
+from my_ai_news.http import Client, CollectionError, Redirect, Restricted
 from my_ai_news.collect import Snapshot
 from my_ai_news.items import Item, canonical, select
 from my_ai_news.report import published_on, render, save
@@ -48,6 +48,8 @@ class TestGoogleOriginals(TestCase):
             if request == source.feed:
                 return feed
             if request == self.dm.url:
+                if isinstance(self.card, CollectionError):
+                    raise self.card
                 return self.card.encode()
             self.assertIs(opts.get("follow"), False)
             if request == self.origin:
@@ -173,6 +175,35 @@ class TestGoogleOriginals(TestCase):
         self.assertIn("**2**", published_on(self.db, self.sources, self.day))
         self.assertEqual(original, path.read_bytes())
         self.assertEqual(self.db.execute("SELECT count(*) FROM changes").fetchone()[0], 0)
+
+    def test_unreadable_news_page_withdraws_only_the_proof_being_checked(self):
+        for source in self.sources:
+            self.collect(source, fresh=False)
+        now = datetime.fromisoformat(NOW)
+        path = save(self.db, self.sources, self.directory, now)
+        original = path.read_bytes()
+        for source in self.sources:
+            self.collect(source)
+        visible = self.card
+        self.db.execute("INSERT INTO verified_articles VALUES ('other','target','Other',?,?)",
+                        (str(self.day), NOW))
+        for failure in (CollectionError("offline"), "<main></main>", Restricted("stop", host="deepmind.google")):
+            with self.subTest(failure=failure):
+                self.check_join(render(self.db, self.sources, now))
+                self.card = failure
+                self.calls.clear()
+                result = self.collect(self.dm)
+                self.assertEqual(self.calls, [self.dm.feed, self.dm.url])
+                self.assertIn("原文地址", result.note)
+                self.assertEqual(result.status, "partial" if isinstance(failure, Restricted) else "ok")
+                self.assertIn("新增 **2**", render(self.db, self.sources, now))
+                self.assertIn("**2**", published_on(self.db, self.sources, self.day))
+                self.assertEqual([r[0] for r in self.db.execute("SELECT origin FROM verified_articles")], ["other"])
+                self.card = visible
+                self.assertEqual(self.collect(self.dm).new, 0)
+                self.check_join(render(self.db, self.sources, now))
+                self.assertEqual(self.db.execute("SELECT count(*) FROM changes").fetchone()[0], 2)
+                self.assertEqual(original, path.read_bytes())
 
     def test_late_cross_post_is_not_delivered_as_fresh_news(self):
         for source in self.sources:
