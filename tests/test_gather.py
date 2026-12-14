@@ -88,6 +88,37 @@ class GatherTest(TestCase):
             self.assertEqual(db.execute("SELECT stopped_host FROM channel_runs WHERE status='error'").fetchone()[0],
                              "example.org")
 
+    def test_wechat_feed_aliases_batch_order_and_recovery_after_missing_batch(self):
+        from test_wechat import FEED, SOURCE as CATALOG, entry, xml
+
+        catalog = CATALOG + CATALOG.replace("| Sample |", "| Old |")
+        self.client.get.side_effect = [
+            xml(entry(7, 2), entry(7, 1), entry(3, 4)),
+            xml(entry(7, 1, query="&tracking=1")),
+            xml(entry(8, 1, account="different")),
+            xml(entry(8, 1)),
+        ]
+        args = ("--channel", "wechat", "--account", "Old")
+        with patch("my_ai_news.wechat.LIST") as sources:
+            sources.read_text.return_value = catalog
+            self.assertIn("1 批有缺号", self.call(*args, "--account", "Sample")[1])
+            self.client.get.assert_called_once_with(FEED)
+            self.assertIn("首次入库 0", self.call(*args)[1])
+            self.assertIn("标识变化", self.call(*args)[2])
+            self.assertIn("可能漏收", self.call(*args)[1])
+        self.assertEqual([c.args for c in self.client.get.call_args_list], [(FEED,)] * 4)
+        with read_database(self.directory) as db:
+            rows = db.execute("SELECT * FROM channel_entries ORDER BY rowid").fetchall()
+            self.assertEqual({r["feed"] for r in rows}, {"wechat/Sample"})
+            self.assertEqual([r["uid"] for r in rows], ["abc:7:1", "abc:7:2", "abc:3:4", "abc:8:1"])
+            self.assertEqual(json.loads(rows[0]["item"])["published"], "2026-01-03T03:30:00+08:00")
+
+    def test_bad_wechat_name_rejected_before_network_or_writing(self):
+        self.assertEqual(self.call("--account", "Missing Account")[0], 1)
+        self.assertEqual(self.call("--channel", "papers", "--account", "量子位")[0], 1)
+        self.client.get.assert_not_called()
+        self.assertEqual(list(self.directory.iterdir()), [])
+
     def test_invalid_batch_not_partially_recorded_and_changelogs_not_selected(self):
         self.client.get.return_value = page(paper())
         self.call("--channel", "papers")

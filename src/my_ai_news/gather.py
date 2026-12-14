@@ -5,11 +5,14 @@ from datetime import datetime, timezone
 import json
 import sys
 
-from . import github_search, papers, trending
+from . import github_search, papers, trending, wechat
 from .catalog import is_changelog
 from .http import CollectionError, Restricted
 from .items import canonical
+from .readers import _plain_text
 from .state import DEFAULT_DIR, database, update
+
+SAMPLE_ACCOUNTS = ("千问AI平台", "阿里技术", "机器之心", "量子位")
 
 # Keep the official change log and its delivery checkpoints independent. These
 # tables are created only by gather, not when opening an old archive for reading.
@@ -96,6 +99,34 @@ def _papers(db, client):
     return Batch(items, note)
 
 
+def _wechat(db, client, feed, url):
+    index = wechat.parse_index(client.get(url))
+    items = []
+    gaps = 0
+    for mid in sorted(index.batches, key=index.times.get, reverse=True):
+        articles = index.batches[mid]
+        gaps += max(articles) != len(articles)
+        for idx, (title, link, description) in sorted(articles.items()):
+            uid = f"{index.account}:{mid}:{idx}"
+            lead = _plain_text(description)
+            items.append(Signal(uid, title, link, index.times[mid].isoformat(),
+                                "" if lead == title else lead[:280], via=url,
+                                metrics=dict(account=index.account, mid=mid, idx=idx, name=index.heading)))
+
+    note = f"{len(index.batches)} 批，仅读取订阅，正文没能核实"
+    if gaps:
+        note += f"，其中 {gaps} 批有缺号"
+    previous = {r[0] for r in db.execute("""
+        SELECT uid FROM channel_entries WHERE feed=? AND last_run=(
+            SELECT max(id) FROM channel_runs WHERE feed=? AND status='ok')
+    """, (feed, feed))}
+    if previous and not previous.intersection(item.uid for item in items):
+        if any(key.rsplit(":", 2)[0] != index.account for key in previous):
+            raise CollectionError("订阅的公众号标识变化，请核对账号")
+        note += "，与上次订阅没有重合，可能漏收"
+    return Batch(items, note)
+
+
 def _record(db, feed, observed, batch):
     accepted, seen = [], set()
     for item in batch.items:
@@ -147,6 +178,9 @@ def gather(args, sources, channels):
     active = {s.id: s for s in sources if s.rule}
     if args.source and ("official" not in channels or set(args.source) - active.keys()):
         raise ValueError("--source 只用于已接入的官网来源，请核对来源和渠道")
+    if args.account and "wechat" not in channels:
+        raise ValueError("--account 只用于 wechat 渠道")
+    feeds = wechat.subscriptions(args.account or SAMPLE_ACCOUNTS) if "wechat" in channels else {}
     client = Client(browser=args.browser, official=True)
     if args.skip_host:
         client.skip_hosts(set(args.skip_host), explicit=True)
@@ -167,6 +201,9 @@ def gather(args, sources, channels):
         if "github" in channels:
             ok &= collect_feed(db, "trending", lambda: _github(db, client))
             ok &= collect_feed(db, "github-search", lambda: _github(db, client, search_pages=args.github_pages))
+        for url, name in feeds.items():
+            feed = f"wechat/{name}"
+            ok &= collect_feed(db, feed, lambda: _wechat(db, client, feed, url))
         if "papers" in channels:
             ok &= collect_feed(db, "papers", lambda: _papers(db, client))
     return int(not ok)

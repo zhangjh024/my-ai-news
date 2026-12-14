@@ -236,12 +236,13 @@ def main() -> int:
     search_mode.add_argument("--on", type=date.fromisoformat, metavar="YYYY-MM-DD",
                              help="只读查看指定 UTC 观察日的已有搜索快照")
     gather = commands.add_parser("gather", help="统一采集多个渠道，分开保存原始出处，不出报")
-    channels = ("official", "github", "papers")
+    channels = ("official", "github", "wechat", "papers")
     gather.add_argument("--channel", action="append", choices=channels,
                         help="只采指定渠道，可重复，默认采全部已接入渠道")
     gather.add_argument("--source", action="append", help="限制官网采集到指定来源 ID，可重复")
     gather.add_argument("--github-pages", type=int, choices=(1, 2), default=1,
                         help="GitHub 新建仓库首次采样的页数上限，默认只查首页")
+    gather.add_argument("--account", action="append", help="公众号清单中的完整名称，可重复，默认小样本")
     gather.add_argument("--data-dir", type=Path, help="本地采集目录")
     collect = commands.add_parser("collect", help="采集并保存增量，首次只建基线")
     collect.add_argument("--source", action="append", default=[], help="限制到指定信源 ID，可重复")

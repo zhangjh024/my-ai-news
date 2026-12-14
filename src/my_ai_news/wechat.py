@@ -1,6 +1,7 @@
-"""Inspect the article index of one listed public feed. Never request originals."""
+"""Parse listed public feeds by account, batch and article. Never request originals."""
 
 from collections import Counter
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 import re
@@ -26,6 +27,26 @@ def subscription(name: str, catalog: str) -> str:
     return matches[0]
 
 
+def subscriptions(names) -> dict[str, str]:
+    """Use the first listed name for aliases of the same feed, even across calls."""
+    catalog = LIST.read_text(encoding="utf-8")
+    wanted = {subscription(name, catalog) for name in names}
+    selected = {}
+    for line in catalog.splitlines():
+        row = line.split("|")
+        if line.startswith("|") and len(row) >= 4 and row[2].strip() in wanted:
+            selected.setdefault(row[2].strip(), row[1].strip())
+    return selected
+
+
+@dataclass(frozen=True)
+class Index:
+    heading: str
+    account: str
+    batches: dict[str, dict[int, tuple[str, str, str]]]
+    times: dict[str, datetime]
+
+
 def _article(url: str) -> tuple[str, str, int]:
     parts = urlsplit(url)
     params = parse_qs(parts.query, keep_blank_values=True, max_num_fields=32)
@@ -37,7 +58,7 @@ def _article(url: str) -> tuple[str, str, int]:
     return params["__biz"][0], params["mid"][0], int(params["idx"][0])
 
 
-def inspect(name: str, data: bytes) -> str:
+def parse_index(data: bytes) -> Index:
     parser = etree.XMLParser(resolve_entities=False, load_dtd=False, no_network=True)
     try:
         root = etree.fromstring(data, parser)
@@ -50,10 +71,9 @@ def inspect(name: str, data: bytes) -> str:
     if not heading or not entries:
         raise CollectionError("公开订阅缺少名称或文章")
 
-    account = None
+    account = ""
     batches: dict[str, dict[int, tuple[str, str, str]]] = {}
     times: dict[str, datetime] = {}
-    titles, pairs = Counter(), Counter()
     for entry in entries:
         url = clean(entry.findtext("link"))
         title = clean(entry.findtext("title"))
@@ -72,10 +92,16 @@ def inspect(name: str, data: bytes) -> str:
         if idx in batch or times.setdefault(mid, published) != published:
             raise CollectionError("同一推送中序号重复或时间不一致")
         description = clean(entry.findtext("description"))
-        titles[title] += 1
-        if description and description != title:
-            pairs[title, description] += 1
         batch[idx] = title, url, description
+    return Index(heading, account, batches, times)
+
+
+def inspect(name: str, data: bytes) -> str:
+    index = parse_index(data)
+    heading, batches, times = index.heading, index.batches, index.times
+    entries = [post for batch in batches.values() for post in batch.values()]
+    titles = Counter(title for title, _, _ in entries)
+    pairs = Counter((title, desc) for title, _, desc in entries if desc and desc != title)
 
     lines = [f"# 公众号公开订阅 · {_safe(heading)}", "",
              f"清单名称为「{_safe(name)}」。订阅列出 {len(batches)} 批，共 {len(entries)} 篇。",
