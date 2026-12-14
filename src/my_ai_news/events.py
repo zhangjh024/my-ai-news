@@ -117,6 +117,12 @@ def observations(db, sources, snapshots=None):
             WHERE r.id IN (SELECT max(id) FROM channel_runs GROUP BY feed) AND r.status='ok'
         """):
             proofs[proof["paper_id"]] = proof
+    matched = {}
+    if db.execute("PRAGMA table_info(skill_matches)").fetchone():
+        for row in db.execute("SELECT * FROM skill_matches"):
+            key = (row["uid"], row["repo"])
+            # Name reuse is ambiguous, even if only one ID remains on a board.
+            matched[key] = (row["repo_id"], row["day"]) if key not in matched else None
     labels = {"trending": "GitHub Trending", "github-search": "GitHub 搜索",
               "hn": "Hacker News", "v2ex": "V2EX", "forum/google": "Google AI 开发者论坛",
               "papers": "Hugging Face 每日论文",
@@ -131,6 +137,8 @@ def observations(db, sources, snapshots=None):
         if is_changelog(item.title, item.url):
             continue
         feed = row["feed"]
+        if feed == "skills" and (match := matched.get((item.uid, item.metrics["origin"].casefold()))):
+            item.metrics["same_day_rank"] = dict(repo_id=match[0], day=match[1])
         if feed.startswith("github/"):
             labels[feed] = "GitHub 项目页"
             latest = db.execute("SELECT max(id) FROM channel_runs WHERE feed=?", (feed,)).fetchone()[0]
@@ -187,7 +195,9 @@ def _identity(ref, repo_ids, ranked, checked):
         # Require both a visible skill card naming the exact repository and
         # an unambiguous same-day GitHub ID. A site or skill name alone is not a repo.
         ids = repo_ids.get(name, set())
-        if "/" in name and len(ids) == 1 and (name, ref.day) in ranked:
+        previous = item.metrics.get("same_day_rank", {})
+        if ("/" in name and len(ids) == 1
+                and ((name, ref.day) in ranked or previous.get("repo_id") in ids)):
             return ("repo-id", str(next(iter(ids))))
     if ref.channel == "wechat":
         return ("wechat", item.uid)
@@ -417,6 +427,8 @@ def from_archive(db, sources):
     # Detect name reuse even if the older repository is outside the selected window.
     ids = []
     snapshots = {}
+    if db.execute("PRAGMA table_info(skill_matches)").fetchone():
+        ids.extend(db.execute("SELECT DISTINCT repo,repo_id FROM skill_matches"))
     for table in ("github_search", "github_trending"):
         if "repo_id" in {r[1] for r in db.execute(f"PRAGMA table_info({table})")}:
             for repo, rid, observed in db.execute(f"""

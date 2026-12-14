@@ -37,6 +37,13 @@ CREATE TABLE IF NOT EXISTS paper_links (
     repo_id INTEGER NOT NULL,
     href TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS skill_matches (
+    uid TEXT NOT NULL,
+    repo TEXT NOT NULL,
+    repo_id INTEGER NOT NULL,
+    day TEXT NOT NULL,
+    PRIMARY KEY(uid, repo_id)
+);
 CREATE TABLE IF NOT EXISTS channel_entries (
     feed TEXT NOT NULL,
     uid TEXT NOT NULL,
@@ -280,6 +287,34 @@ def _begin(db, feed, observed, day=None):
     """, (feed, observed, day.isoformat() if day else "")).lastrowid
 
 
+def _remember_skill_matches(db):
+    """Preserve a witnessed overlap before the next snapshot replaces either side."""
+    ranked = {}
+    for repo, rid, day in db.execute("""
+        SELECT lower(json_extract(item,'$.metrics.repo')), json_extract(item,'$.metrics.repo_id'),
+               date(json_extract(item,'$.metrics.observed'))
+        FROM channel_entries WHERE feed IN ('trending','github-search')
+    """):
+        if rid and repo and day:
+            ranked.setdefault((repo, day), set()).add(rid)
+    if not ranked:
+        return
+    rows = []
+    for uid, repo, day in db.execute("""
+        SELECT s.uid, lower(json_extract(s.item,'$.metrics.origin')), date(r.observed)
+        FROM channel_entries s
+        JOIN channel_runs r ON r.id=s.last_run
+        WHERE s.feed='skills' AND r.status='ok'
+    """):
+        ids = ranked.get((repo, day))
+        if ids and len(ids) == 1:
+            rows.append((uid, repo, next(iter(ids)), day))
+    db.executemany("""
+        INSERT INTO skill_matches(uid,repo,repo_id,day) VALUES (?,?,?,?)
+        ON CONFLICT(uid,repo_id) DO NOTHING
+    """, rows)
+
+
 def _record(db, feed, observed, batch, *, run=None):
     accepted, seen = [], set()
     for item in batch.items:
@@ -301,6 +336,8 @@ def _record(db, feed, observed, batch, *, run=None):
                    (len(accepted), note, run))
         if batch.paper_link:
             db.execute("INSERT INTO paper_links VALUES (?, ?, ?, ?, ?)", (run, *batch.paper_link))
+        if feed in ("skills", "trending", "github-search"):
+            _remember_skill_matches(db)
         db.executemany("""
             INSERT INTO channel_entries VALUES (?, ?, ?, ?, ?)
             ON CONFLICT(feed,uid) DO UPDATE SET item=excluded.item, last_run=excluded.last_run

@@ -90,6 +90,48 @@ class TestEventIdentity(TestCase):
         self.assertEqual(len(a.sources), 2)
         self.assertEqual(b.title, "org/adapter")
 
+    def test_refreshing_either_board_retains_only_witnessed_skill_matches(self):
+        def skill(uid):
+            return Signal(uid, uid, "https://www.skills.sh/lab/app/" + uid, metrics=dict(origin="lab/app"))
+
+        def repo(stamp, rid=30):
+            return Signal(str(rid), "Lab/App", "https://github.com/Lab/App",
+                          metrics=dict(observed=stamp, repo="Lab/App", repo_id=rid))
+
+        later = "2026-02-04T01:00:00Z"
+        for first in ("trending", "skills"):
+            root = Path(self.enterContext(TemporaryDirectory()))
+            with self.subTest(first=first), database(root) as db:
+                db.executescript(_SCHEMA)
+                _record(db, "trending", NOW, Batch([repo(NOW)]))
+                _record(db, "skills", NOW, Batch([skill("build")]))
+                self.assertEqual(len(from_archive(db, [])), 1)
+                if first == "skills":
+                    _record(db, first, later, Batch([skill("build"), skill("new")]))
+                else:
+                    _record(db, first, later, Batch([repo(later)]))
+                events = from_archive(db, [])
+                self.assertEqual(len(events), 2 if first == "skills" else 1)
+                project, = [e for e in events if e.key == ("repo-id", "30")]
+                _, linked = project.sources
+                self.assertEqual(linked.item.uid, "build")
+                self.assertEqual(linked.item.metrics["same_day_rank"], dict(day=NOW[:10], repo_id=30))
+                _record(db, "trending", later, Batch([repo(later, 91)]))
+                self.assertTrue(all(len(e.sources) == 1 for e in from_archive(db, [])))
+
+    def test_no_overlap_inferred_from_days_between_skill_observations(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        with database(root) as db:
+            db.executescript(_SCHEMA)
+            skill = Signal("s", "Skill", "https://www.skills.sh/lab/app/s", metrics=dict(origin="lab/app"))
+            repo = Signal("1", "lab/app", "https://github.com/lab/app",
+                          metrics=dict(repo_id=1, repo="lab/app", observed=NOW))
+            _record(db, "skills", "2026-02-02T10:00:00Z", Batch([skill]))
+            _record(db, "github-search", NOW, Batch([repo]))
+            _record(db, "skills", "2026-02-04T10:00:00Z", Batch([skill]))
+            self.assertEqual(len(from_archive(db, [])), 2)
+            self.assertEqual(db.execute("SELECT count(*) FROM skill_matches").fetchone()[0], 0)
+
     def test_community_project_needs_one_direct_link_matching_announcement_and_same_day_check(self):
         from dataclasses import replace
 
