@@ -36,7 +36,7 @@
 | Google DeepMind Publications | https://deepmind.google/research/publications/ | 直接请求 | 论文列表 |
 | DeepMind Institute | https://institute.deepmind.com/ | 直接请求 | 关于 AGI 的长文 |
 | Google Research Blog | https://research.google/blog/ | 直接请求；RSS：https://research.google/blog/rss/ | |
-| Google Research Publications | https://research.google/pubs/ | 直接请求 | 论文库，量大（2026 年 698 篇） |
+| Google Research Publications | https://research.google/pubs/ | 直接请求 | 论文库，2026 年筛选项显示 697 篇（2026-12-13 核对）。同年条目的显示顺序会变 |
 | Google Research Conferences & Events | https://research.google/conferences-and-events/ | 直接请求 | 会议和活动 |
 | Google for Developers Blog | https://developers.googleblog.com/ | 直接请求；RSS：https://developers.googleblog.com/rss/ | |
 | Gemma releases | https://gemma.ai/models/releases/ | 直接请求 | 旧地址 ai.google.dev/gemma/docs/releases |

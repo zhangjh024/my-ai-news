@@ -240,7 +240,7 @@ id = "google-publications"
 company = "Google"
 name = "Google Research Publications"
 url = "https://research.google/pubs/"
-notes = "论文库，量大（2026 年 698 篇）"
+notes = "论文库，2026 年筛选项显示 697 篇（2026-12-13 核对）。同年条目的显示顺序会变"
 rule = "html"
 review_only = true
 [source.selectors]
