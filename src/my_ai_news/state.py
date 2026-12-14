@@ -90,6 +90,7 @@ CREATE TABLE IF NOT EXISTS github_trending (
     stars INTEGER NOT NULL,
     today INTEGER NOT NULL,
     repo_id INTEGER,
+    description TEXT NOT NULL DEFAULT '',
     PRIMARY KEY(day, rank),
     UNIQUE(repo, day)
 );
@@ -103,6 +104,7 @@ CREATE TABLE IF NOT EXISTS github_search (
     repo_id INTEGER NOT NULL,
     repo TEXT NOT NULL COLLATE NOCASE,
     stars INTEGER NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
     PRIMARY KEY(day, position),
     UNIQUE(day, repo_id),
     UNIQUE(day, repo)
@@ -176,6 +178,9 @@ def database(directory: Path):
             with db:
                 if "repo_id" not in {row[1] for row in db.execute("PRAGMA table_info(github_trending)")}:
                     db.execute("ALTER TABLE github_trending ADD COLUMN repo_id INTEGER")
+                for table in ("github_trending", "github_search"):
+                    if "description" not in {row[1] for row in db.execute(f"PRAGMA table_info({table})")}:
+                        db.execute(f"ALTER TABLE {table} ADD COLUMN description TEXT NOT NULL DEFAULT ''")
                 db.execute("UPDATE runs SET status='error', note='上次采集中断' WHERE status='running'")
             yield db
 

@@ -20,6 +20,7 @@ class Repository:
     stars: int
     today: int
     repo_id: int | None = None
+    description: str = ""
 
 
 def _repository_id(link) -> int | None:
@@ -76,7 +77,9 @@ def parse_daily(data: bytes) -> list[Repository]:
         change = re.fullmatch(r"([0-9,]+) stars? today", text(today[0]))
         if not change:
             raise CollectionError("无法核对当天新增的 star 数")
-        repos.append(Repository(name, _count(text(total[0])), _count(change[1]), repo_id))
+        paragraphs = row.xpath("./p[not(.//script or .//style)]")
+        description = text(paragraphs[0]) if len(paragraphs) == 1 else ""
+        repos.append(Repository(name, _count(text(total[0])), _count(change[1]), repo_id, description))
     return repos
 
 
@@ -88,10 +91,10 @@ def capture(db: sqlite3.Connection, client: Client, now: datetime) -> date:
         repos = parse_daily(client.get(URL))
         with db:
             db.executemany("""
-                INSERT INTO github_trending(day, observed, rank, repo, stars, today, repo_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO github_trending(day, observed, rank, repo, stars, today, repo_id, description)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """, [(day.isoformat(), observed.isoformat(timespec="seconds"), rank,
-                   r.name, r.stars, r.today, r.repo_id) for rank, r in enumerate(repos, 1)])
+                   r.name, r.stars, r.today, r.repo_id, r.description) for rank, r in enumerate(repos, 1)])
     return day
 
 

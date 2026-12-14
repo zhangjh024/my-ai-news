@@ -28,6 +28,7 @@ class Candidate:
     repo_id: int
     name: str
     stars: int
+    description: str = ""
 
 
 @dataclass(frozen=True)
@@ -86,7 +87,12 @@ def _parse(doc, day, number):
             raise CollectionError("无法核对精确 star 数")
         if rows and rows[-1].stars < count:
             raise CollectionError("仓库没有按 star 数降序排列")
-        rows.append(Candidate(rid, name, count))
+        # A search hit can have no description. Do not borrow a topic or text
+        # from an adjacent result when the markup changes.
+        descriptions = titles[0].xpath("ancestor::h3[1]/following-sibling::*[1]"
+                                       "[self::div[starts-with(@class,'Content__')]]")
+        description = text(descriptions[0]) if len(descriptions) == 1 else ""
+        rows.append(Candidate(rid, name, count, description))
     return SearchPage(total, pages, rows)
 
 
@@ -122,20 +128,20 @@ def capture(db: sqlite3.Connection, client: Client, limit: int) -> date:
             names.add(row.name.lower())
             records.append((day.isoformat(), len(records) + 1, number,
                             observed.isoformat(timespec="seconds"), total, pages,
-                            row.repo_id, row.name, row.stars))
+                            row.repo_id, row.name, row.stars, row.description))
         if number == pages:
             if len(records) != total:
                 raise CollectionError("末页合计与搜索总数不符，未保存")
             break
     with db:
         db.executemany("""
-            INSERT INTO github_search(day, position, page, observed, total, pages, repo_id, repo, stars)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO github_search(day, position, page, observed, total, pages, repo_id, repo, stars, description)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, records)
     return day
 
 
-def render_search(db: sqlite3.Connection, day: date) -> str:
+def snapshot(db: sqlite3.Connection, day: date) -> list[sqlite3.Row]:
     if not db.execute("PRAGMA table_info(github_search)").fetchone():
         raise CollectionError(f"{day} 没有新仓库搜索快照")
     rows = db.execute("""
@@ -146,6 +152,11 @@ def render_search(db: sqlite3.Connection, day: date) -> str:
     """, (day.isoformat(),)).fetchall()
     if not rows:
         raise CollectionError(f"{day} 没有新仓库搜索快照")
+    return rows
+
+
+def render_search(db: sqlite3.Connection, day: date) -> str:
+    rows = snapshot(db, day)
     last = rows[-1]
     coverage = "只读了部分结果" if last["page"] < last["pages"] else "已核对末页合计"
     lines = [f"# GitHub 新仓库搜索 · {day}", "",

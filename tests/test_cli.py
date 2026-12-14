@@ -350,8 +350,8 @@ class TestCLI(TestCase):
             self.assertEqual(self.call(*args)[0], 1)
             self.client.get.assert_not_called()
             with db:
-                db.execute("INSERT INTO github_search VALUES ('2026-02-03',1,1,'test',1,1,10,'Lab/Tool',50)")
-                db.execute("INSERT INTO github_trending VALUES ('2026-01-31','test',1,'lab/tool',10,2,10)")
+                db.execute("INSERT INTO github_search VALUES ('2026-02-03',1,1,'test',1,1,10,'Lab/Tool',50,'')")
+                db.execute("INSERT INTO github_trending VALUES ('2026-01-31','test',1,'lab/tool',10,2,10,'')")
                 db.execute("INSERT INTO paper_editions VALUES (1,'2026-02-02',NULL,'test','test')")
                 db.execute("INSERT INTO daily_papers VALUES (1,1,'2601.12345','Paper','2026-01-30',1,"
                            "'lab/tool',NULL)")

@@ -45,6 +45,32 @@ class GatherTest(TestCase):
         self.client.get.assert_not_called()
         self.assertEqual(list(self.directory.iterdir()), [])
 
+    def test_github_same_repository_two_observations_and_no_fake_publish_date(self):
+        from datetime import datetime, timezone
+        from test_github_search import search
+        from test_trending import with_id
+
+        now = datetime.now(timezone.utc)
+        home = with_id("Org/Tool", 14).replace(b"</h2>", b"</h2><p>AI tool</p>")
+        hits = search((14, "Org/Tool", 121), (21, "Other/App", 102), day=now.date(), pages=2, total=4)
+        hits = hits.replace(b'<a href="/Org/Tool">Org/Tool</a>',
+                            b'<h3><a href="/Org/Tool">Org/Tool</a></h3><div class="Content__demo">For AI</div>')
+        self.client.get.side_effect = [home, hits]
+        args = ("--channel", "github")
+        self.assertIn("搜索 2 / 4", self.call(*args)[1])
+        self.assertIn("首次入库 0", self.call(*args)[1])
+        self.assertEqual(self.client.get.call_count, 2)
+        with read_database(self.directory) as db:
+            rows = {r["feed"]: json.loads(r["item"]) for r in db.execute(
+                "SELECT * FROM channel_entries WHERE uid='id:14'")}
+            self.assertEqual(rows["trending"]["summary"], "AI tool")
+            self.assertEqual(rows["github-search"]["summary"], "For AI")
+            self.assertEqual(rows["trending"]["metrics"]["today"], 35)
+            self.assertIsNone(rows["github-search"]["metrics"]["growth"])
+            self.assertTrue(all(not r["published"] for r in rows.values()))
+            self.assertEqual(json.loads(db.execute(
+                "SELECT item FROM channel_entries WHERE uid='id:21'").fetchone()[0])["summary"], "")
+
     def test_paper_uses_publication_and_listing_days_rechecks_votes_without_duplicate(self):
         self.client.get.side_effect = [page(paper()), page(paper(votes=20)), Restricted("停止", host="example.org")]
         args = ("--channel", "papers")

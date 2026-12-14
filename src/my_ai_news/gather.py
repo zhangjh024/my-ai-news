@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 import json
 import sys
 
-from . import papers
+from . import github_search, papers, trending
 from .catalog import is_changelog
 from .http import CollectionError, Restricted
 from .items import canonical
@@ -50,6 +50,31 @@ class Signal:
 class Batch:
     items: list[Signal]
     note: str = ""
+
+
+def _github(db, client, *, search_pages=None):
+    if search_pages:
+        day = github_search.capture(db, client, search_pages)
+        rows = github_search.snapshot(db, day)
+        note = f"搜索 {len(rows)} / {rows[0]['total']} 个仓库"
+    else:
+        day = trending.capture(db, client, datetime.now(timezone.utc))
+        rows = db.execute("SELECT * FROM github_trending WHERE day=? ORDER BY rank", (day.isoformat(),)).fetchall()
+        note = "日榜"
+    items = []
+    for row in rows:
+        repo, rid = row["repo"], row["repo_id"]
+        uid = f"id:{rid}" if rid else "repo:" + repo.casefold()
+        metrics = dict(observed=row["observed"], repo=repo, repo_id=rid, stars=row["stars"])
+        if search_pages:
+            via = github_search.search_url(day, row["page"])
+            metrics.update(rank=row["position"], growth=row["growth"])
+        else:
+            via = trending.URL
+            metrics.update(rank=row["rank"], today=row["today"])
+        items.append(Signal(uid, repo, f"https://github.com/{repo}",
+                            summary=row["description"], via=via, metrics=metrics))
+    return Batch(items, f"{day} UTC {note}，项目用途和星数真实性待核对")
 
 
 def _papers(db, client):
@@ -139,6 +164,9 @@ def gather(args, sources, channels):
                 print(f"official/{sid} {label}，保留 {result.count}，新增 {result.new}。{result.note}",
                       file=sys.stderr if failed else sys.stdout, flush=True)
                 ok &= not failed
+        if "github" in channels:
+            ok &= collect_feed(db, "trending", lambda: _github(db, client))
+            ok &= collect_feed(db, "github-search", lambda: _github(db, client, search_pages=args.github_pages))
         if "papers" in channels:
             ok &= collect_feed(db, "papers", lambda: _papers(db, client))
     return int(not ok)
