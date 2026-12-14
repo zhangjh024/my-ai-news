@@ -119,6 +119,40 @@ class GatherTest(TestCase):
         self.client.get.assert_not_called()
         self.assertEqual(list(self.directory.iterdir()), [])
 
+    def test_hn_preserves_individual_discussion_urls_and_refreshes_the_same_post(self):
+        from test_discussions import DAY, result, story
+
+        shared = "https://example.org/model/?utm_source=hn"
+        a, b = [dict(story(n, shared), title="AI model") for n in [1, 2]]
+        no_link = dict(story(3, None), title="Ask HN: AI?")
+        log = dict(story(4, "https://example.org/changelog/"), title="Model")
+        self.client.get.side_effect = [result(a, b, no_link, log), result(dict(a, points=105), b, no_link)]
+        args = ("--channel", "hn", "--hn-date", str(DAY))
+        self.assertIn("保留 3", self.call(*args)[1])
+        self.assertIn("首次入库 0", self.call(*args)[1])
+        self.assertTrue(all(c.args[0].startswith("https://hn.algolia.com/") for c in self.client.get.call_args_list))
+        with read_database(self.directory) as db:
+            a, b, c = [json.loads(r[0]) for r in db.execute("SELECT item FROM channel_entries ORDER BY uid")]
+            self.assertEqual((a["url"], b["url"]), (shared, shared))
+            self.assertEqual(a["metrics"]["points"], 105)
+            self.assertNotEqual(a["via"], b["via"])
+            self.assertEqual(c["url"], c["via"])
+
+    def test_hn_overlapping_recheck_keeps_the_good_day_if_the_other_failed(self):
+        from datetime import datetime, timezone
+        from my_ai_news.discussions import Discussion
+
+        post = Discussion(11, datetime.now(timezone.utc), 60, 5, "", "Ask HN")
+        with patch("my_ai_news.discussions.lookup", side_effect=[CollectionError("分页变化"), [post]]) as fetch:
+            code, out, err = self.call("--channel", "hn")
+        self.assertEqual(code, 1)
+        self.assertIn("分页变化", err)
+        self.assertIn("保留 1", out)
+        first, second = [c.args[1] for c in fetch.call_args_list]
+        self.assertEqual((first - second).days, 1)
+        self.assertEqual(self.call("--channel", "hn", "--hn-date", "2999-01-01")[0], 1)
+        self.assertEqual(self.call("--channel", "papers", "--hn-date", str(first))[0], 1)
+
     def test_invalid_batch_not_partially_recorded_and_changelogs_not_selected(self):
         self.client.get.return_value = page(paper())
         self.call("--channel", "papers")

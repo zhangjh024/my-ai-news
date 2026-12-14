@@ -1,14 +1,14 @@
 """Collect public channels in one locked database without issuing a report."""
 
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import sys
 
-from . import github_search, papers, trending, wechat
+from . import discussions, github_search, papers, trending, wechat
 from .catalog import is_changelog
 from .http import CollectionError, Restricted
-from .items import canonical
+from .items import canonical, clean
 from .readers import _plain_text
 from .state import DEFAULT_DIR, database, update
 
@@ -127,6 +127,17 @@ def _wechat(db, client, feed, url):
     return Batch(items, note)
 
 
+def _hn(client, day):
+    posts = discussions.lookup(client, day)
+    items = []
+    for post in posts:
+        thread = f"https://news.ycombinator.com/item?id={post.id}"
+        items.append(Signal(str(post.id), clean(post.title), post.original or thread,
+                            post.created.isoformat(), via=thread,
+                            metrics=dict(points=post.points, comments=post.comments)))
+    return Batch(items, f"UTC 发帖日 {day}，读取时至少 50 分，未访问主帖外链")
+
+
 def _record(db, feed, observed, batch):
     accepted, seen = [], set()
     for item in batch.items:
@@ -180,6 +191,9 @@ def gather(args, sources, channels):
         raise ValueError("--source 只用于已接入的官网来源，请核对来源和渠道")
     if args.account and "wechat" not in channels:
         raise ValueError("--account 只用于 wechat 渠道")
+    today = datetime.now(timezone.utc).date()
+    if args.hn_date and ("hn" not in channels or args.hn_date > today):
+        raise ValueError("--hn-date 只用于 hn 渠道，不能查未来的发帖日")
     feeds = wechat.subscriptions(args.account or SAMPLE_ACCOUNTS) if "wechat" in channels else {}
     client = Client(browser=args.browser, official=True)
     if args.skip_host:
@@ -204,6 +218,10 @@ def gather(args, sources, channels):
         for url, name in feeds.items():
             feed = f"wechat/{name}"
             ok &= collect_feed(db, feed, lambda: _wechat(db, client, feed, url))
+        if "hn" in channels:
+            days = [args.hn_date] if args.hn_date else [today - timedelta(days=n) for n in (1, 2)]
+            for day in days:
+                ok &= collect_feed(db, "hn", lambda: _hn(client, day))
         if "papers" in channels:
             ok &= collect_feed(db, "papers", lambda: _papers(db, client))
     return int(not ok)
