@@ -1,0 +1,77 @@
+from contextlib import redirect_stdout, redirect_stderr
+from io import StringIO
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+
+from my_ai_news.__main__ import main
+from my_ai_news.gather import Batch, Signal, _record
+from my_ai_news.http import CollectionError, Restricted
+from my_ai_news.state import database, read_database
+from test_papers import DAY, page, paper
+from test_state import SOURCE, OTHER, feed
+
+
+class GatherTest(TestCase):
+    def setUp(self):
+        self.directory = Path(self.enterContext(TemporaryDirectory()))
+        self.catalog = self.enterContext(patch("my_ai_news.catalog.load", return_value=[SOURCE, OTHER]))
+        self.client = self.enterContext(patch("my_ai_news.http.Client")).return_value
+
+    def call(self, *args):
+        out, err = StringIO(), StringIO()
+        with patch("sys.argv", ["news", "gather", "--data-dir", str(self.directory), *args]), \
+                redirect_stdout(out), redirect_stderr(err):
+            code = main()
+        return code, out.getvalue(), err.getvalue()
+
+    def test_collect_together_one_failure_does_not_skip_next_source_or_publish(self):
+        self.client.get.side_effect = [feed("new"), CollectionError("未连通"), page(paper())]
+        code, out, err = self.call("--channel", "official", "--channel", "papers")
+        self.assertEqual(code, 1)
+        self.assertIn("official/b 没能核实", err)
+        self.assertIn("papers 保留 1", out)
+        with read_database(self.directory) as db:
+            self.assertEqual(db.execute("SELECT source FROM entries").fetchone()[0], SOURCE.id)
+            self.assertEqual(db.execute("SELECT feed FROM channel_entries").fetchone()[0], "papers")
+            self.assertEqual(db.execute("SELECT count(*) FROM reports").fetchone()[0], 0)
+        self.assertFalse((self.directory / "reports").exists())
+
+    def test_invalid_source_never_falls_back_to_all(self):
+        self.assertEqual(self.call("--channel", "papers", "--source", "a")[0], 1)
+        self.assertEqual(self.call("--channel", "official", "--source", "missing")[0], 1)
+        self.client.get.assert_not_called()
+        self.assertEqual(list(self.directory.iterdir()), [])
+
+    def test_paper_uses_publication_and_listing_days_rechecks_votes_without_duplicate(self):
+        self.client.get.side_effect = [page(paper()), page(paper(votes=20)), Restricted("停止", host="example.org")]
+        args = ("--channel", "papers")
+        self.assertIn("首次入库 1", self.call(*args)[1])
+        self.assertIn("首次入库 0", self.call(*args)[1])
+        self.assertEqual(self.call(*args)[0], 1)
+        self.catalog.assert_not_called()
+        with read_database(self.directory) as db:
+            row, = db.execute("SELECT * FROM channel_entries")
+            item = json.loads(row["item"])
+            self.assertEqual((row["first_run"], row["last_run"]), (1, 2))
+            self.assertEqual((item["published"], item["metrics"]["listed"]), ("2026-01-24", str(DAY)))
+            self.assertEqual(item["metrics"]["votes"], 20)
+            self.assertEqual(db.execute("SELECT count(*) FROM paper_editions").fetchone()[0], 2)
+            self.assertEqual(db.execute("SELECT stopped_host FROM channel_runs WHERE status='error'").fetchone()[0],
+                             "example.org")
+
+    def test_invalid_batch_not_partially_recorded_and_changelogs_not_selected(self):
+        self.client.get.return_value = page(paper())
+        self.call("--channel", "papers")
+        post = Signal("a", "Tool 2.0", "https://example.org/post")
+        with database(self.directory) as db:
+            for bad in [post, Signal("", "Title", post.url), Signal("b", "Article", "file:///etc/passwd")]:
+                with self.assertRaises(CollectionError):
+                    _record(db, "other", "now", Batch([post, bad]))
+            self.assertEqual(db.execute("SELECT count(*) FROM channel_runs").fetchone()[0], 1)
+            _record(db, "other", "now", Batch([post, Signal("log", "Release Notes", post.url),
+                                               Signal("log2", "News", "https://example.org/changelog/")]))
+            self.assertEqual([r[0] for r in db.execute("SELECT uid FROM channel_entries WHERE feed='other'")],
+                             ["a"])

@@ -182,7 +182,7 @@ def run_collection(entries, args, parser):
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(prog="./news", description="AI 官网采集")
+    parser = argparse.ArgumentParser(prog="./news", description="AI 信息采集")
     commands = parser.add_subparsers(dest="command", required=True)
     sources = commands.add_parser("sources", help="列出信源和接入状态")
     actions = sources.add_mutually_exclusive_group()
@@ -235,6 +235,12 @@ def main() -> int:
     search_mode.add_argument("--pages", type=int, default=1, help="首次保存的页数上限，默认只查首页")
     search_mode.add_argument("--on", type=date.fromisoformat, metavar="YYYY-MM-DD",
                              help="只读查看指定 UTC 观察日的已有搜索快照")
+    gather = commands.add_parser("gather", help="统一采集多个渠道，分开保存原始出处，不出报")
+    channels = ("official", "papers")
+    gather.add_argument("--channel", action="append", choices=channels,
+                        help="只采指定渠道，可重复，默认采全部已接入渠道")
+    gather.add_argument("--source", action="append", help="限制官网采集到指定来源 ID，可重复")
+    gather.add_argument("--data-dir", type=Path, help="本地采集目录")
     collect = commands.add_parser("collect", help="采集并保存增量，首次只建基线")
     collect.add_argument("--source", action="append", default=[], help="限制到指定信源 ID，可重复")
     collect.add_argument("--data-dir", type=Path, help="本地状态目录，试跑请用临时目录")
@@ -245,7 +251,7 @@ def main() -> int:
     run.add_argument("--interval", type=int, choices=(1, 2, 3, 4, 6, 8, 12, 24), default=6,
                      help="采集间隔小时数，默认 6")
     run.set_defaults(source=[])
-    for command in (collect, run):
+    for command in (collect, run, gather):
         command.add_argument("--skip-host", action="append", default=[], type=str.lower, metavar="HOST",
                              help="跳过已知受限的完整主机名，记录未核实，可重复指定")
         command.add_argument("--browser", action="store_true",
@@ -262,6 +268,10 @@ def main() -> int:
                       help="按标注的发布日期回看本地记录，不登记出报")
     args = parser.parse_args()
     try:
+        if args.command == "gather":
+            from .gather import gather as collect_channels
+            sources = catalog.load() if not args.channel or "official" in args.channel else []
+            return collect_channels(args, sources, channels)
         if args.command == "skills":
             from .http import Client
             from .skills import check

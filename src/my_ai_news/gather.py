@@ -1,0 +1,144 @@
+"""Collect public channels in one locked database without issuing a report."""
+
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+import json
+import sys
+
+from . import papers
+from .catalog import is_changelog
+from .http import CollectionError, Restricted
+from .items import canonical
+from .state import DEFAULT_DIR, database, update
+
+# Keep the official change log and its delivery checkpoints independent. These
+# tables are created only by gather, not when opening an old archive for reading.
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS channel_runs (
+    id INTEGER PRIMARY KEY,
+    feed TEXT NOT NULL,
+    observed TEXT NOT NULL,
+    status TEXT NOT NULL,
+    accepted INTEGER NOT NULL,
+    note TEXT NOT NULL,
+    stopped_host TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS channel_history ON channel_runs(feed, id);
+CREATE TABLE IF NOT EXISTS channel_entries (
+    feed TEXT NOT NULL,
+    uid TEXT NOT NULL,
+    item TEXT NOT NULL,
+    first_run INTEGER NOT NULL REFERENCES channel_runs(id),
+    last_run INTEGER NOT NULL REFERENCES channel_runs(id),
+    PRIMARY KEY(feed, uid)
+);
+"""
+
+
+@dataclass(frozen=True)
+class Signal:
+    uid: str
+    title: str
+    url: str
+    published: str = ""
+    summary: str = ""
+    via: str = ""
+    metrics: dict = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Batch:
+    items: list[Signal]
+    note: str = ""
+
+
+def _papers(db, client):
+    day = papers.capture(db, client, None)
+    edition = db.execute("""
+        SELECT * FROM paper_editions WHERE day=? ORDER BY id DESC LIMIT 1
+    """, (day.isoformat(),)).fetchone()
+    items = []
+    for row in db.execute("SELECT * FROM daily_papers WHERE edition=? ORDER BY position", (edition["id"],)):
+        pid = row["paper_id"]
+        items.append(Signal(pid, row["title"], f"{papers.URL}/{pid}", row["published"],
+                            via=edition["url"], metrics={
+                                "listed": day.isoformat(), "rank": row["position"], "votes": row["votes"],
+                                "repo": row["repo"], "stars": row["stars"]}))
+    note = f"上榜日 {day}"
+    previous = edition["previous_day"]
+    if previous and not db.execute("SELECT 1 FROM paper_editions WHERE day=?", (previous,)).fetchone():
+        note += f"，未保存上期 {previous}"
+    return Batch(items, note)
+
+
+def _record(db, feed, observed, batch):
+    accepted, seen = [], set()
+    for item in batch.items:
+        if not item.uid or not item.title.strip() or item.uid in seen:
+            raise CollectionError("条目编号重复或缺少标题、编号")
+        seen.add(item.uid)
+        canonical(item.url)
+        if item.via:
+            canonical(item.via)
+        if not is_changelog(item.title, item.url):
+            accepted.append((feed, item.uid, json.dumps(asdict(item), ensure_ascii=False)))
+    note = batch.note
+    if len(seen) > len(accepted):
+        note += f" 排除更新日志或版本说明 {len(seen) - len(accepted)} 条"
+    with db:
+        run = db.execute("""
+            INSERT INTO channel_runs(feed, observed, status, accepted, note, stopped_host)
+            VALUES (?, ?, 'ok', ?, ?, '')
+        """, (feed, observed, len(accepted), note)).lastrowid
+        db.executemany("""
+            INSERT INTO channel_entries VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(feed,uid) DO UPDATE SET item=excluded.item, last_run=excluded.last_run
+        """, ((*row, run, run) for row in accepted))
+        first = db.execute("SELECT count(*) FROM channel_entries WHERE first_run=?", (run,)).fetchone()[0]
+    return f"保留 {len(accepted)}，首次入库 {first}。{note}"
+
+
+def collect_feed(db, feed, read):
+    observed = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    try:
+        detail = _record(db, feed, observed, read())
+    except (CollectionError, ValueError, OverflowError, OSError) as exc:
+        host = exc.host if isinstance(exc, Restricted) else ""
+        with db:
+            db.execute("""
+                INSERT INTO channel_runs(feed, observed, status, accepted, note, stopped_host)
+                VALUES (?, ?, 'error', 0, ?, ?)
+            """, (feed, observed, str(exc), host))
+        print(f"{feed} 没能核实。{exc}", file=sys.stderr, flush=True)
+        return False
+    print(f"{feed} {detail}", flush=True)
+    return True
+
+
+def gather(args, sources, channels):
+    from .http import Client
+
+    channels = set(args.channel or channels)
+    active = {s.id: s for s in sources if s.rule}
+    if args.source and ("official" not in channels or set(args.source) - active.keys()):
+        raise ValueError("--source 只用于已接入的官网来源，请核对来源和渠道")
+    client = Client(browser=args.browser, official=True)
+    if args.skip_host:
+        client.skip_hosts(set(args.skip_host), explicit=True)
+    ok = True
+    with database(args.data_dir or DEFAULT_DIR) as db:
+        db.executescript(_SCHEMA)
+        if "official" in channels:
+            for sid, source in active.items():
+                if args.source and sid not in args.source:
+                    continue
+                observed = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                result = update(db, source, client, observed)
+                failed = result.status in ("error", "partial")
+                label = "没能核实" if failed else "首次建基线" if result.status == "baseline" else "检查完成"
+                print(f"official/{sid} {label}，保留 {result.count}，新增 {result.new}。{result.note}",
+                      file=sys.stderr if failed else sys.stdout, flush=True)
+                ok &= not failed
+        if "papers" in channels:
+            ok &= collect_feed(db, "papers", lambda: _papers(db, client))
+    return int(not ok)
