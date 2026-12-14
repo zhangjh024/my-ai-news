@@ -1141,6 +1141,14 @@
 - 预检后首次运行只请求了 Anthropic 新闻页，首屏保留 24 条，没有新增或修订。因此前的访问限制在请求前跳过 OpenAI 新闻。旧版程序将跳过记作同域名受限，返回失败状态，同时写出当天日报。当天没有再次访问 openai.com 来核对限制是否解除。
 - 同一时段再次执行，没有网络请求，数据库和两期日报校验值不变。用 `report --saved` 取出的日报和文件逐字节一致，停收来源的 15 条历史记录保持原样。
 
+## 2026-12-13 晚间 Google 论文目录又出现 7 个地址
+
+- 逐一打开详情，标题与目录一致，引用日期均只写 2026 年。没能核实何时进入目录，仍只列为待核对。外部日期仅用于对照。
+- [Google 运维团队使用 Gemini CLI](https://research.google/pubs/how-google-sres-use-gemini-cli-to-solve-real-world-outages/)所链的[Google Cloud 博客](https://cloud.google.com/blog/topics/developers-practitioners/how-google-sres-use-gemini-cli-to-solve-real-world-outages)标为 2026-01-22。题名和两位作者一致。[医学 AI 测试](https://research.google/pubs/toward-a-test-of-medical-ai-superintelligence/)的[Crossref 登记](https://api.crossref.org/works/10.1038/s41591-026-04539-8)和 [Crossmark](https://crossmark.crossref.org/dialog/?doi=10.1038%2Fs41591-026-04539-8)都标为 2026-07-27 在线发表。题名一致，期刊原页没能核实。
+- [图像模型评测](https://research.google/pubs/when-backdoors-go-beyond-triggers-semantic-drift-in-diffusion-models-under-encoder-attacks/)只列一位作者，所链 [ACL 题录](https://aclanthology.org/2026.findings-acl.1421/)列两位，标为 2026 年 7 月。[智能体计算的系统安全基础](https://research.google/pubs/sok-systems-security-foundations-for-agentic-computing/)列 12 位作者。所链[预印本](https://arxiv.org/abs/2512.01295)题名少了 SoK 前缀，列 14 位，首次提交于 2025-12-01。
+- [Camera3R](https://research.google/pubs/camera3r-feed-forward-3d-reconstruction-from-heterogeneous-camera-models/)与所链[预印本](https://arxiv.org/abs/2611.13453)题名相同，第二作者分别为 Verse Zhou 和 Yunwen Zhou。预印本首次提交于 2026-11-10。[跨地区调查](https://research.google/pubs/that-experience-still-haunts-me-to-this-day-a-multi-country-survey-of-ai-image-based-sexual-abuse-victimization/)与[同一 DOI 的 Crossref 登记](https://api.crossref.org/works/10.1080/10447318.2026.2723677)所列四位作者相同，题名分别用了 Multi-Country 和 Multi-Region。登记的在线发表日为 2026-09-08。期刊原页没能核实。
+- [llms.txt 综述](https://research.google/pubs/manifest-assisted-retrieval-in-artificial-intelligence-search-evidence-gaps-and-a-security-evaluation-framework-for-llmstxt/)的 Google 详情没有原文下载链接。[题名相似的预印本](https://arxiv.org/abs/2610.38361)标题结尾不同，署名也不同，没能核实对应关系。
+
 ## 待定
 
 - Google 开发者博客可以沿用全栏目、只收 AI 和 Gemini，或保留全栏目并单列疑似客户案例复核。建议选最后一种。抽查时白名单会漏掉 5 篇与 AI 相关的文章，不能把标签外的内容一概排除。
