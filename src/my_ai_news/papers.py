@@ -13,6 +13,7 @@ from .http import Client, CollectionError
 from .items import clean
 from .readers import text
 from .report import _safe
+from .trending import public_readme
 
 URL = "https://huggingface.co/papers"
 
@@ -31,15 +32,9 @@ def paper_id(link):
 def readme_paper(data, repo, rid, pid):
     """Confirm an explicit paper link on the public project page. Never follow it."""
     try:
-        doc = html.fromstring(data.decode("utf-8"))
-        url = f"https://github.com/{repo}"
-        if doc.xpath('//meta[@property="og:url"]/@content') != [url]:
-            raise CollectionError("仓库规范地址与榜单不一致")
-        for key, value in (("id", str(rid)), ("nwo", repo), ("public", "true"), ("is_fork", "false")):
-            name = "octolytics-dimension-repository_" + key
-            if doc.xpath('//meta[@name=$name]/@content', name=name) != [value]:
-                raise CollectionError("没能核实仓库编号、全名、公开状态或原始仓库身份")
-        article, = doc.xpath('//article[contains(concat(" ", normalize-space(@class), " "), " markdown-body ")]')
+        number, article = public_readme(data, repo)
+        if number != rid:
+            raise CollectionError("仓库编号与搜索结果不同")
         links = {}
         for a in article.xpath(".//a[@href]"):
             href = a.get("href")

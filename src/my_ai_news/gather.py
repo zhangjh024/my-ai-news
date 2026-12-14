@@ -110,6 +110,31 @@ def _papers(db, client, requested=None):
     return Batch(items, note)
 
 
+def _community_project(db, client, repo):
+    """Only resolve a repository root actually observed in a public post."""
+    url = f"https://github.com/{repo}"
+    for feed, raw in db.execute("SELECT feed,item FROM channel_entries WHERE feed IN ('hn','v2ex')"):
+        item = json.loads(raw)
+        links = ([item["url"]] if feed == "hn" else
+                 [r["url"] for r in item["metrics"]["references"] if r["kind"] == "项目"])
+        if any(canonical(link).casefold() == url.casefold() for link in links):
+            break
+    else:
+        raise CollectionError("本地社区主帖没有这个项目的直接链接")
+    rid, description = trending.project(client.get(url, follow=False), repo)
+    previous = {r[0] for r in db.execute("""
+        SELECT json_extract(item,'$.metrics.repo_id') FROM channel_entries
+        WHERE (feed IN ('trending','github-search') OR feed LIKE 'github/%')
+        AND json_extract(item,'$.metrics.repo')=? COLLATE NOCASE
+    """, (repo,)) if r[0]}
+    if previous and previous != {rid}:
+        raise CollectionError("项目全名对应的仓库编号发生变化，暂不关联")
+    stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    item = Signal(f"id:{rid}", repo, url, summary=description,
+                  metrics=dict(repo=repo, repo_id=rid, observed=stamp, homepage=True))
+    return Batch([item], "已核对主帖中的公开仓库及简介，未下载或运行代码")
+
+
 def _paper_repo(db, client, pid):
     row = db.execute("""
         SELECT json_extract(item,'$.metrics.repo') FROM channel_entries WHERE feed='papers' AND uid=?
@@ -297,6 +322,11 @@ def gather(args, sources, channels):
         raise ValueError("--account 只用于 wechat 渠道")
     if args.circle and "jike" not in channels:
         raise ValueError("--circle 只用于 jike 渠道")
+    if args.check_repo is not None and ("github" not in (args.channel or ())
+            or not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+", args.check_repo)
+            or args.check_repo.split("/")[1] in (".", "..")
+            or is_changelog(args.check_repo, "https://github.com/" + args.check_repo)):
+        raise ValueError("--check-repo 需要明确指定 github 渠道和要核对的仓库全名")
     today = datetime.now(timezone.utc).date()
     if args.hn_date and ("hn" not in channels or args.hn_date > today):
         raise ValueError("--hn-date 只用于 hn 渠道，不能查未来的发帖日")
@@ -341,6 +371,8 @@ def gather(args, sources, channels):
                 ok &= collect_feed(db, "hn", lambda: _hn(client, day), day=day)
         if "v2ex" in channels:
             ok &= collect_feed(db, "v2ex", lambda: _v2ex(client))
+        if name := args.check_repo:
+            ok &= collect_feed(db, "github/" + name.casefold(), lambda: _community_project(db, client, name))
         for name, url in circles.items():
             ok &= collect_feed(db, "jike/" + name, lambda: _jike(client, name, url))
         if "papers" in channels:

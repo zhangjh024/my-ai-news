@@ -243,6 +243,8 @@ def main() -> int:
     gather.add_argument("--source", action="append", help="限制官网采集到指定来源 ID，可重复")
     gather.add_argument("--github-pages", type=int, choices=(1, 2), default=1,
                         help="GitHub 新建仓库首次采样的页数上限，默认只查首页")
+    gather.add_argument("--check-repo", metavar="OWNER/NAME",
+                        help="在 github 渠道另核对一个已由社区主帖直接链接的公开项目首页")
     gather.add_argument("--account", action="append", help="公众号清单中的完整名称，可重复，默认小样本")
     gather.add_argument("--circle", action="append", help="社区清单中的即刻圈子全名，可重复，默认 AI探索站")
     gather.add_argument("--hn-date", type=date.fromisoformat, metavar="YYYY-MM-DD",

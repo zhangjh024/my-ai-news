@@ -112,6 +112,8 @@ def observations(db, sources):
         if is_changelog(item.title, item.url):
             continue
         feed = row["feed"]
+        if feed.startswith("github/"):
+            labels[feed] = "GitHub 项目页"
         if feed == "papers" and (proof := proofs.get(item.uid)):
             if proof["repo"] == item.metrics["repo"] and paper_id(proof["href"]) == item.uid:
                 item.metrics["repo_check"] = {k: proof[k] for k in ("repo_id", "href", "observed")}

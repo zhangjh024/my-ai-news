@@ -45,8 +45,39 @@ class GatherTest(TestCase):
         self.assertEqual(self.call("--check-paper-repo", "2602.12345")[0], 1)
         self.assertEqual(self.call("--channel", "github", "--check-paper-repo", "../demo")[0], 1)
         self.assertEqual(self.call("--channel", "hn", "--check-paper-repo", "2602.12345")[0], 1)
+        self.assertEqual(self.call("--check-repo", "Org/Tool")[0], 1)
+        for name in ("../Tool", "Org/..", "Org/Tool/pull/4", "https://example.org", "Org/Changelog"):
+            self.assertEqual(self.call("--channel", "github", "--check-repo", name)[0], 1)
         self.client.get.assert_not_called()
         self.assertEqual(list(self.directory.iterdir()), [])
+
+    def test_project_check_needs_prior_root_link_and_matching_public_metadata(self):
+        from my_ai_news.gather import _community_project, _SCHEMA
+        from test_paper_links import PAGE, NAME, URL
+
+        html = ('<meta property="og:description" content="AI demo - Org/Tool">'
+                '<h2>About</h2><p>AI demo</p>' + PAGE)
+        with database(self.directory) as db:
+            db.executescript(_SCHEMA)
+            _record(db, "hn", "now", Batch([Signal("1", "Feedback", URL + "/issues/1")]))
+            with self.assertRaises(CollectionError):
+                _community_project(db, self.client, NAME)
+            self.client.get.assert_not_called()
+            ref = dict(kind="项目", repo=NAME.lower(), url=URL)
+            topic = Signal("2", "Introducing Tool", "https://www.v2ex.com/t/2", metrics=dict(references=[ref]))
+            _record(db, "v2ex", "now", Batch([topic]))
+            self.client.get.return_value = html.encode()
+            batch = _community_project(db, self.client, NAME)
+            self.client.get.assert_called_once_with(URL, follow=False)
+            item, = batch.items
+            self.assertEqual((item.title, item.url, item.summary, item.uid), (NAME, URL, "AI demo", "id:51"))
+            self.assertEqual(item.metrics["repo_id"], 51)
+            _record(db, "github/org/tool", "now", batch)
+            for bad in (html.replace("51", "71"), html.replace("AI demo -", "Other -"),
+                        html.replace("true", "false"), html.replace("<article", "<div")):
+                self.client.get.return_value = bad.encode()
+                with self.assertRaises(CollectionError):
+                    _community_project(db, self.client, NAME)
 
     def test_one_call_collects_across_five_channels_and_reuses_snapshots(self):
         from datetime import datetime, timezone

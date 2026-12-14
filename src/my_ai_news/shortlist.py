@@ -61,6 +61,7 @@ def _evidence(ref):
     item = ref.item
     return {"channel": ref.channel, "feed": ref.feed, "label": ref.label, "uid": item.uid,
             "title": item.title, "url": item.url, "via": item.via, "published": item.published,
+            "description": item.summary if ref.channel == "github" else "",
             "observed": ref.observed, "first_seen": ref.first_seen, "metrics": item.metrics}
 
 
@@ -146,6 +147,8 @@ def render(result, *, as_json=False):
         for source in item["sources"]:
             title = f" · {source['title']}" if source["title"] != item["title"] else ""
             lines.append(f"  {source['label']}{title}  {source['url']}")
+            if source["description"]:
+                lines.append(f"    仓库简介  {source['description']}")
             if source["via"] and source["via"] != source["url"] and source["channel"] == "hn":
                 lines.append(f"    讨论帖  {source['via']}")
             if proof := source["metrics"].get("repo_check"):

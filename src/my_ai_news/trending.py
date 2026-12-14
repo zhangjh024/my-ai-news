@@ -23,6 +23,39 @@ class Repository:
     description: str = ""
 
 
+def public_readme(data, repo):
+    """Match the public repository, not a fork, redirect, profile or search result."""
+    try:
+        doc = html.fromstring(data.decode("utf-8"))
+        url = f"https://github.com/{repo}"
+        if doc.xpath('//meta[@property="og:url"]/@content') != [url]:
+            raise CollectionError("仓库规范地址与请求地址不一致")
+        for key, value in (("nwo", repo), ("public", "true"), ("is_fork", "false")):
+            name = "octolytics-dimension-repository_" + key
+            if doc.xpath('//meta[@name=$name]/@content', name=name) != [value]:
+                raise CollectionError("没能核实仓库全名、公开状态或原始仓库身份")
+        raw, = doc.xpath('//meta[@name="octolytics-dimension-repository_id"]/@content')
+        if not re.fullmatch("[1-9][0-9]*", raw) or int(raw) >= 2**63:
+            raise CollectionError("没能核实仓库编号")
+        article, = doc.xpath('//article[contains(concat(" ", normalize-space(@class), " "), " markdown-body ")]')
+        return int(raw), article
+    except (ValueError, etree.LxmlError) as exc:
+        raise CollectionError("无法核对仓库 README") from exc
+
+
+def project(data, repo):
+    rid, article = public_readme(data, repo)
+    doc = article.getroottree()
+    about = {text(p) for p in doc.xpath('//h2[normalize-space(.)="About"]/following-sibling::p[1]')}
+    if len(about) != 1 or not text(article):
+        raise CollectionError("仓库缺少可核对的简介或 README")
+    description = about.pop()
+    if (not description or doc.xpath('//meta[@property="og:description"]/@content')
+            != [f"{description} - {repo}"]):
+        raise CollectionError("仓库简介与页面分享说明不一致")
+    return rid, description
+
+
 def _repository_id(link) -> int | None:
     """Use only metadata attached to the visible repository title."""
     try:
