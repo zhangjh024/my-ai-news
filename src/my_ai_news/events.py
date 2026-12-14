@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
 import re
+import unicodedata
 from urllib.parse import urlsplit
 
 from .catalog import is_changelog
@@ -146,7 +147,8 @@ def _order(ref):
     order = {"official": 0, "hf-blog": 1, "papers": 2, "github": 3, "wechat": 4}
     derivative = ref.feed == "models" and ref.item.metrics["group"] != ref.item.uid
     return (bool(ref.item.metrics.get("review")), order.get(ref.channel, 5),
-            derivative, bool(ref.original and canonical(ref.original) != canonical(ref.item.url)),
+            ref.feed == "official/openai-community", derivative,
+            bool(ref.original and canonical(ref.original) != canonical(ref.item.url)),
             ref.feed, ref.item.uid)
 
 
@@ -164,10 +166,97 @@ def group(records, repo_ids=None):
     return [Event(key, sorted(items, key=_order)) for key, items in groups.items()]
 
 
+_DASHES = str.maketrans("‐‑‒–—−", "------")
+_NAME = r"[A-Za-z][A-Za-z0-9]*(?:[-.][A-Za-z0-9]+)*(?: (?:[0-9][A-Za-z0-9.-]*|[A-Z][A-Za-z0-9-]*)){0,2}"
+_ANNOUNCEMENT = re.compile(
+    rf"^(?i:introducing|announcing|launching) (?P<english>{_NAME})(?: with |$)"
+    rf"|(?<![A-Za-z0-9.-])(?P<before>{_NAME})\s*(?:预览版|正式版|全新|正式|震撼|首发|重磅)*"
+    rf"(?:发布$|上线(?=$|[\u4e00-\u9fff]+(?:AI)?平台)|开源$)"
+    rf"|(?:发布|上线|开源)[\u4e00-\u9fff ]*?(?P<after>{_NAME})$"
+)
+_NON_LAUNCH = re.compile(
+    r"评测|实测|对比|价格|降价|涨价|解读|猜测|传闻|泄[漏露]|预告|即将|将发布|教程|发布会|报告|[?？]"
+    r"|system card|model card|benchmark|evaluation|safety|pricing|(?<![a-z])review|rumou?r|coming soon", re.I)
+
+
+def _launch(ref):
+    """Only an explicit release of a distinctive product, not a name mention."""
+    if ref.channel not in ("official", "wechat") or ref.item.metrics.get("review"):
+        return None
+    title = unicodedata.normalize("NFKC", ref.item.title).translate(_DASHES)
+    if not _published_day(ref.item.published) or _NON_LAUNCH.search(title):
+        return None
+    # Keep a secondary announcement in its own source title, not as a bridge
+    # between releases. Ignore a leading exclamation such as 重磅！
+    first = re.split(r"[,:!|;。]", re.sub(r"^(?:重磅|刚刚)!\s*", "", title), maxsplit=1)[0].strip()
+    match = _ANNOUNCEMENT.search(first)
+    if not match:
+        return None
+    product = next(v for v in match.groups() if v)
+    product = re.sub(r" (?i:preview)$", "", product)
+    if not (re.search(r"[0-9]", product) or re.search(r"[a-z][A-Z][a-z]", product)):
+        return None
+    if re.search(r"预览|preview", first, re.I):
+        phase = "preview"
+    elif re.search(r"内测|公测|测试版|beta|alpha\b", first, re.I):
+        return None
+    elif "开源" in first:
+        phase = "open-source"
+    else:
+        phase = "launch"
+    return product.casefold(), phase
+
+
+def _same_release(events):
+    # Never use a shared launch phrase to bypass the redirect checks for
+    # publishers. An official forum cross-post must repeat the original lead.
+    feeds = [r.feed for e in events for r in e.sources]
+    if len(feeds) != len(set(feeds)):
+        return False
+    originals = [e.primary for e in events if e.primary.channel == "official"]
+    if len(originals) <= 1:
+        return True
+    if {r.feed for r in originals} != {"official/openai-news", "official/openai-community"}:
+        return False
+    leads = sorted((r.item.summary for r in originals), key=len)
+    return len(leads[0]) >= 40 and leads[0].endswith(".") and leads[1].startswith(leads[0])
+
+
+def combine_releases(events):
+    """A release can have several original URLs. A common topic is insufficient."""
+    candidates = defaultdict(list)
+    for event in events:
+        ref = event.primary
+        if launch := _launch(ref):
+            candidates[(*launch, ref.day)].append(event)
+    # Two WeChat publishers can share a calendar day in Beijing but not UTC.
+    # Compare only within that channel on the second pass, without chaining.
+    combined, used = [], set()
+
+    def merge(local=False):
+        for key, matches in candidates.items():
+            if len(matches) < 2 or not _same_release(matches):
+                continue
+            if not local and all(e.primary.channel == "wechat" for e in matches):
+                continue
+            refs = [r for e in matches for r in e.sources]
+            combined.append(Event(("release", *key), sorted(refs, key=_order)))
+            used.update(e.key for e in matches)
+
+    merge()
+    candidates.clear()
+    for event in events:
+        ref = event.primary
+        if event.key not in used and ref.channel == "wechat" and (launch := _launch(ref)):
+            candidates[(*launch, ref.item.published[:10])].append(event)
+    merge(local=True)
+    return [e for e in events if e.key not in used] + combined
+
+
 def from_archive(db, sources):
     # Detect name reuse even if the older repository is outside the selected window.
     ids = []
     for table in ("github_search", "github_trending"):
         if "repo_id" in {r[1] for r in db.execute(f"PRAGMA table_info({table})")}:
             ids.extend(db.execute(f"SELECT DISTINCT repo, repo_id FROM {table} WHERE repo_id IS NOT NULL"))
-    return group(observations(db, sources), ids)
+    return combine_releases(group(observations(db, sources), ids))

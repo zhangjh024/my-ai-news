@@ -2,7 +2,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
-from my_ai_news.events import Evidence, group, from_archive
+from my_ai_news.events import Evidence, combine_releases, group, from_archive
 from my_ai_news.gather import Batch, Signal, _record, _SCHEMA
 from my_ai_news.state import database, read_database
 from test_state import SOURCE, feed, run
@@ -93,3 +93,69 @@ class TestEventIdentity(TestCase):
             self.assertEqual(sorted(len(e.sources) for e in events), [1, 2])
             self.assertEqual(db.execute("SELECT count(*) FROM entries").fetchone()[0], 4)
         self.assertEqual(before, path.read_bytes())
+
+
+class TestReleaseMatching(TestCase):
+    def releases(self, *items):
+        return combine_releases(group(items))
+
+    def test_release_and_discussion_choose_original_and_preserve_secondary_headlines(self):
+        lead = "We're introducing Lab-3.1 Nova, a new model for extended tasks."
+        source = ref("official/openai-news", "https://lab.org/new", "Introducing Lab‑3.1 Nova",
+                     published="2026-02-01T18:00:00Z", summary=lead)
+        forum = ref("official/openai-community", "https://community.lab.org/post",
+                    "Introducing Lab-3.1 Nova with new capabilities", published="2026-02-01",
+                    summary=lead + " More detail.")
+        mention = ref("hn", source.item.url + "/", "Lab 3", via="https://news.ycombinator.com/item?id=8")
+        story = ref("wechat/Tech", "https://example.org/news", "重磅！Lab-3.1 Nova震撼发布！其他消息",
+                    published="2026-02-02T07:30:00+08:00")
+        for rows in ((forum, mention, story, source), (source, story, mention, forum)):
+            event, = self.releases(*rows)
+            self.assertEqual(event.key, ("release", "lab-3.1 nova", "launch", "2026-02-01"))
+            self.assertEqual(event.primary, source)
+            self.assertEqual(len(event.sources), 4)
+            self.assertIn(story, event.sources)
+            self.assertEqual(story.item.published, "2026-02-02T07:30:00+08:00")
+
+    def test_same_day_and_version_not_enough_to_merge_different_events(self):
+        source = ref("official/lab", "https://lab.org/new", "Introducing Lab-3.1 Nova")
+        for title in ("Lab-3.1 Nova 系统卡", "Lab-3.1 Nova 实测", "Lab-3.1 Nova价格发布",
+                      "Lab-3.1 Nova 预览版发布", "Lab-3.1 Nova开源", "Lab-3.1 Nova API发布",
+                      "Lab-3.1 Nova Mini发布", "Lab-3.2 Nova发布", "Lab-3.1 Nova 即将发布",
+                      "Lab-3.1 Nova发布会", "Lab-3.1 Nova发布？", "Lab-3.1 Nova System Card",
+                      "Introducing Lab-3.1 Nova with pricing changes"):
+            with self.subTest(title=title):
+                other = ref("wechat/news", "https://example.org/other", title)
+                self.assertEqual(len(self.releases(source, other)), 2)
+        for day in ("2026-02", "", "2026-02-04"):
+            other = ref("wechat/news", "https://example.org/other", "Lab-3.1 Nova发布", published=day)
+            self.assertEqual(len(self.releases(source, other)), 2)
+
+    def test_preserve_different_phases_and_keep_other_products_in_original_titles(self):
+        rows = [ref("wechat/A", "https://example.org/a", "Lab4-Max 预览版首发上线"),
+                ref("wechat/B", "https://example.org/b", "Lab4-Max 预览版上线，Tool 1.0 Preview 发布"),
+                ref("wechat/A", "https://example.org/c", "Lab4-Max 正式上线"),
+                ref("wechat/B", "https://example.org/d", "Lab4-Max首发上线"),
+                ref("wechat/C", "https://example.org/e", "Tool 1.0 Preview 发布")]
+        groups = self.releases(*rows)
+        self.assertEqual(sorted(len(e.sources) for e in groups), [1, 2, 2])
+        self.assertEqual({e.key[2] for e in groups if e.key[0] == "release"}, {"preview", "launch"})
+        self.assertTrue(any(rows[1] in e.sources for e in groups))
+
+    def test_two_accounts_same_beijing_day_and_never_two_from_one_account(self):
+        a = ref("wechat/A", "https://example.org/1", "VideoLab全新发布", published="2026-02-02T01:00:00+08:00")
+        b = ref("wechat/B", "https://example.org/2", "发布视频模型 VideoLab", published="2026-02-02T17:00:00+08:00")
+        event, = self.releases(a, b)
+        self.assertEqual(event.key[-1], "2026-02-02")
+        c = ref("wechat/A", "https://example.org/3", "VideoLab全新发布", published=a.item.published)
+        self.assertEqual(len(self.releases(a, b, c)), 3)
+        d = ref("wechat/C", "https://example.org/4", "VideoLab全新发布", published="2026-02-01T22:00:00+08:00")
+        self.assertEqual(len(self.releases(a, d)), 2)
+
+    def test_release_heuristics_cannot_replace_redirect_checks_or_shared_official_intro(self):
+        headline = "Introducing Model 4"
+        for first, second in (("google-innovation", "deepmind-news"), ("openai-news", "openai-community")):
+            a = ref("official/" + first, "https://example.org/1", headline)
+            b = ref("official/" + second, "https://example.org/2", headline)
+            c = ref("wechat/News", "https://example.org/3", "Model 4 发布")
+            self.assertEqual(len(self.releases(a, b, c)), 3)
