@@ -177,6 +177,11 @@ class TestGoogleOriginals(TestCase):
         self.assertEqual(self.db.execute("SELECT count(*) FROM changes").fetchone()[0], 0)
 
     def test_unreadable_news_page_withdraws_only_the_proof_being_checked(self):
+        from my_ai_news.events import from_archive
+
+        def stories():
+            return [e for e in from_archive(self.db, self.sources) if e.url in (self.article, self.origin)]
+
         for source in self.sources:
             self.collect(source, fresh=False)
         now = datetime.fromisoformat(NOW)
@@ -190,6 +195,8 @@ class TestGoogleOriginals(TestCase):
         for failure in (CollectionError("offline"), "<main></main>", Restricted("stop", host="deepmind.google")):
             with self.subTest(failure=failure):
                 self.check_join(render(self.db, self.sources, now))
+                merged, = stories()
+                self.assertEqual((merged.title, len(merged.sources)), ("Original", 2))
                 self.card = failure
                 self.calls.clear()
                 result = self.collect(self.dm)
@@ -198,6 +205,7 @@ class TestGoogleOriginals(TestCase):
                 self.assertEqual(result.status, "partial" if isinstance(failure, Restricted) else "ok")
                 self.assertIn("新增 **2**", render(self.db, self.sources, now))
                 self.assertIn("**2**", published_on(self.db, self.sources, self.day))
+                self.assertEqual({e.title for e in stories()}, {"Original", "Featured"})
                 self.assertEqual([r[0] for r in self.db.execute("SELECT origin FROM verified_articles")], ["other"])
                 self.card = visible
                 self.assertEqual(self.collect(self.dm).new, 0)
