@@ -6,7 +6,7 @@ import json
 import re
 import sys
 
-from . import discussions, github_search, hf_blog, models, papers, skills, terminal_bench, trending, wechat
+from . import discussions, github_search, hf_blog, jike, models, papers, skills, terminal_bench, trending, wechat
 from .catalog import is_changelog
 from .http import CollectionError, Restricted
 from .items import canonical, clean
@@ -190,6 +190,14 @@ def _hf_blog(client):
     return Batch(items, f"{marked} 篇作者均有 HF 标记，不能由此认定机构正式发稿")
 
 
+def _jike(client, name, url):
+    posts, total = jike.listing(client.get(url), name, url)
+    items = [Signal(p.uid, p.excerpt, "https://m.okjike.com/originalPosts/" + p.uid,
+                    p.published, via=url, metrics=dict(likes=p.likes, comments=p.comments, excerpt=True))
+             for p in posts]
+    return Batch(items, f"首页 {total} 张卡片，只取文字线索，非连续时间线，可能漏收")
+
+
 def _skills(client):
     listings, shown, through = skills.listing(client)
     items = []
@@ -287,6 +295,8 @@ def gather(args, sources, channels):
         raise ValueError("--source 只用于已接入的官网来源，请核对来源和渠道")
     if args.account and "wechat" not in channels:
         raise ValueError("--account 只用于 wechat 渠道")
+    if args.circle and "jike" not in channels:
+        raise ValueError("--circle 只用于 jike 渠道")
     today = datetime.now(timezone.utc).date()
     if args.hn_date and ("hn" not in channels or args.hn_date > today):
         raise ValueError("--hn-date 只用于 hn 渠道，不能查未来的发帖日")
@@ -297,6 +307,7 @@ def gather(args, sources, channels):
             or not set(args.channel or ()) & {"github", "papers"}):
         raise ValueError("--check-paper-repo 需要论文编号和明确指定的 github 或 papers 渠道")
     feeds = wechat.subscriptions(args.account or SAMPLE_ACCOUNTS) if "wechat" in channels else {}
+    circles = jike.circles(args.circle or ("AI探索站",)) if "jike" in channels else {}
     client = Client(browser=args.browser, official=True)
     if args.skip_host:
         client.skip_hosts(set(args.skip_host), explicit=True)
@@ -330,6 +341,8 @@ def gather(args, sources, channels):
                 ok &= collect_feed(db, "hn", lambda: _hn(client, day), day=day)
         if "v2ex" in channels:
             ok &= collect_feed(db, "v2ex", lambda: _v2ex(client))
+        for name, url in circles.items():
+            ok &= collect_feed(db, "jike/" + name, lambda: _jike(client, name, url))
         if "papers" in channels:
             ok &= collect_feed(db, "papers", lambda: _papers(db, client, args.papers_date), day=args.papers_date)
         if pid := args.check_paper_repo:

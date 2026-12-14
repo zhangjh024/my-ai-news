@@ -154,11 +154,13 @@ def classify(event: Event, *, edition=None) -> Choice:
         if _CHANGE.search(title) or _RISK.search(title) or _RESEARCH.search(title):
             return choice("keep", "公众号订阅可见发布或研究线索，正文未核实")
         return choice("review", "公众号标题涉及 AI，具体事件尚未核实")
-    if channel in ("hn", "v2ex"):
+    if channel in ("hn", "v2ex", "jike"):
         if title.endswith(("?", "？")) or title.casefold().startswith("ask hn:"):
             return choice("review", "社区提问，尚未确认具体事件")
         if _RISK.search(title):
             return choice("keep", "社区安全线索，需回查原始披露")
+        if channel == "jike" and not _CHANGE.search(title):
+            return choice("review", "来自即刻的文字摘录，尚未确认独立发布或原文")
         if (item.metrics.get("references") or title.casefold().startswith("show hn:")
                 or _CHANGE.search(title) or _RESEARCH.search(title)):
             return choice("keep", "社区中的 AI 项目、技术或政策线索，未独立核实")

@@ -115,7 +115,7 @@ def observations(db, sources):
         if feed == "papers" and (proof := proofs.get(item.uid)):
             if proof["repo"] == item.metrics["repo"] and paper_id(proof["href"]) == item.uid:
                 item.metrics["repo_check"] = {k: proof[k] for k in ("repo_id", "href", "observed")}
-        label = labels.get(feed, feed.replace("wechat/", "公众号 · "))
+        label = labels.get(feed, feed.replace("wechat/", "公众号 · ").replace("jike/", "即刻摘录 · "))
         yield Evidence(feed, label, item, row["first_seen"], row["observed"])
 
 

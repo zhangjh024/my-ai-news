@@ -237,13 +237,14 @@ def main() -> int:
                              help="只读查看指定 UTC 观察日的已有搜索快照")
     gather = commands.add_parser("gather", help="统一采集多个渠道，分开保存原始出处，不出报")
     channels = ("official", "github", "wechat", "hn", "v2ex", "papers", "hf-blog", "skills")
-    available = (*channels, "terminal-bench", "models")
+    available = (*channels, "terminal-bench", "models", "jike")
     gather.add_argument("--channel", action="append", choices=available,
                         help="只采指定渠道，可重复，默认采 " + "、".join(channels))
     gather.add_argument("--source", action="append", help="限制官网采集到指定来源 ID，可重复")
     gather.add_argument("--github-pages", type=int, choices=(1, 2), default=1,
                         help="GitHub 新建仓库首次采样的页数上限，默认只查首页")
     gather.add_argument("--account", action="append", help="公众号清单中的完整名称，可重复，默认小样本")
+    gather.add_argument("--circle", action="append", help="社区清单中的即刻圈子全名，可重复，默认 AI探索站")
     gather.add_argument("--hn-date", type=date.fromisoformat, metavar="YYYY-MM-DD",
                         help="仅查该 UTC 发帖日的 Hacker News，默认查最近两个完整 UTC 日")
     gather.add_argument("--papers-date", type=date.fromisoformat, metavar="YYYY-MM-DD",
