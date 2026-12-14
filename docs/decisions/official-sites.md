@@ -1167,6 +1167,12 @@
 - 归档卡片只用来填补缺口。按原来的分类筛选，未显示日期的卡片留空，已有导语不拿卡片覆盖，不收旧记录之后更早的文章。缺页、顺序不符、重复和访问受限时均未推进成功位置。
 - 把实读的两页和订阅放入独立临时库回放上面的 16 种位置。8 种只读订阅，3 种另读首页，5 种还读第二页。逐一对照日报，原文链接集合都和预期一致。模拟移过 12 篇时收回符合分类的 8 篇，包含先前核过原文的 3 篇。每种再次采集都只读订阅，没有新增或修订。
 
+## 2026-12-13 对照 Meta 新闻 AI 标签页的前两页与订阅
+
+- [订阅](https://about.fb.com/news/tag/ai/feed/)明确链接到 [AI 标签页](https://about.fb.com/news/tag/ai/)。页面和它给出的[第二页](https://about.fb.com/news/tag/ai/page/2/)各有 14 篇，28 个地址各不相同，每张卡片都有 AI 标签。订阅覆盖首页前 10 篇，标题、链接和归一到 UTC 的发布时间都相符。
+- 每张卡片同时给出发布和更新时间，按 UTC 取日时有 13 篇两者不同。例如[与美国高校的合作](https://about.fb.com/news/2026/10/meta-partners-with-five-us-universities-to-accelerate-medical-and-scientific-breakthroughs/)发布于 10 月 28 日，更新于 12 月 8 日。又逐一对照了首页订阅以外的 [Muse Wonder](https://about.fb.com/news/2026/10/introducing-muse-wonder-models/)、[数据中心误解](https://about.fb.com/news/2026/10/debunking-the-biggest-data-center-myths/)、[数据中心与 AI](https://about.fb.com/news/2026/10/meta-data-centers-ai-approach/)和[小企业应用](https://about.fb.com/news/2026/09/introducing-muse-small-business/)，发布日期与原文一致。
+- 将连续 10 篇当作上次记录，逐次平移。19 种位置有 10 种只读订阅接不上。只核对现有的 AI 标签范围，不引入新闻总页的其他文章。
+
 ## 待定
 
 - Google 开发者博客可以沿用全栏目、只收 AI 和 Gemini，或保留全栏目并单列疑似客户案例复核。建议选最后一种。抽查时白名单会漏掉 5 篇与 AI 相关的文章，不能把标签外的内容一概排除。
