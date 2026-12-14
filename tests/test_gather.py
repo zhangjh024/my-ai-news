@@ -242,3 +242,17 @@ class GatherTest(TestCase):
             self.assertEqual(len({i["url"] for i in rows}), 1)
             self.assertFalse(any(i["published"] for i in rows))
             self.assertEqual(rows[0]["metrics"]["rate"], "49% ± 1.4%")
+
+    def test_models_keep_original_links_and_stop_before_any_gated_selection(self):
+        from test_models import NAMES, home, detail
+
+        self.client.get.side_effect = [home(), detail(NAMES[0]), detail(NAMES[1], "quantized"),
+                                       detail(NAMES[2], "adapter"), home().replace(b'"gated": false', b'"gated": true')]
+        args = ("--channel", "models")
+        self.assertIn("保留 3", self.call(*args)[1])
+        self.assertIn("受限", self.call(*args)[2])
+        self.assertEqual(self.client.get.call_count, 5)
+        with read_database(self.directory) as db:
+            items = [json.loads(r[0]) for r in db.execute("SELECT item FROM channel_entries ORDER BY rowid")]
+            self.assertEqual([i["metrics"]["group"] for i in items], [NAMES[0], NAMES[0], NAMES[2]])
+            self.assertEqual(len({i["url"] for i in items}), 3)

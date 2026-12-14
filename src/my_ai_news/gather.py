@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import sys
 
-from . import discussions, github_search, hf_blog, papers, skills, terminal_bench, trending, wechat
+from . import discussions, github_search, hf_blog, models, papers, skills, terminal_bench, trending, wechat
 from .catalog import is_changelog
 from .http import CollectionError, Restricted
 from .items import canonical, clean
@@ -179,6 +179,13 @@ def _bench(client):
     return Batch(items, f"Terminal-Bench {version}，发布日期不代表首次上榜时间")
 
 
+def _models(client):
+    chosen = models.sample(client, [1, 2, 3])
+    items = [Signal(m.name, m.name, m.url, via=models.LIST,
+                    metrics=dict(rank=m.rank, group=m.group, relation=m.relation)) for m in chosen]
+    return Batch(items, "仅核对前三项公开模型卡片和关系树，未下载权重")
+
+
 def _record(db, feed, observed, batch):
     accepted, seen = [], set()
     for item in batch.items:
@@ -273,4 +280,6 @@ def gather(args, sources, channels):
             ok &= collect_feed(db, "skills", lambda: _skills(client))
         if "terminal-bench" in channels:
             ok &= collect_feed(db, "terminal-bench", lambda: _bench(client))
+        if "models" in channels:
+            ok &= collect_feed(db, "models", lambda: _models(client))
     return int(not ok)

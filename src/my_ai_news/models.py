@@ -1,5 +1,6 @@
 """Check a small public sample of the Hugging Face trending model tree."""
 
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
 import re
@@ -10,7 +11,7 @@ from .http import Client, CollectionError, Restricted
 from .readers import text
 
 _SITE = "https://huggingface.co"
-_LIST = _SITE + "/models?sort=trending"
+LIST = _SITE + "/models?sort=trending"
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*")
 
 
@@ -73,22 +74,38 @@ def _relation(data: bytes, name: str) -> tuple[str, str]:
     return name, "未确认其为量化版"
 
 
-def check(client: Client, ranks: list[int]) -> str:
+@dataclass(frozen=True)
+class Model:
+    rank: int
+    name: str
+    url: str
+    group: str
+    relation: str
+
+
+def sample(client: Client, ranks: list[int]) -> list[Model]:
     if not 1 <= len(ranks) <= 3 or len(set(ranks)) != len(ranks) or min(ranks) < 1:
         raise CollectionError("每次指定首页中 1 至 3 个不重复的正整数名次")
-    groups = {}
+    results = []
     try:
-        selected = _listing(client.get(_LIST), ranks)
-        observed = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        selected = _listing(client.get(LIST), ranks)
         for rank, name in selected:
             address = _SITE + "/" + name
             key, label = _relation(client.get(address), name)
-            groups.setdefault(key, []).append(f"- 第 {rank} 名 · [`{name}`]({address}) · {label}")
-    except (ValueError, KeyError, TypeError, AttributeError, etree.LxmlError) as exc:
+            results.append(Model(rank, name, address, key, label))
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError, etree.LxmlError) as exc:
         raise CollectionError("热门模型的榜单或详情结构异常，没能核实") from exc
+    return results
 
+
+def check(client: Client, ranks: list[int]) -> str:
+    selected = sample(client, ranks)
+    observed = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    groups = {}
+    for m in selected:
+        groups.setdefault(m.group, []).append(f"- 第 {m.rank} 名 · [`{m.name}`]({m.url}) · {m.relation}")
     lines = ["# Hugging Face 热门模型抽查", "",
-             f"[榜单首页]({_LIST}) · {observed}，抽查 {len(selected)} 项，按明确的量化关系列为 {len(groups)} 组。",
+             f"[榜单首页]({LIST}) · {observed}，抽查 {len(selected)} 项，按明确的量化关系列为 {len(groups)} 组。",
              "", "仅核对所选名次的公开模型页。分组依据是页面提供的关系，未独立验证权重或原模型归属。"]
     for name, items in groups.items():
         lines.extend(["", f"## `{name}`", "", *items])
