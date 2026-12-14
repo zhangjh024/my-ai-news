@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import sys
 
-from . import discussions, github_search, hf_blog, papers, skills, trending, wechat
+from . import discussions, github_search, hf_blog, papers, skills, terminal_bench, trending, wechat
 from .catalog import is_changelog
 from .http import CollectionError, Restricted
 from .items import canonical, clean
@@ -168,6 +168,17 @@ def _skills(client):
                         f"仅页面数据 {len(listings) - through} 项未收。安装统计窗口待核实")
 
 
+def _bench(client):
+    version, rows = terminal_bench.scores(client)
+    items = []
+    for rank, model, agent, rate, release in rows:
+        uid = json.dumps([version, model, agent], ensure_ascii=False)
+        items.append(Signal(uid, f"{model} · {agent}", terminal_bench.URL,
+                            metrics=dict(version=version, model=model, agent=agent,
+                                         rank=int(rank), rate=rate, release=release)))
+    return Batch(items, f"Terminal-Bench {version}，发布日期不代表首次上榜时间")
+
+
 def _record(db, feed, observed, batch):
     accepted, seen = [], set()
     for item in batch.items:
@@ -260,4 +271,6 @@ def gather(args, sources, channels):
             ok &= collect_feed(db, "hf-blog", lambda: _hf_blog(client))
         if "skills" in channels:
             ok &= collect_feed(db, "skills", lambda: _skills(client))
+        if "terminal-bench" in channels:
+            ok &= collect_feed(db, "terminal-bench", lambda: _bench(client))
     return int(not ok)

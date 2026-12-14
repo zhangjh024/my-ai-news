@@ -9,7 +9,7 @@ from .http import Client, CollectionError
 from .readers import text
 from .report import _safe
 
-_URL = "https://www.tbench.ai/"
+URL = "https://www.tbench.ai/"
 _COLUMNS = ("RANK", "MODEL", "AGENT", "RESOLUTION RATE", "RELEASE DATE")
 _RATE = re.compile(r"(\d+(?:\.\d+)?)%\s*±\s*(\d+(?:\.\d+)?)%")
 
@@ -45,8 +45,8 @@ def _rows(table) -> list[list[str]]:
     return rows
 
 
-def check(client: Client) -> str:
-    data = client.get(_URL, wait_for="table tbody tr td a[href]")
+def scores(client: Client) -> tuple[str, list[list[str]]]:
+    data = client.get(URL, wait_for="table tbody tr td a[href]")
     try:
         page = html.fromstring(data.decode("utf-8"))
         versions = [text(b) for b in page.xpath('//button[@aria-label="Benchmark"]')]
@@ -57,10 +57,14 @@ def check(client: Client) -> str:
         raise CollectionError("没有读到唯一的 Terminal-Bench 实值成绩表，不能判断榜单变化")
     if len(versions) != 1 or not re.fullmatch(r"\d+(?:\.\d+)*", versions[0]):
         raise CollectionError("没能核实 Terminal-Bench 当前选中的版本")
-    rows = tables[0]
+    return versions[0], tables[0]
+
+
+def check(client: Client) -> str:
+    version, rows = scores(client)
     observed = datetime.now(timezone.utc)
-    lines = [f"# Terminal-Bench {versions[0]} · 成绩核对", "",
-             f"{observed:%Y-%m-%d %H:%M:%S} UTC 在[首页]({_URL})读到 {len(rows)} 个组合。"
+    lines = [f"# Terminal-Bench {version} · 成绩核对", "",
+             f"{observed:%Y-%m-%d %H:%M:%S} UTC 在[首页]({URL})读到 {len(rows)} 个组合。"
              "保留页面名次和推理设置，发布日期不能用来判断首次上榜时间。", "",
              "| 名次 | 模型 | Agent | 解决率 | 发布日期 |", "|---:|---|---|---|---|"]
     lines.extend("| " + " | ".join(map(_safe, row)) + " |" for row in rows)

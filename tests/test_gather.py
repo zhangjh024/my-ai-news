@@ -224,3 +224,21 @@ class GatherTest(TestCase):
             self.assertEqual([i["title"] for i in items], ["agent", "agent"])
             self.assertEqual([i["metrics"]["rank"] for i in items], [1, 3])
             self.assertFalse(any(i["published"] for i in items))
+
+    def test_bench_shared_url_and_tied_rank_do_not_identify_a_result(self):
+        from test_terminal_bench import EMPTY, VERSION, RESULTS
+
+        raw = (VERSION + RESULTS).encode()
+        self.client.get.side_effect = [raw, raw.replace(b"50%", b"49%"), EMPTY.encode(),
+                                       raw.replace(b"1.3", b"1.4")]
+        args = ("--channel", "terminal-bench", "--browser")
+        self.assertIn("首次入库 3", self.call(*args)[1])
+        self.assertIn("首次入库 0", self.call(*args)[1])
+        self.assertEqual(self.call(*args)[0], 1)
+        self.assertIn("首次入库 3", self.call(*args)[1])
+        with read_database(self.directory) as db:
+            rows = [json.loads(r[0]) for r in db.execute("SELECT item FROM channel_entries ORDER BY rowid")]
+            self.assertEqual(len(rows), 6)
+            self.assertEqual(len({i["url"] for i in rows}), 1)
+            self.assertFalse(any(i["published"] for i in rows))
+            self.assertEqual(rows[0]["metrics"]["rate"], "49% ± 1.4%")
