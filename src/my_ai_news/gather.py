@@ -296,7 +296,7 @@ def _record(db, feed, observed, batch, *, run=None):
         first = db.execute("SELECT count(*) FROM channel_entries WHERE first_run=?", (run,)).fetchone()[0]
     if batch.paper_link:
         return note
-    return f"保留 {len(accepted)}，首次入库 {first}。{note}"
+    return f"保留 {len(accepted)}，本入口首次入库 {first}。{note}"
 
 
 def collect_feed(db, feed, read, *, day=None):

@@ -258,6 +258,8 @@ def main() -> int:
     shortlist.add_argument("--data-dir", type=Path, help="与 gather 使用同一目录")
     shortlist.add_argument("--since", type=date.fromisoformat, metavar="YYYY-MM-DD",
                            help="起始日，默认最近七个 UTC 日，含当天")
+    shortlist.add_argument("--new-since", metavar="TIME",
+                           help="在日期范围内，只看从该时刻起本地首次见到的组，须含时区")
     shortlist.add_argument("--channel", action="append", choices=available,
                            help="仅看包含指定渠道的事件，保留其他出处，可重复")
     shortlist.add_argument("--cross-platform", action="store_true", help="仅看跨渠道关联的事件")
@@ -302,7 +304,7 @@ def main() -> int:
             with read_database(args.data_dir or DEFAULT_DIR) as db:
                 result = select(db, catalog.load(), datetime.now(timezone.utc).date(), since=args.since,
                                 channels=args.channel, level=args.level, limit=args.limit,
-                                cross_platform=args.cross_platform)
+                                new_since=args.new_since, cross_platform=args.cross_platform)
             print(render(result, as_json=args.json))
             return 0
         if args.command == "skills":

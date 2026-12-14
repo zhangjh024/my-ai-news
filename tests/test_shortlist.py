@@ -74,6 +74,52 @@ class TestShortlist(TestCase):
         self.assertEqual((item["date_basis"], item["day"]), ("上榜", "2026-02-03"))
         self.assertEqual(item["sources"][0]["published"], "2025-12-31")
 
+    def test_new_since_checks_all_sources_before_channel_filter_and_limit(self):
+        original, = self.query(cross_platform=True)["items"]
+        self.assertEqual(original["known_since"], "2026-02-01T00:00:00+00:00")
+        self.assertEqual(self.query(channels=["hn"], cross_platform=True, new_since=NOW)["events"], 0)
+        result = self.query(channels=["hn"], new_since="2026-02-03T08:15:00+08:00", limit=1)
+        self.assertEqual(result["new_since"], NOW)
+        self.assertEqual((result["events"], result["matched"]), (4, 2))
+        self.assertEqual(result["items"][0]["title"], "Show HN: AI tool")
+        self.assertIn("首次见到", render(result))
+        self.assertEqual(self.query(new_since="2026-02-03T00:15:01Z")["events"], 0)
+
+    def test_old_paper_edition_can_precede_its_first_unified_run(self):
+        with database(self.root) as db:
+            db.execute("INSERT INTO paper_editions VALUES (1, '2026-02-03', NULL, ?, '')",
+                       ("2026-02-03T00:05:00Z",))
+            db.execute("INSERT INTO daily_papers VALUES (1, 1, '2601.12345', 'Study', '2025-12-31', 1, '', NULL)")
+            db.commit()
+        row, = self.query(channels=["papers"])["items"]
+        source, = row["sources"]
+        self.assertEqual(row["known_since"], "2026-02-03T00:05:00+00:00")
+        self.assertEqual(source["prior_observation"], row["known_since"])
+        self.assertEqual(source["first_seen"], NOW)
+        self.assertEqual(self.query(channels=["papers"], new_since=NOW)["events"], 0)
+
+    def test_project_history_matches_by_id_across_rename_and_ignores_reused_names(self):
+        with database(self.root) as db:
+            db.executemany("INSERT INTO github_trending VALUES ('2026-02-01', ?, ?, ?, 5, 1, ?, '')", [
+                ("2026-02-01T00:00:00Z", 1, "lab/old", 42),
+                ("2026-02-01T00:00:00Z", 2, "lab/other", 43),
+                ("2026-02-01T00:00:00Z", 3, "lab/unknown", None)])
+            _record(db, "github-search", NOW, Batch([
+                Signal(str(rid), name, "https://github.com/" + name,
+                       metrics=dict(repo_id=rid, repo=name, observed=NOW, rank=rank))
+                for rank, (rid, name) in enumerate([(42, "lab/new"), (44, "lab/other"), (45, "lab/unknown")], 1)
+            ]))
+        result = self.query(channels=["github"], level="all", new_since=NOW)
+        self.assertEqual([row["title"] for row in result["items"]], ["lab/other", "lab/unknown"])
+
+    def test_recheck_and_unknown_first_seen_do_not_qualify_as_new(self):
+        with database(self.root) as db:
+            db.execute("UPDATE channel_runs SET observed='2026-02-02' WHERE feed='papers'")
+            _record(db, "hn", "2026-02-03T00:30:00Z", Batch([
+                Signal("9", "Show HN: LLM app", "https://example.org/demo", NOW, metrics=dict(points=99))]))
+        self.assertEqual(self.query(channels=["papers"])["items"][0]["known_since"], "")
+        self.assertEqual(self.query(new_since="2026-02-03T00:16:00Z")["events"], 0)
+
     def test_discovery_cannot_override_an_explicit_month_outside_the_window(self):
         for stamp, visible in (("2025-12", False), ("2026-01", True), ("2026-02", True),
                                ("2026-03", False), ("", True)):
@@ -111,7 +157,8 @@ class TestShortlist(TestCase):
                 self.assertEqual(main(), 0)
             result = json.loads(out.getvalue())
             self.assertEqual(result["events"], 1)
-            for bad in (["--limit", "0"], ["--since", "2999-01-01"]):
+            for bad in (["--limit", "0"], ["--since", "2999-01-01"], ["--new-since", "invalid"],
+                        ["--new-since", "2026-01-01T00:00:00"], ["--new-since", "2999-01-01T00:00:00Z"]):
                 with patch("sys.argv", [*cmd, *bad]):
                     self.assertEqual(main(), 1)
             client.assert_not_called()

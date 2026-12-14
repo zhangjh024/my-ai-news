@@ -25,6 +25,15 @@ def _utc_day(value):
     return stamp.date().isoformat()
 
 
+def utc_time(value):
+    """Only explicitly zoned instants can establish discovery order."""
+    try:
+        stamp = datetime.fromisoformat(value)
+        return stamp.astimezone(timezone.utc) if stamp.tzinfo else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def channel_for(feed):
     if feed in ("trending", "github-search"):
         return "github"
@@ -40,6 +49,7 @@ class Evidence:
     observed: str
     original: str = ""
     headline: str = ""
+    prior_observation: str = ""
 
     @property
     def channel(self):
@@ -76,8 +86,13 @@ class Event:
     def url(self):
         return self.primary.original or self.primary.item.url
 
+    @property
+    def known_since(self):
+        stamps = [utc_time(s.prior_observation or s.first_seen) for s in self.sources]
+        return min(stamps) if all(stamps) else None
 
-def observations(db, sources):
+
+def observations(db, sources, snapshots=None):
     """Support the existing official archive before and after the first gather."""
     catalog = {s.id: s for s in sources if s.rule}
     verified = _verified_articles(db, catalog)
@@ -124,7 +139,16 @@ def observations(db, sources):
             if proof["repo"] == item.metrics["repo"] and paper_id(proof["href"]) == item.uid:
                 item.metrics["repo_check"] = {k: proof[k] for k in ("repo_id", "href", "observed")}
         label = labels.get(feed, feed.replace("wechat/", "公众号 · ").replace("jike/", "即刻摘录 · "))
-        yield Evidence(feed, label, item, row["first_seen"], row["observed"])
+        prior = ""
+        if snapshots:
+            # A name can be reused. Only stable project or paper IDs count.
+            rid = item.metrics.get("repo_id")
+            key = ("repo-id", rid) if rid else ("paper", paper_id(canonical(item.url)))
+            earlier = snapshots.get(key)
+            first = utc_time(row["first_seen"])
+            if earlier and first and earlier < first:
+                prior = earlier.isoformat()
+        yield Evidence(feed, label, item, row["first_seen"], row["observed"], prior_observation=prior)
 
 
 def _introduced_project(ref, checked):
@@ -310,8 +334,7 @@ def _same_release(events):
 def _instant(value):
     if not _published_day(value) or not re.search(r"T\d\d:\d\d:\d\d", value):
         return None
-    stamp = datetime.fromisoformat(value)
-    return stamp.astimezone(timezone.utc) if stamp.tzinfo else None
+    return utc_time(value)
 
 
 def _attach_media(events):
@@ -389,7 +412,22 @@ def combine_releases(events):
 def from_archive(db, sources):
     # Detect name reuse even if the older repository is outside the selected window.
     ids = []
+    snapshots = {}
     for table in ("github_search", "github_trending"):
         if "repo_id" in {r[1] for r in db.execute(f"PRAGMA table_info({table})")}:
-            ids.extend(db.execute(f"SELECT DISTINCT repo, repo_id FROM {table} WHERE repo_id IS NOT NULL"))
-    return combine_releases(group(observations(db, sources), ids))
+            for repo, rid, observed in db.execute(f"""
+                SELECT repo, repo_id, min(observed) FROM {table}
+                WHERE repo_id IS NOT NULL GROUP BY repo, repo_id
+            """):
+                ids.append((repo, rid))
+                if stamp := utc_time(observed):
+                    key = ("repo-id", rid)
+                    snapshots[key] = min(stamp, snapshots.get(key, stamp))
+    if db.execute("PRAGMA table_info(daily_papers)").fetchone():
+        for pid, observed in db.execute("""
+            SELECT p.paper_id, min(e.observed) FROM daily_papers p
+            JOIN paper_editions e ON p.edition=e.id GROUP BY p.paper_id
+        """):
+            if stamp := utc_time(observed):
+                snapshots["paper", pid] = stamp
+    return combine_releases(group(observations(db, sources, snapshots), ids))

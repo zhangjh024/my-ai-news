@@ -5,7 +5,7 @@ from datetime import date, timedelta
 import json
 import re
 
-from .events import _utc_day, channel_for, from_archive
+from .events import _utc_day, channel_for, from_archive, utc_time
 from .priority import LEVELS, assess
 
 
@@ -66,13 +66,16 @@ def _evidence(ref):
     return {"channel": ref.channel, "feed": ref.feed, "label": ref.label, "uid": item.uid,
             "title": item.title, "url": item.url, "via": item.via, "published": item.published,
             "description": item.summary if ref.channel == "github" else "",
-            "observed": ref.observed, "first_seen": ref.first_seen, "metrics": item.metrics}
+            "observed": ref.observed, "first_seen": ref.first_seen,
+            "prior_observation": ref.prior_observation, "metrics": item.metrics}
 
 
 def _row(choice):
     event = choice.event
+    known = event.known_since
     return {"key": event.key, "match": _match(event), "level": choice.level,
             "reason": choice.reason, "title": event.title, "url": event.url,
+            "known_since": known.isoformat() if known else "",
             "day": event.primary.day, "date_basis": _basis(event.primary),
             "sources": [_evidence(r) for r in event.sources]}
 
@@ -109,9 +112,13 @@ def _gaps(db, sources, channels, start, end):
     return gaps
 
 
-def select(db, sources, today, *, since=None, level="selected", cross_platform=False, channels=None, limit=None):
+def select(db, sources, today, *, since=None, new_since=None, level="selected",
+           cross_platform=False, channels=None, limit=None):
     start = since or today - timedelta(days=6)
-    if start > today:
+    cutoff = utc_time(new_since)
+    if new_since is not None and not cutoff:
+        raise ValueError("--new-since 需要带时区的 ISO 时间")
+    if start > today or (cutoff and cutoff.date() > today):
         raise ValueError("不能从未来开始筛选")
     if limit is not None and limit < 1:
         raise ValueError("--limit 必须为正整数")
@@ -123,11 +130,16 @@ def select(db, sources, today, *, since=None, level="selected", cross_platform=F
         platforms = {r.channel for r in event.sources}
         if (cross_platform and len(platforms) < 2) or (channels and platforms.isdisjoint(channels)):
             continue
+        if cutoff:
+            known = event.known_since
+            if not known or known < cutoff or known.date() > today:
+                continue
         choices.append(choice)
     counts = Counter(c.level for c in choices)
     allowed = {"selected": {"priority", "keep"}, "all": set(LEVELS)}.get(level, {level})
     hits = sorted((c for c in choices if c.level in allowed), key=_rank)
-    return {"since": str(start), "through": str(today), "events": len(choices),
+    return {"since": str(start), "through": str(today), "new_since": cutoff.isoformat() if cutoff else "",
+            "events": len(choices),
             "observations": sum(len(c.event.sources) for c in choices),
             "gaps": _gaps(db, sources, channels, start.isoformat(), today.isoformat()),
             "counts": {k: counts[k] for k in LEVELS}, "matched": len(hits),
@@ -138,8 +150,12 @@ def render(result, *, as_json=False):
     if as_json:
         return json.dumps(result, ensure_ascii=False, indent=2)
     counts = "，".join(f"{LEVELS[k]} {n}" for k, n in result["counts"].items())
-    lines = [f"范围 {result['since']} 至 {result['through']} UTC，按主出处取日。"
-             "含历史样本，不代表本期新增。",
+    scope = f"范围 {result['since']} 至 {result['through']} UTC，按主出处取日。"
+    if result["new_since"]:
+        scope += f"仅看本地从 {result['new_since']} 起首次见到的组，可能包含旧文。"
+    else:
+        scope += "含历史样本，不代表本期新增。"
+    lines = [scope,
              f"{result['observations']} 条出处，归为 {result['events']} 组。{counts}。",
              f"筛选匹配 {result['matched']} 组，显示 {len(result['items'])} 组。"]
     for gap in result["gaps"]:
