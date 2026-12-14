@@ -27,10 +27,16 @@ class TestPriority(TestCase):
         self.assertEqual(decision("official/example", "Introducing Model 2", review=True), "review")
         self.assertEqual(decision("official/example", "Introducing Model 2", published="2025-10"), "review")
         self.assertEqual(decision("official/example", "Agent harnesses for long tasks"), "keep")
+        self.assertEqual(decision("official/example", "Supporting housing",
+                                  summary="OpenAI is funding housing."), "review")
+        self.assertEqual(decision("official/example", "Supporting students",
+                                  summary="Anthropic is providing Claude to students."), "keep")
+        self.assertEqual(decision("official/example", "Lab named a leader in AI research"), "review")
 
     def test_attention_alone_cannot_promote_off_topic_material(self):
         for title in ("New railway opens", "Better email patterns", "Why my travel agent retired",
-                      "A proposal for donations to GitHub", "Buying an eSIM to stay connected"):
+                      "A proposal for donations to GitHub", "Buying an eSIM to stay connected",
+                      "The factory reportedly closed", "A faster workstation benchmark"):
             self.assertEqual(decision("hn", title, points=10000), "skip")
         for title in ("AI 中转站开业！", "保号卡实测可以注册 ChatGPT", "Claude 拼车", "AI应用团队招聘"):
             self.assertEqual(decision("v2ex", title, comments=999), "skip")
@@ -40,7 +46,7 @@ class TestPriority(TestCase):
 
     def test_relevance_extends_beyond_english_ai_token(self):
         for title in ("世界模型架构研究", "多模型编排开源", "异构推理实测", "具身智能基准",
-                      "语音识别开源", "LLM 推理评测", "MCP 插件发布"):
+                      "语音识别开源", "LLM 推理评测", "MCP 插件发布", "千亿参数基模开源"):
             self.assertEqual(decision("wechat/A", title), "keep", title)
         self.assertEqual(decision("wechat/B", "Agent能学会走路吗"), "review")
         self.assertEqual(decision("wechat/B", "Personal Agent 的体验"), "review")
@@ -48,6 +54,9 @@ class TestPriority(TestCase):
         self.assertEqual(decision("v2ex", "我做了 Agent Skill 调试工具", comments=0,
                                   references=[{"kind": "项目"}]), "keep")
         self.assertEqual(decision("hn", "Show HN: Chat with a local LLM"), "keep")
+        self.assertEqual(decision("hn", "Faster decoding on SWE-bench Verified"), "keep")
+        self.assertEqual(decision("hn", "A new score on Terminal-Bench"), "keep")
+        self.assertEqual(decision("hn", "Reportedly a new high on SWE-bench"), "review")
         self.assertEqual(decision("hn", "A new bill on frontier AI"), "keep")
         self.assertEqual(decision("hn", "Service reports suspected AI security incident"), "keep")
         self.assertEqual(decision("wechat/A", "AI攻克著名猜想，首次给出证明论文"), "review")

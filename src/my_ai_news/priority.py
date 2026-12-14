@@ -9,6 +9,8 @@ import unicodedata
 from .events import Event, _launch, _utc_day
 
 LEVELS = {"priority": "优先", "keep": "保留", "review": "待核对", "skip": "略过"}
+_AI_BENCHMARK = re.compile(r"\b(?:SWE[- ]?bench|Terminal[- ]Bench|HumanEval)\b", re.I)
+_PUBLISHER = re.compile(r"\b(?:OpenAI|Anthropic|Hugging Face)\b", re.I)
 _AI = re.compile(
     r"(?<![a-z])(?:ai|agi|llms?|vlms?|ml|mcp|gpt|rag|asr|tts|mlops|generative ai|open[- ]weights?|"
     r"(?:coding|personal|autonomous) agents?|agent (?:swarms?|skills?|frameworks?|harness(?:es)?|memory)|"
@@ -20,7 +22,7 @@ _AI = re.compile(
     r"Cursor|Ollama|Kimi|Mistral|Midjourney|Stable Diffusion|TensorFlow|PyTorch|Nano Banana|Antigravity)(?![a-z])"
     r"|\b(?:Opus|Sonnet|Fable)\s*\d|Opus and Sonnet|人工智能|机器学习|大模型|语言模型|多模态|提示词|智能体|具身智能|"
     r"(?:推理|世界|多|视频|图像|视觉|循环|状态空间|基础|开源|\d+[BT])模型|模型训练|异构推理|"
-    r"深度学习|视频生成|语音识别|语音合成|生成式|编程助手|强化学习|千问|智谱|混元|模型推理", re.I)
+    r"参数基模|激活参数|深度学习|视频生成|语音识别|语音合成|生成式|编程助手|强化学习|千问|智谱|混元|模型推理", re.I)
 _PROMOTION = re.compile(r"招聘|直招|[送抽]码|拼车|中转站|代充|代购|优惠码|抽奖|折扣码|招募体验|限时优惠"
                         r"|保号|接码平台|推广码|\b(?:we.re hiring|is hiring|coupon code|referral code|giveaway)\b", re.I)
 _LOW_SIGNAL = re.compile(r"\b(?:typo|bug ?fix(?:es)?|patch notes|quickstart|beginner.s guide|tutorial|"
@@ -124,6 +126,11 @@ def classify(event: Event, *, edition=None) -> Choice:
             return choice("keep", "项目简介与 AI 相关，另有同仓库线索，星数真实性未核实")
         return choice("review", "仅有 GitHub 候选，尚需核对项目用途和独立讨论")
 
+    # A publisher naming itself in the lead may be discussing an unrelated activity.
+    topic = " ".join([title, tags, _PUBLISHER.sub("", item.summary)]) if channel == "official" else context
+    ai = _AI.search(topic) or _AI_BENCHMARK.search(topic)
+    if not ai and channel in ("hn", "v2ex", "jike"):
+        return choice("skip", "现有标题与说明没有明确 AI 线索")
     if _UNCERTAIN.search(title):
         return choice("review", "标题带有未确认说法，需要一手出处")
     if _RISK.search(title) and channel == "official":
@@ -137,21 +144,23 @@ def classify(event: Event, *, edition=None) -> Choice:
             return choice("priority", "官网明确发布产品或版本")
         if channels & {"hn", "v2ex"}:
             return choice("priority", "官网原文另有社区直接讨论")
+        if re.search(r"\b(?:named|recognized as) a leader in\b", title, re.I):
+            return choice("review", "行业排名宣传，未确认独立发布或技术变化")
         if _CHANGE.search(title) or _RISK.search(context) or _RESEARCH.search(context):
             return choice("keep", "官网发布、技术研究、安全或政策信息")
-        if _AI.search(context) or re.search(r"\bagents?\b", context, re.I):
+        if ai or re.search(r"\bagents?\b", context, re.I):
             return choice("keep", "官网标题或导语可确认 AI 主题")
         return choice("review", "官网栏目中未能确认具体 AI 动态")
     if channel == "hf-blog":
         return choice("keep", "博客主列表作者均有 HF 标记，机构归属未独立核实")
     if channel == "wechat" and event.key[0] == "release":
         return choice("keep", "多个公众号订阅报道同一发布，正文未核实")
-    if not _AI.search(context):
+    if not ai:
         if channel == "wechat" and _RESEARCH.search(title):
             return choice("review", "标题提及研究或实测，需核对是否与 AI 相关")
         return choice("skip", "现有标题与说明没有明确 AI 线索")
     if channel == "wechat":
-        if _CHANGE.search(title) or _RISK.search(title) or _RESEARCH.search(title):
+        if _CHANGE.search(title) or _RISK.search(title) or _RESEARCH.search(title) or _AI_BENCHMARK.search(title):
             return choice("keep", "公众号订阅可见发布或研究线索，正文未核实")
         return choice("review", "公众号标题涉及 AI，具体事件尚未核实")
     if channel in ("hn", "v2ex", "jike"):
@@ -162,7 +171,7 @@ def classify(event: Event, *, edition=None) -> Choice:
         if channel == "jike" and not _CHANGE.search(title):
             return choice("review", "来自即刻的文字摘录，尚未确认独立发布或原文")
         if (item.metrics.get("references") or title.casefold().startswith("show hn:")
-                or _CHANGE.search(title) or _RESEARCH.search(title)):
+                or _CHANGE.search(title) or _RESEARCH.search(title) or _AI_BENCHMARK.search(title)):
             return choice("keep", "社区中的 AI 项目、技术或政策线索，未独立核实")
         return choice("review", "社区讨论涉及 AI，热度不代表事实已核实")
     return choice("review", "尚未确认具体事件")
