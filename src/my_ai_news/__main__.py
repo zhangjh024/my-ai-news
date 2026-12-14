@@ -246,6 +246,8 @@ def main() -> int:
     gather.add_argument("--account", action="append", help="公众号清单中的完整名称，可重复，默认小样本")
     gather.add_argument("--hn-date", type=date.fromisoformat, metavar="YYYY-MM-DD",
                         help="仅查该 UTC 发帖日的 Hacker News，默认查最近两个完整 UTC 日")
+    gather.add_argument("--papers-date", type=date.fromisoformat, metavar="YYYY-MM-DD",
+                        help="只查这一个上榜日的每日论文，默认查首页显示的榜单")
     gather.add_argument("--data-dir", type=Path, help="本地采集目录")
     shortlist = commands.add_parser("shortlist", help="只读查看跨平台去重、筛选依据和全部出处")
     shortlist.add_argument("--data-dir", type=Path, help="与 gather 使用同一目录")

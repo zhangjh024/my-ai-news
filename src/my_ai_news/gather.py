@@ -81,16 +81,17 @@ def _github(db, client, *, search_pages=None):
     return Batch(items, f"{day} UTC {note}，项目用途和星数真实性待核对")
 
 
-def _papers(db, client):
-    day = papers.capture(db, client, None)
+def _papers(db, client, requested=None):
+    day = papers.capture(db, client, requested)
     edition = db.execute("""
         SELECT * FROM paper_editions WHERE day=? ORDER BY id DESC LIMIT 1
     """, (day.isoformat(),)).fetchone()
+    via = f"{papers.URL}/date/{day}" if requested else papers.URL
     items = []
     for row in db.execute("SELECT * FROM daily_papers WHERE edition=? ORDER BY position", (edition["id"],)):
         pid = row["paper_id"]
         items.append(Signal(pid, row["title"], f"{papers.URL}/{pid}", row["published"],
-                            via=edition["url"], metrics={
+                            via=via, metrics={
                                 "listed": day.isoformat(), "rank": row["position"], "votes": row["votes"],
                                 "repo": row["repo"], "stars": row["stars"]}))
     note = f"上榜日 {day}"
@@ -252,6 +253,8 @@ def gather(args, sources, channels):
     today = datetime.now(timezone.utc).date()
     if args.hn_date and ("hn" not in channels or args.hn_date > today):
         raise ValueError("--hn-date 只用于 hn 渠道，不能查未来的发帖日")
+    if args.papers_date and ("papers" not in channels or args.papers_date > today):
+        raise ValueError("--papers-date 只用于 papers 渠道，不能查未来的上榜日")
     feeds = wechat.subscriptions(args.account or SAMPLE_ACCOUNTS) if "wechat" in channels else {}
     client = Client(browser=args.browser, official=True)
     if args.skip_host:
@@ -287,7 +290,7 @@ def gather(args, sources, channels):
         if "v2ex" in channels:
             ok &= collect_feed(db, "v2ex", lambda: _v2ex(client))
         if "papers" in channels:
-            ok &= collect_feed(db, "papers", lambda: _papers(db, client))
+            ok &= collect_feed(db, "papers", lambda: _papers(db, client, args.papers_date), day=args.papers_date)
         if "hf-blog" in channels:
             ok &= collect_feed(db, "hf-blog", lambda: _hf_blog(client))
         if "skills" in channels:

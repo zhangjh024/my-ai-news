@@ -145,6 +145,27 @@ class GatherTest(TestCase):
             self.assertEqual([r["uid"] for r in rows], ["abc:7:1", "abc:7:2", "abc:3:4", "abc:8:1"])
             self.assertEqual(json.loads(rows[0]["item"])["published"], "2026-01-03T03:30:00+08:00")
 
+    def test_paper_date_checks_one_edition_and_reuses_ids_from_home(self):
+        from my_ai_news.papers import URL
+        from my_ai_news.shortlist import select
+
+        args = ("--channel", "papers", "--papers-date")
+        self.assertEqual(self.call(*args, "2999-01-01")[0], 1)
+        self.assertEqual(self.call("--channel", "hn", "--papers-date", str(DAY))[0], 1)
+        self.client.get.assert_not_called()
+        self.client.get.return_value = page(paper())
+        self.assertIn("首次入库 1", self.call("--channel", "papers")[1])
+        self.assertIn("首次入库 0", self.call(*args, str(DAY))[1])
+        self.assertIn("日期不一致", self.call(*args, "2026-02-01")[2])
+        self.assertEqual([c.args for c in self.client.get.call_args_list],
+                         [(URL,), (f"{URL}/date/{DAY}",), (URL + "/date/2026-02-01",)])
+        with read_database(self.directory) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM paper_editions").fetchone()[0], 1)
+            result = select(db, [], DAY, level="all")
+            item, = result["items"]
+            self.assertEqual(item["sources"][0]["via"], f"{URL}/date/{DAY}")
+            self.assertEqual(result["gaps"][0]["day"], "2026-02-01")
+
     def test_bad_wechat_name_rejected_before_network_or_writing(self):
         self.assertEqual(self.call("--account", "Missing Account")[0], 1)
         self.assertEqual(self.call("--channel", "papers", "--account", "量子位")[0], 1)
