@@ -122,7 +122,7 @@ def classify(event: Event, *, edition=None) -> Choice:
             return choice("review", "缺少项目简介，不能只凭名称或星数判断")
         if not _AI.search(item.summary):
             return choice("review", "项目简介未能确认 AI 用途")
-        if item.metrics.get("homepage") and "v2ex" in channels:
+        if item.metrics.get("homepage") and channels & {"v2ex", "forum"}:
             return choice("keep", "社区介绍的项目有明确的 AI 用途说明，未验证功能或使用量")
         if channels & {"hn", "v2ex", "skills"}:
             return choice("keep", "项目简介与 AI 相关，另有同仓库线索，星数真实性未核实")

@@ -156,7 +156,6 @@ def _introduced_project(ref, checked):
     item = ref.item
     links = item.metrics.get("references", ())
     if (len(links) != 1 or links[0]["kind"] != "项目" or item.metrics.get("node") == "promotions"
-            or not re.search(r"开源|发布|上线|做了|我开发", item.title)
             or _NON_LAUNCH.search(item.title)
             or re.search(r"求助|请教|如何|踩坑|吐槽|复盘|推广|送码|抽奖|优惠", item.title)):
         return None
@@ -168,7 +167,11 @@ def _introduced_project(ref, checked):
     if not re.search("[a-z0-9]", slug):
         return None
     pattern = r"[-_. ]+".join(re.escape(word) for word in re.split(r"[-_.]+", slug))
-    if re.search(r"(?<![a-z0-9._-])" + pattern + r"(?![a-z0-9._-])", item.title, re.I):
+    if ref.feed == "forum/google":
+        if re.match(r"^\[Showcase\]\s+" + pattern + r"\s*[:：]", item.title, re.I):
+            return name
+    elif (re.search(r"开源|发布|上线|做了|我开发", item.title)
+          and re.search(r"(?<![a-z0-9._-])" + pattern + r"(?![a-z0-9._-])", item.title, re.I)):
         return name
     return None
 
@@ -188,7 +191,7 @@ def _identity(ref, repo_ids, ranked, checked):
             return ("repo-id", str(next(iter(ids))))
     if ref.channel == "wechat":
         return ("wechat", item.uid)
-    if ref.feed == "v2ex" and (name := _introduced_project(ref, checked)):
+    if ref.feed in ("v2ex", "forum/google") and (name := _introduced_project(ref, checked)):
         ids = repo_ids[name]
         if len(ids) == 1:
             return ("repo-id", str(next(iter(ids))))

@@ -114,7 +114,9 @@ def _papers(db, client, requested=None):
 def _community_project(db, client, repo):
     """Only resolve a repository root actually observed in a public post."""
     url = f"https://github.com/{repo}"
-    for feed, raw in db.execute("SELECT feed,item FROM channel_entries WHERE feed IN ('hn','v2ex')"):
+    for feed, raw in db.execute("""
+        SELECT feed,item FROM channel_entries WHERE feed IN ('hn','v2ex','forum/google')
+    """):
         item = json.loads(raw)
         links = ([item["url"]] if feed == "hn" else
                  [r["url"] for r in item["metrics"]["references"] if r["kind"] == "项目"])

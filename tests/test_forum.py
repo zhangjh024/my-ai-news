@@ -10,7 +10,7 @@ from my_ai_news import forum
 from my_ai_news.__main__ import main
 from my_ai_news.http import CollectionError, Restricted
 from my_ai_news.shortlist import select
-from my_ai_news.state import read_database
+from my_ai_news.state import database, read_database
 
 
 def page(*titles):
@@ -72,6 +72,41 @@ class ForumTests(TestCase):
                 with self.assertRaises(CollectionError):
                     forum.latest(client)
                 client.get.assert_called_once_with(forum.LATEST, follow=False)
+
+    def test_only_a_named_showcase_with_one_verified_project_merges(self):
+        from my_ai_news.gather import Batch, Signal, _community_project, _record, _SCHEMA
+        from test_paper_links import PAGE, NAME, URL, NOW
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        db = self.enterContext(database(root))
+        db.executescript(_SCHEMA)
+        link = dict(kind="项目", repo=NAME.lower(), url=URL)
+        title = "[Showcase] Tool: an AI assistant"
+        post = forum.ORIGIN + "/t/demo/7"
+        day = date.fromisoformat(NOW[:10])
+
+        def record(name, links):
+            item = Signal("7", name, post, NOW, metrics=dict(references=links, comments=0))
+            _record(db, "forum/google", NOW, Batch([item]))
+
+        client = Mock()
+        record(title, [dict(link, kind="issue", url=URL + "/issues/1")])
+        with self.assertRaises(CollectionError):
+            _community_project(db, client, NAME)
+        client.get.assert_not_called()
+        record(title, [link])
+        client.get.return_value = ('<meta property="og:description" content="AI demo - Org/Tool">'
+                                   '<h2>About</h2><p>AI demo</p>' + PAGE).encode()
+        later = "2026-02-10T10:00:00Z"
+        _record(db, "github/org/tool", later, _community_project(db, client, NAME))
+        result, = select(db, [], day, channels=["forum"], cross_platform=True)["items"]
+        self.assertEqual(result["level"], "keep")
+        self.assertEqual([s["url"] for s in result["sources"]], [URL, post])
+        self.assertEqual(select(db, [], day, new_since=later)["events"], 0)
+        for name, links in (("Tool: help?", [link]), ("[Showcase] Other: built with Tool", [link]),
+                            ("[Showcase] Tool: review", [link]), (title, [link, link])):
+            record(name, links)
+            self.assertEqual(select(db, [], day, cross_platform=True)["events"], 0)
 
     def test_reject_inconsistent_id_source_dates_and_unrelated_feed(self):
         raw = feed("A")
