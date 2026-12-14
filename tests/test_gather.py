@@ -173,6 +173,7 @@ class GatherTest(TestCase):
     def test_hn_overlapping_recheck_keeps_the_good_day_if_the_other_failed(self):
         from datetime import datetime, timezone
         from my_ai_news.discussions import Discussion
+        from my_ai_news.shortlist import select
 
         post = Discussion(11, datetime.now(timezone.utc), 60, 5, "", "Ask HN")
         with patch("my_ai_news.discussions.lookup", side_effect=[CollectionError("分页变化"), [post]]) as fetch:
@@ -182,8 +183,33 @@ class GatherTest(TestCase):
         self.assertIn("保留 1", out)
         first, second = [c.args[1] for c in fetch.call_args_list]
         self.assertEqual((first - second).days, 1)
+        self.assertIn(str(first), err)
+        with read_database(self.directory) as db:
+            gap, = select(db, [], post.created.date())["gaps"]
+            self.assertEqual((gap["feed"], gap["day"], gap["note"]), ("hn", str(first), "分页变化"))
+            self.assertEqual(select(db, [], post.created.date(), since=post.created.date())["gaps"], [])
+        with patch("my_ai_news.discussions.lookup", return_value=[post]):
+            self.assertEqual(self.call("--channel", "hn", "--hn-date", str(first))[0], 0)
+        with read_database(self.directory) as db:
+            self.assertEqual(select(db, [], post.created.date())["gaps"], [])
         self.assertEqual(self.call("--channel", "hn", "--hn-date", "2999-01-01")[0], 1)
         self.assertEqual(self.call("--channel", "papers", "--hn-date", str(first))[0], 1)
+
+    def test_interruption_is_visible_until_a_success_and_does_not_erase_last_entry(self):
+        self.client.get.side_effect = [page(paper()), KeyboardInterrupt(), page(paper())]
+        args = ("--channel", "papers")
+        self.assertEqual(self.call(*args)[0], 0)
+        with self.assertRaises(KeyboardInterrupt):
+            self.call(*args)
+        with read_database(self.directory) as db:
+            self.assertEqual(db.execute("SELECT status FROM channel_runs WHERE id=2").fetchone()[0], "running")
+            self.assertEqual(db.execute("SELECT last_run FROM channel_entries").fetchone()[0], 1)
+        self.assertEqual(self.call(*args)[0], 0)
+        with read_database(self.directory) as db:
+            self.assertEqual([r[0] for r in db.execute("SELECT status FROM channel_runs ORDER BY id")],
+                             ["ok", "error", "ok"])
+            self.assertEqual(tuple(db.execute("SELECT first_run,last_run FROM channel_entries").fetchone()),
+                             (1, 3))
 
     def test_public_v2ex_topics_preserve_only_explicit_repository_links_and_post_time(self):
         thread = "https://www.v2ex.com/t/8"

@@ -5,7 +5,7 @@ from datetime import date, timedelta
 import json
 import re
 
-from .events import _utc_day, from_archive
+from .events import _utc_day, channel_for, from_archive
 from .priority import LEVELS, classify
 
 
@@ -70,6 +70,38 @@ def _row(choice):
             "sources": [_evidence(r) for r in event.sources]}
 
 
+def _gaps(db, sources, channels, start, end):
+    """Last attempts, independent of which items survived the filter."""
+    known = {s.id for s in sources if s.rule}
+    rows = [("official/" + r["source"], "", r) for r in db.execute("""
+        SELECT source, observed, status, note FROM runs
+        WHERE id IN (SELECT max(id) FROM runs GROUP BY source)
+    """) if r["source"] in known]
+    columns = {r[1] for r in db.execute("PRAGMA table_info(channel_runs)")}
+    if columns:
+        # Earlier archives had no day field. Opening one here must not migrate it.
+        scope = "feed, query_day" if "query_day" in columns else "feed"
+        for r in db.execute(f"""
+            SELECT * FROM channel_runs
+            WHERE id IN (SELECT max(id) FROM channel_runs GROUP BY {scope})
+        """):
+            day = r["query_day"] if "query_day" in columns else ""
+            if not day or start <= day <= end:
+                rows.append((r["feed"], day, r))
+    gaps = []
+    seen = set()
+    for feed, day, row in sorted(rows):
+        name = channel_for(feed)
+        seen.add(name)
+        if (channels and name not in channels) or row["status"] in ("ok", "baseline"):
+            continue
+        gaps.append(dict(feed=feed, day=day, observed=row["observed"], status=row["status"],
+                         note=row["note"] or "采集尚未完成"))
+    for name in sorted(set(channels or ()) - seen):
+        gaps.append(dict(feed=name, day="", observed="", status="missing", note="没有对应的采集记录"))
+    return gaps
+
+
 def select(db, sources, today, *, since=None, level="selected", cross_platform=False, channels=None, limit=None):
     start = since or today - timedelta(days=6)
     if start > today:
@@ -89,6 +121,7 @@ def select(db, sources, today, *, since=None, level="selected", cross_platform=F
     hits = sorted((c for c in choices if c.level in allowed), key=_rank)
     return {"since": str(start), "through": str(today), "events": len(choices),
             "observations": sum(len(c.event.sources) for c in choices),
+            "gaps": _gaps(db, sources, channels, start.isoformat(), today.isoformat()),
             "counts": {k: counts[k] for k in LEVELS}, "matched": len(hits),
             "items": [_row(c) for c in hits[:limit]]}
 
@@ -101,6 +134,9 @@ def render(result, *, as_json=False):
              "含历史样本，不代表本期新增。",
              f"{result['observations']} 条出处，归为 {result['events']} 组。{counts}。",
              f"筛选匹配 {result['matched']} 组，显示 {len(result['items'])} 组。"]
+    for gap in result["gaps"]:
+        label = " ".join(filter(None, [gap["feed"], gap["day"], gap["observed"]]))
+        lines.append(f"采集缺口  {label} · {gap['note']}")
     for item in result["items"]:
         lines.append(f"\n[{LEVELS[item['level']]}] {item['date_basis']} {item['day']}  {item['title']}")
         lines.append(f"  {item['reason']} · {item['match']}")

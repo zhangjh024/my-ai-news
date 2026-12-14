@@ -24,6 +24,12 @@ def _utc_day(value):
     return stamp.date().isoformat()
 
 
+def channel_for(feed):
+    if feed in ("trending", "github-search"):
+        return "github"
+    return feed.partition("/")[0]
+
+
 @dataclass(frozen=True)
 class Evidence:
     feed: str
@@ -36,9 +42,7 @@ class Evidence:
 
     @property
     def channel(self):
-        if self.feed in ("trending", "github-search"):
-            return "github"
-        return self.feed.partition("/")[0]
+        return channel_for(self.feed)
 
     @property
     def day(self):

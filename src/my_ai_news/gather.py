@@ -24,7 +24,8 @@ CREATE TABLE IF NOT EXISTS channel_runs (
     status TEXT NOT NULL,
     accepted INTEGER NOT NULL,
     note TEXT NOT NULL,
-    stopped_host TEXT NOT NULL
+    stopped_host TEXT NOT NULL,
+    query_day TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS channel_history ON channel_runs(feed, id);
 CREATE TABLE IF NOT EXISTS channel_entries (
@@ -186,7 +187,14 @@ def _models(client):
     return Batch(items, "仅核对前三项公开模型卡片和关系树，未下载权重")
 
 
-def _record(db, feed, observed, batch):
+def _begin(db, feed, observed, day=None):
+    return db.execute("""
+        INSERT INTO channel_runs(feed, observed, status, accepted, note, stopped_host, query_day)
+        VALUES (?, ?, 'running', 0, '', '', ?)
+    """, (feed, observed, day.isoformat() if day else "")).lastrowid
+
+
+def _record(db, feed, observed, batch, *, run=None):
     accepted, seen = [], set()
     for item in batch.items:
         if not item.uid or not item.title.strip() or item.uid in seen:
@@ -201,10 +209,10 @@ def _record(db, feed, observed, batch):
     if len(seen) > len(accepted):
         note += f" 排除更新日志或版本说明 {len(seen) - len(accepted)} 条"
     with db:
-        run = db.execute("""
-            INSERT INTO channel_runs(feed, observed, status, accepted, note, stopped_host)
-            VALUES (?, ?, 'ok', ?, ?, '')
-        """, (feed, observed, len(accepted), note)).lastrowid
+        if run is None:
+            run = _begin(db, feed, observed)
+        db.execute("UPDATE channel_runs SET status='ok', accepted=?, note=? WHERE id=?",
+                   (len(accepted), note, run))
         db.executemany("""
             INSERT INTO channel_entries VALUES (?, ?, ?, ?, ?)
             ON CONFLICT(feed,uid) DO UPDATE SET item=excluded.item, last_run=excluded.last_run
@@ -213,18 +221,20 @@ def _record(db, feed, observed, batch):
     return f"保留 {len(accepted)}，首次入库 {first}。{note}"
 
 
-def collect_feed(db, feed, read):
+def collect_feed(db, feed, read, *, day=None):
     observed = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with db:
+        run = _begin(db, feed, observed, day)
     try:
-        detail = _record(db, feed, observed, read())
+        detail = _record(db, feed, observed, read(), run=run)
     except (CollectionError, ValueError, OverflowError, OSError) as exc:
         host = exc.host if isinstance(exc, Restricted) else ""
         with db:
             db.execute("""
-                INSERT INTO channel_runs(feed, observed, status, accepted, note, stopped_host)
-                VALUES (?, ?, 'error', 0, ?, ?)
-            """, (feed, observed, str(exc), host))
-        print(f"{feed} 没能核实。{exc}", file=sys.stderr, flush=True)
+                UPDATE channel_runs SET status='error', note=?, stopped_host=? WHERE id=?
+            """, (str(exc), host, run))
+        label = f"{feed} {day}" if day else feed
+        print(f"{label} 没能核实。{exc}", file=sys.stderr, flush=True)
         return False
     print(f"{feed} {detail}", flush=True)
     return True
@@ -249,6 +259,10 @@ def gather(args, sources, channels):
     ok = True
     with database(args.data_dir or DEFAULT_DIR) as db:
         db.executescript(_SCHEMA)
+        with db:
+            if "query_day" not in {r[1] for r in db.execute("PRAGMA table_info(channel_runs)")}:
+                db.execute("ALTER TABLE channel_runs ADD COLUMN query_day TEXT NOT NULL DEFAULT ''")
+            db.execute("UPDATE channel_runs SET status='error', note='上次采集中断' WHERE status='running'")
         if "official" in channels:
             for sid, source in active.items():
                 if args.source and sid not in args.source:
@@ -269,7 +283,7 @@ def gather(args, sources, channels):
         if "hn" in channels:
             days = [args.hn_date] if args.hn_date else [today - timedelta(days=n) for n in (1, 2)]
             for day in days:
-                ok &= collect_feed(db, "hn", lambda: _hn(client, day))
+                ok &= collect_feed(db, "hn", lambda: _hn(client, day), day=day)
         if "v2ex" in channels:
             ok &= collect_feed(db, "v2ex", lambda: _v2ex(client))
         if "papers" in channels:

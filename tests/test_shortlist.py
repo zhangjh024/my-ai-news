@@ -118,6 +118,29 @@ class TestShortlist(TestCase):
         self.assertEqual(data.read_bytes(), before)
         self.assertEqual(sorted(i.name for i in self.root.iterdir()), [".lock", "news.sqlite3"])
 
+    def test_prior_items_show_a_gap_for_failed_latest_check_even_with_limit(self):
+        from my_ai_news.http import Restricted
+
+        with database(self.root) as db:
+            run(db, Restricted("按指定跳过 example.org", host="example.org"))
+        result = self.query(limit=1)
+        gap, = result["gaps"]
+        self.assertEqual((gap["feed"], gap["status"]), ("official/a", "error"))
+        self.assertIn("按指定跳过", render(result))
+        self.assertEqual(result["items"][0]["url"], ORIGINAL)
+        self.assertEqual(self.query(channels=["hn"])["gaps"], [])
+        self.assertEqual(self.query(channels=["v2ex"])["gaps"][0]["status"], "missing")
+
+    def test_old_runs_without_day_column_still_surface_failures_without_migration(self):
+        with database(self.root) as db:
+            db.execute("ALTER TABLE channel_runs DROP COLUMN query_day")
+            db.execute("UPDATE channel_runs SET status='error', note='网络失败' WHERE feed='papers'")
+            db.commit()
+        data = self.root / "news.sqlite3"
+        before = data.read_bytes()
+        self.assertEqual(self.query()["gaps"][0]["note"], "网络失败")
+        self.assertEqual(before, data.read_bytes())
+
     def test_terminal_control_characters_are_not_executed(self):
         result = self.query()
         result["items"][0]["title"] = "\x1b[2J\u202etest"
