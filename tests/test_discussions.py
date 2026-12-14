@@ -68,6 +68,7 @@ class TestThread(TestCase):
         token = b'<span class="age"><a href="item?id=8">'
         for stamp, expected in [
             ("2026-02-02T01:05:03", "2026-02-02T01:05:03"),
+            ("2026-02-01T01:05:03", "时间没能核实"),
             ("2026-02-32T01:05:03", "时间没能核实"),
             ("2026-02-02", "时间没能核实"),
             ("", "时间没能核实"),
@@ -79,6 +80,29 @@ class TestThread(TestCase):
                 self.assertIn(f"[评论 8](https://news.ycombinator.com/item?id=8) · {expected}", result)
                 self.assertIn("网页标注发帖时间 2026-02-01T02:00:01", result)
                 self.assertNotIn("item?id=8) · 2026-02-01", result)
+
+    def test_comments_on_a_day_count_the_whole_page_but_only_use_dated_replies(self):
+        client = Mock()
+        comment = b'<span class="age"><a href="item?id=8">'
+        earlier = comment.replace(b'"><a', b'" title="2026-02-01T23:59:59"><a')
+        second = b"""<tr class="comtr" id="9"><td>
+        <span class="age" title="2026-02-02T00:00:00"><a href="item?id=9">now</a></span>
+        <div class="commtext"><a href="https://github.com/Org/App/">repo</a></div></td></tr>"""
+        data = thread_page().replace(b"1&nbsp;comment", b"2&nbsp;comments").replace(
+            b"</tr></table><a", b"</tr>" + second + b"</table><a")
+        client.get.return_value = data.replace(comment, earlier)
+        output = thread_links(client, 7, comments_on=date(2026, 2, 2))
+        self.assertIn("本页读到 2 条评论正文", output)
+        self.assertIn("2026-02-02 UTC 的 1 条评论", output)
+        self.assertIn("1 个仓库名、1 个不同", output)
+        self.assertIn("评论 9", output)
+        for absent in ("评论 8", "主帖外链", "主帖正文", "/issues/", "/pull/", "/releases/", "是否完整"):
+            self.assertNotIn(absent, output)
+        client.get.return_value = data
+        unknown = thread_links(client, 7, comments_on=DAY)
+        self.assertIn("1 条评论的时间没能核实", unknown)
+        self.assertIn("0 个仓库名", unknown)
+        self.assertNotIn("github.com/", unknown)
 
     def test_reject_changed_identity_and_invalid_time(self):
         client = Mock()

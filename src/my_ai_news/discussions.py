@@ -131,7 +131,7 @@ def _render_links(lines: list[str], groups: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def thread_links(client: Client, story_id: int) -> str:
+def thread_links(client: Client, story_id: int, *, comments_on: date | None = None) -> str:
     """Inspect one HN story page. Never follow reader-submitted links."""
     from lxml import etree, html
 
@@ -163,10 +163,12 @@ def thread_links(client: Client, story_id: int) -> str:
 
     groups = {}
 
-    _collect_link(groups, headline.get("href"), "主帖外链")
-    for address in top.xpath('.//*[@class="toptext"]//a/@href'):
-        _collect_link(groups, address, "主帖正文")
+    if comments_on is None:
+        _collect_link(groups, headline.get("href"), "主帖外链")
+        for address in top.xpath('.//*[@class="toptext"]//a/@href'):
+            _collect_link(groups, address, "主帖正文")
     visible = set()
+    selected = unknown = 0
     for row in page.xpath('//tr[contains(concat(" ", @class, " "), " comtr ")]'):
         texts = row.xpath('.//*[contains(concat(" ", @class, " "), " commtext ")]')
         if not texts:
@@ -177,22 +179,34 @@ def thread_links(client: Client, story_id: int) -> str:
                 or len(ages) != 1):
             raise CollectionError("评论编号重复或无法核实出处")
         visible.add(cid)
-        addresses = texts[0].xpath(".//a/@href")
-        if not addresses:
-            continue
         try:
-            when = datetime.strptime(ages[0].get("title", ""), "%Y-%m-%dT%H:%M:%S").isoformat()
+            stamp = datetime.strptime(ages[0].get("title", ""), "%Y-%m-%dT%H:%M:%S")
         except ValueError:
-            when = "时间没能核实"
-        for address in addresses:
+            stamp = None
+        if stamp is not None and stamp < created:
+            stamp = None
+        if comments_on is not None:
+            if stamp is None:
+                unknown += 1
+                continue
+            if stamp.date() != comments_on:
+                continue
+            selected += 1
+        when = stamp.isoformat() if stamp else "时间没能核实"
+        for address in texts[0].xpath(".//a/@href"):
             _collect_link(groups, address, f"[评论 {cid}]({base}{cid}) · {when}")
 
     count = sum(map(len, groups.values()))
     total_label = f"标注 {total} 条评论" if total is not None else "评论总数没能核实"
+    scope = f"本页读到 {len(visible)} 条评论正文"
+    if comments_on is not None:
+        scope += f"。只查 {comments_on} UTC 的 {selected} 条评论"
     lines = ["# Hacker News 单帖中的 GitHub 线索", "",
              f"[{_safe(title)}]({url}) · 网页标注发帖时间 {created.isoformat()}",
              "", f"截至 {observed}，主帖 {points[1]} 分，{total_label}。"
-             f"本页读到 {len(visible)} 条评论正文，找到 {len(groups)} 个仓库名、{count} 个不同的 GitHub 链接。"]
+             f"{scope}，找到 {len(groups)} 个仓库名、{count} 个不同的 GitHub 链接。"]
+    if unknown:
+        lines.extend(["", f"{unknown} 条评论的时间没能核实，未计入指定日期。"])
     if len(visible) != total or page.xpath('//*[@class="morelink"]'):
         lines.extend(["", "**评论只核对了当前页，没能核实是否完整。**"])
     lines.extend(["", "主帖热度只计一次。评论分数没能核实，不据此判断高赞。"

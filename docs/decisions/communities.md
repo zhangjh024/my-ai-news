@@ -242,6 +242,13 @@
 - [12 月 14 日 02:10:13 的评论](https://news.ycombinator.com/item?id=50884134)链接到 [orbi-build/orbi](https://github.com/orbi-build/orbi)。README 介绍从 GitHub issue 到实现、测试和审查 PR 的流程。
 - 单独打开这两条回复，核对主帖、时间、原始链接和公开仓库。两条都符合工具范围。其余的仓库没有逐个核实。评论得分和热度真实性没能核实，不能用主帖分数为各个项目计分。
 
+## 2026-12-13 按评论日期复查较早的 Hacker News 讨论
+
+- 对照前面两条评论和官方公开数据中的 [Mainplane 评论](https://hacker-news.firebaseio.com/v0/item/50882338.json)、[Orbi 评论](https://hacker-news.firebaseio.com/v0/item/50884134.json)，父帖编号、原始链接和 UTC 时间都能对上。单帖命令可加 `--comments-on`，只列指定 UTC 日期的评论链接。仍只读当前页，不打开外链，不写库。
+- 回放 572 条评论。当日 432 条含 81 个仓库或事件链接，次日 140 条含 18 个。按日期分组的评论编号和地址都对得上，未筛选时原结果保留。时间缺失、无效或早于主帖时不归入指定日。
+- 12 月 14 日 02:33:08 UTC 实跑，页面有 578 条评论，当天 146 条，程序列出 19 个不同链接，逐一与评论中的地址和编号核对一致。新增的[评论](https://news.ycombinator.com/item?id=50884272)指向 [OpenReturn](https://github.com/captaincole/OpenReturn)，README 介绍用 AI 辅助整理报税资料。仅核实项目用途。
+- [评论数据](https://hacker-news.firebaseio.com/v0/item/50884272.json)和页面均显示 02:28:36 UTC，但 02:29:44 UTC 读到的整页还没有该编号。没能核实延迟原因。若仅看上次读取时刻之后发布的回复，这次就会漏掉它。
+
 ## 待定
 
 - 讨论里明确写出但不可点击的 GitHub 地址，可忽略，也可按原样单列给人核对。建议先单列，不推测不完整的仓库名，也不将文字引用计入已核实项目数。上面 Google 论坛的 issue 只出现在代码片段里。

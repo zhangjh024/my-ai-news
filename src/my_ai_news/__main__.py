@@ -209,6 +209,8 @@ def main() -> int:
     thread = commands.add_parser("thread", help="只读核对一个讨论页里主帖和回复中的 GitHub 链接")
     thread.add_argument("--site", choices=("hn", "v2ex", *FORUMS), default="hn", help="默认 Hacker News")
     thread.add_argument("--id", required=True, type=int, help="主帖编号")
+    thread.add_argument("--comments-on", type=date.fromisoformat, metavar="YYYY-MM-DD",
+                        help="仅 Hacker News，按 UTC 日期只查本页当天的评论")
     models = commands.add_parser("models", help="只读抽查 Hugging Face 热门模型的量化关系")
     models.add_argument("--rank", type=int, action="append", help="首页名次，可重复指定，最多三项，默认前三")
     commands.add_parser("hf-blog", help="只读核对 Hugging Face 博客首页的署名")
@@ -283,11 +285,17 @@ def main() -> int:
         if args.command == "thread":
             from .discussions import forum_links, thread_links, v2ex_links
             from .http import Client
+            if args.comments_on is not None:
+                if args.site != "hn":
+                    parser.error("--comments-on 只适用于 Hacker News")
+                if args.comments_on > datetime.now(timezone.utc).date():
+                    parser.error("不能查未来的评论日期")
             if args.site in FORUMS:
                 result = forum_links(Client(), args.id, args.site)
+            elif args.site == "v2ex":
+                result = v2ex_links(Client(), args.id)
             else:
-                inspect = v2ex_links if args.site == "v2ex" else thread_links
-                result = inspect(Client(), args.id)
+                result = thread_links(Client(), args.id, comments_on=args.comments_on)
             print(result, end="")
             return 0
         if args.command == "wechat":

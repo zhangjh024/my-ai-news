@@ -76,6 +76,20 @@ class TestCLI(TestCase):
                 self.assertNotIn(excluded, text)
         self.assertIn("Model releases", output)
 
+    def test_filter_thread_comments_by_date_only_on_hn(self):
+        from test_discussions import thread_page
+        for args in (["--site", "v2ex", "--comments-on", "2026-02-02"],
+                     ["--comments-on", "2999-02-02"], ["--comments-on", "2026-02-32"]):
+            self.assertEqual(self.call("thread", "--id", "7", *args)[0], 2)
+        self.client.get.assert_not_called()
+        self.client.get.return_value = thread_page().replace(
+            b'class="age"><a', b'class="age" title="2026-02-02T12:00:00"><a')
+        code, output, _ = self.call("thread", "--id", "7", "--comments-on", "2026-02-02")
+        self.assertEqual(code, 0)
+        self.assertIn("评论 8", output)
+        self.assertNotIn("主帖外链", output)
+        self.client.get.assert_called_once_with("https://news.ycombinator.com/item?id=7")
+
     def test_thread_reads_a_single_page_without_a_database_or_submitted_urls(self):
         from test_discussions import thread_page
         self.client.get.return_value = thread_page()
