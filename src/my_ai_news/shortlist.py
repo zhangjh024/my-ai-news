@@ -1,0 +1,100 @@
+"""Read-only inspection of event identities, priorities and their source links."""
+
+from collections import Counter
+from datetime import date, timedelta
+import json
+import re
+
+from .events import _utc_day, from_archive
+from .priority import LEVELS, classify
+
+
+def _basis(ref):
+    if ref.feed == "papers":
+        return "上榜"
+    if ref.channel in ("github", "skills", "terminal-bench", "models"):
+        return "观察"
+    if ref.channel in ("hn", "v2ex"):
+        return "发帖"
+    return "发表" if _utc_day(ref.item.published) else "首次发现"
+
+
+def _match(event):
+    if len(event.sources) == 1:
+        return "单条"
+    kind = event.key[0]
+    if kind == "release":
+        return "同日同产品同发布阶段，独立报道"
+    if kind == "url" and any(r.original for r in event.sources):
+        return "已核实跳转和原文"
+    return {"repo": "同一仓库全名", "repo-id": "同一仓库，按编号归组",
+            "paper": "同一论文编号", "model": "已核实量化关系",
+            "wechat": "同一公众号文章标识"}.get(kind, "相同原文地址")
+
+
+def _rank(choice):
+    """Compare votes or replies only among peers, after relevance and date."""
+    ref = choice.event.primary
+    metrics = ref.item.metrics
+    measure = {"hn": "points", "v2ex": "comments", "papers": "votes"}.get(ref.feed)
+    rank = -metrics[measure] if measure else metrics.get("rank", 0)
+    return (tuple(LEVELS).index(choice.level), -len({s.channel for s in choice.event.sources}),
+            -date.fromisoformat(ref.day).toordinal(), ref.feed, rank, choice.event.key)
+
+
+def _evidence(ref):
+    item = ref.item
+    return {"channel": ref.channel, "feed": ref.feed, "label": ref.label, "uid": item.uid,
+            "title": item.title, "url": item.url, "via": item.via, "published": item.published,
+            "observed": ref.observed, "first_seen": ref.first_seen, "metrics": item.metrics}
+
+
+def _row(choice):
+    event = choice.event
+    return {"key": event.key, "match": _match(event), "level": choice.level,
+            "reason": choice.reason, "title": event.title, "url": event.url,
+            "day": event.primary.day, "date_basis": _basis(event.primary),
+            "sources": [_evidence(r) for r in event.sources]}
+
+
+def select(db, sources, today, *, since=None, level="selected", cross_platform=False, channels=None, limit=None):
+    start = since or today - timedelta(days=6)
+    if start > today:
+        raise ValueError("不能从未来开始筛选")
+    if limit is not None and limit < 1:
+        raise ValueError("--limit 必须为正整数")
+    choices = []
+    for event in from_archive(db, sources):
+        if not start.isoformat() <= event.primary.day <= today.isoformat():
+            continue
+        platforms = {r.channel for r in event.sources}
+        if (cross_platform and len(platforms) < 2) or (channels and platforms.isdisjoint(channels)):
+            continue
+        choices.append(classify(event))
+    counts = Counter(c.level for c in choices)
+    allowed = {"selected": {"priority", "keep"}, "all": set(LEVELS)}.get(level, {level})
+    hits = sorted((c for c in choices if c.level in allowed), key=_rank)
+    return {"since": str(start), "through": str(today), "events": len(choices),
+            "observations": sum(len(c.event.sources) for c in choices),
+            "counts": {k: counts[k] for k in LEVELS}, "matched": len(hits),
+            "items": [_row(c) for c in hits[:limit]]}
+
+
+def render(result, *, as_json=False):
+    if as_json:
+        return json.dumps(result, ensure_ascii=False, indent=2)
+    counts = "，".join(f"{LEVELS[k]} {n}" for k, n in result["counts"].items())
+    lines = [f"范围 {result['since']} 至 {result['through']} UTC，按主出处取日。"
+             "含历史样本，不代表本期新增。",
+             f"{result['observations']} 条出处，归为 {result['events']} 组。{counts}。",
+             f"筛选匹配 {result['matched']} 组，显示 {len(result['items'])} 组。"]
+    for item in result["items"]:
+        lines.append(f"\n[{LEVELS[item['level']]}] {item['date_basis']} {item['day']}  {item['title']}")
+        lines.append(f"  {item['reason']} · {item['match']}")
+        for source in item["sources"]:
+            title = f" · {source['title']}" if source["title"] != item["title"] else ""
+            lines.append(f"  {source['label']}{title}  {source['url']}")
+            if source["via"] and source["via"] != source["url"] and source["channel"] == "hn":
+                lines.append(f"    讨论帖  {source['via']}")
+    # Titles and URLs are untrusted terminal input.
+    return re.sub(r"[\x00-\x09\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]", "", "\n".join(lines))

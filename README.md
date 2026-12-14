@@ -35,6 +35,19 @@ trial="$(mktemp -d)"
 - Hacker News 默认回看最近两个完整 UTC 日，按主帖编号更新。加 `--hn-date` 可指定发帖日。V2EX 只读最新主题窗口。
 - 数据写入同一目录的 SQLite。首次入库可能包含历史文章。单个来源失败后继续其他来源，命令以非零状态退出。可用 `--skip-host` 跳过已知受限的主机。采集不生成日报。
 
+## 看跨平台去重和筛选结果
+
+```sh
+./news shortlist --data-dir "$trial" --limit 10
+./news shortlist --data-dir "$trial" --cross-platform --level all
+./news shortlist --data-dir "$trial" --channel github --level review --json
+```
+
+`shortlist` 只读本地库，不联网，不改进度。默认看最近七个 UTC 日（含当天），用 `--since YYYY-MM-DD` 调整起始日。按主出处取日，论文用上榜日，榜单用观察日，原始发表时间保留在各自的记录中。这是候选复核结果，含首次建库的历史样本。
+
+- 默认显示“优先”和“保留”。用 `--level priority`、`keep`、`review`、`skip` 或 `all` 查看优先、保留、待核对、略过或全部。每组都列出判断依据。只出现榜单名次、缺日期或归属不明的条目可能需要人工核对。
+- `--cross-platform` 只看多渠道重合。相同原文和同一发布的不同报道分别标明。用 `--channel` 找包含指定渠道的组，其他出处仍保留。用 `--json` 看各出处的原始标题、链接、日期、观察时间和指标。
+
 ## 收集和看官网日报
 
 ```sh

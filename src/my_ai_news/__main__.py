@@ -237,7 +237,8 @@ def main() -> int:
                              help="只读查看指定 UTC 观察日的已有搜索快照")
     gather = commands.add_parser("gather", help="统一采集多个渠道，分开保存原始出处，不出报")
     channels = ("official", "github", "wechat", "hn", "v2ex", "papers", "hf-blog", "skills")
-    gather.add_argument("--channel", action="append", choices=(*channels, "terminal-bench", "models"),
+    available = (*channels, "terminal-bench", "models")
+    gather.add_argument("--channel", action="append", choices=available,
                         help="只采指定渠道，可重复，默认采 " + "、".join(channels))
     gather.add_argument("--source", action="append", help="限制官网采集到指定来源 ID，可重复")
     gather.add_argument("--github-pages", type=int, choices=(1, 2), default=1,
@@ -246,6 +247,17 @@ def main() -> int:
     gather.add_argument("--hn-date", type=date.fromisoformat, metavar="YYYY-MM-DD",
                         help="仅查该 UTC 发帖日的 Hacker News，默认查最近两个完整 UTC 日")
     gather.add_argument("--data-dir", type=Path, help="本地采集目录")
+    shortlist = commands.add_parser("shortlist", help="只读查看跨平台去重、筛选依据和全部出处")
+    shortlist.add_argument("--data-dir", type=Path, help="与 gather 使用同一目录")
+    shortlist.add_argument("--since", type=date.fromisoformat, metavar="YYYY-MM-DD",
+                           help="起始日，默认最近七个 UTC 日，含当天")
+    shortlist.add_argument("--channel", action="append", choices=available,
+                           help="仅看包含指定渠道的事件，保留其他出处，可重复")
+    shortlist.add_argument("--cross-platform", action="store_true", help="仅看跨渠道关联的事件")
+    shortlist.add_argument("--level", choices=("selected", "priority", "keep", "review", "skip", "all"),
+                           default="selected", help="默认优先和保留，all 可查看全部判定")
+    shortlist.add_argument("--limit", type=int, help="只显示排序后的前若干组")
+    shortlist.add_argument("--json", action="store_true", help="输出含原始标题、地址、指标的 JSON")
     collect = commands.add_parser("collect", help="采集并保存增量，首次只建基线")
     collect.add_argument("--source", action="append", default=[], help="限制到指定信源 ID，可重复")
     collect.add_argument("--data-dir", type=Path, help="本地状态目录，试跑请用临时目录")
@@ -277,6 +289,15 @@ def main() -> int:
             from .gather import gather as collect_channels
             sources = catalog.load() if not args.channel or "official" in args.channel else []
             return collect_channels(args, sources, channels)
+        if args.command == "shortlist":
+            from .shortlist import render, select
+            from .state import DEFAULT_DIR, read_database
+            with read_database(args.data_dir or DEFAULT_DIR) as db:
+                result = select(db, catalog.load(), datetime.now(timezone.utc).date(), since=args.since,
+                                channels=args.channel, level=args.level, limit=args.limit,
+                                cross_platform=args.cross_platform)
+            print(render(result, as_json=args.json))
+            return 0
         if args.command == "skills":
             from .http import Client
             from .skills import check

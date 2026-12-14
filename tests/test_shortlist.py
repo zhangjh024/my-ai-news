@@ -1,0 +1,100 @@
+from contextlib import redirect_stderr, redirect_stdout
+from datetime import date
+from io import StringIO
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+
+from my_ai_news.__main__ import main
+from my_ai_news.gather import Batch, Signal, _record, _SCHEMA
+from my_ai_news.shortlist import render, select
+from my_ai_news.state import database, read_database
+from test_events import NOW
+from test_state import SOURCE, run
+
+DAY = date.fromisoformat(NOW[:10])
+ORIGINAL = "https://example.org/launch"
+THREAD = "https://news.ycombinator.com/item?id=5"
+
+
+class TestShortlist(TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        with database(self.root) as db:
+            db.executescript(_SCHEMA)
+            run(db, f"""<rss><channel>
+                <item><link>{ORIGINAL}</link><title>Introducing Demo 2</title>
+                <pubDate>2026-02-02</pubDate></item>
+                <item><link>https://example.org/old</link><title>Introducing Demo 1</title>
+                <pubDate>2025-01-01</pubDate></item></channel></rss>""".encode())
+            _record(db, "hn", NOW, Batch([
+                Signal("5", "Demo 2", ORIGINAL + "?utm_source=hn", NOW, via=THREAD, metrics=dict(points=60)),
+                Signal("7", "Rail tickets", "https://example.org/train", NOW, metrics=dict(points=5000)),
+                Signal("9", "Show HN: LLM app", "https://example.org/demo", NOW, metrics=dict(points=80)),
+                Signal("8", "Ask HN: Claude?", "https://example.org/chat", NOW, metrics=dict(points=90)),
+                Signal("4", "Show HN: AI tool", "https://example.org/tool", NOW, metrics=dict(points=150)),
+            ]))
+            _record(db, "papers", NOW, Batch([
+                Signal("2601.12345", "Study", "https://huggingface.co/papers/2601.12345",
+                       "2025-12-31", metrics=dict(listed="2026-02-03", votes=3, repo="team/tool"))]))
+
+    def query(self, **opts):
+        with read_database(self.root) as db:
+            return select(db, [SOURCE], DAY, **opts)
+
+    def test_window_counts_limits_and_tie_breaking_without_comparing_votes_to_stars(self):
+        result = self.query(limit=2)
+        self.assertEqual(result["since"], "2026-01-28")
+        self.assertEqual(result["observations"], 7)
+        self.assertEqual(result["events"], 6)
+        self.assertEqual(result["matched"], 4)
+        self.assertEqual(result["counts"], dict(priority=1, keep=3, skip=1, review=1))
+        self.assertEqual([i["level"] for i in result["items"]], ["priority", "keep"])
+        self.assertEqual(len(self.query(level="all")["items"]), 6)
+        hn = self.query(channels=["hn"], level="keep")
+        self.assertEqual([i["title"] for i in hn["items"]], ["Show HN: AI tool", "Show HN: LLM app"])
+        self.assertEqual(self.query(level="review")["items"][0]["title"], "Ask HN: Claude?")
+        self.assertEqual(self.query(level="skip")["items"][0]["title"], "Rail tickets")
+
+    def test_channel_filter_preserves_all_sources_and_their_distinct_timestamps(self):
+        query = self.query(cross_platform=True, channels=["hn"])
+        item, = query["items"]
+        self.assertEqual(item["url"], ORIGINAL)
+        self.assertEqual(item["day"], "2026-02-02")
+        self.assertEqual([s["feed"] for s in item["sources"]], ["official/a", "hn"])
+        self.assertEqual(item["sources"][1]["via"], THREAD)
+        self.assertEqual(item["sources"][1]["published"], NOW)
+        self.assertIn(THREAD, render(query))
+        self.assertIn(ORIGINAL, render(query))
+
+    def test_papers_filter_by_list_day_and_retain_publication_day(self):
+        item, = self.query(since=DAY, channels=["papers"])["items"]
+        self.assertEqual((item["date_basis"], item["day"]), ("上榜", "2026-02-03"))
+        self.assertEqual(item["sources"][0]["published"], "2025-12-31")
+
+    def test_cli_never_fetches_or_changes_the_archive(self):
+        data = self.root / "news.sqlite3"
+        before = data.read_bytes()
+        cmd = ["news", "shortlist", "--data-dir", str(self.root), "--since", "2026-01-01"]
+        out, errors = StringIO(), StringIO()
+        with redirect_stdout(out), redirect_stderr(errors), patch("my_ai_news.catalog.load", return_value=[SOURCE]), \
+                patch("my_ai_news.http.Client") as client:
+            with patch("sys.argv", [*cmd, "--json", "--cross-platform"]):
+                self.assertEqual(main(), 0)
+            result = json.loads(out.getvalue())
+            self.assertEqual(result["events"], 1)
+            for bad in (["--limit", "0"], ["--since", "2999-01-01"]):
+                with patch("sys.argv", [*cmd, *bad]):
+                    self.assertEqual(main(), 1)
+            client.assert_not_called()
+        self.assertEqual(data.read_bytes(), before)
+        self.assertEqual(sorted(i.name for i in self.root.iterdir()), [".lock", "news.sqlite3"])
+
+    def test_terminal_control_characters_are_not_executed(self):
+        result = self.query()
+        result["items"][0]["title"] = "\x1b[2J\u202etest"
+        text = render(result)
+        self.assertNotIn("\x1b", text)
+        self.assertNotIn("\u202e", text)
