@@ -75,6 +75,10 @@ def classify(event: Event) -> Choice:
     if channel == "skills":
         return choice("review", "只有技能榜卡片，安装统计窗口和项目归属待核对")
     if channel == "papers":
+        if "github" in channels:
+            if "hn" in channels:
+                return choice("priority", "论文与新仓库相互指向，社区另有同项目讨论，未验证代码")
+            return choice("keep", "论文与新仓库相互指向，未验证代码")
         if "hn" in channels:
             return choice("priority", "上榜论文另有社区讨论直接引用同一论文编号")
         if item.metrics["repo"] and item.metrics["votes"] > 0:

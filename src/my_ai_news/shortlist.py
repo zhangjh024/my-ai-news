@@ -38,6 +38,8 @@ def _match(event):
         return "同日同产品同发布阶段，独立报道"
     if kind == "url" and any(r.original for r in event.sources):
         return "已核实跳转和原文"
+    if kind == "paper" and any(s.channel == "github" for s in event.sources):
+        return "已核对论文编号与 GitHub README 双向链接"
     return {"repo": "同一仓库全名", "repo-id": "同一仓库，按编号归组",
             "paper": "同一论文编号", "model": "已核实量化关系",
             "wechat": "同一公众号文章标识"}.get(kind, "相同原文地址")
@@ -145,5 +147,7 @@ def render(result, *, as_json=False):
             lines.append(f"  {source['label']}{title}  {source['url']}")
             if source["via"] and source["via"] != source["url"] and source["channel"] == "hn":
                 lines.append(f"    讨论帖  {source['via']}")
+            if proof := source["metrics"].get("repo_check"):
+                lines.append(f"    仓库 README 所列论文  {proof['href']}")
     # Titles and URLs are untrusted terminal input.
     return re.sub(r"[\x00-\x09\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]", "", "\n".join(lines))

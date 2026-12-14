@@ -3,6 +3,7 @@
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 import json
+import re
 import sys
 
 from . import discussions, github_search, hf_blog, models, papers, skills, terminal_bench, trending, wechat
@@ -28,6 +29,13 @@ CREATE TABLE IF NOT EXISTS channel_runs (
     query_day TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS channel_history ON channel_runs(feed, id);
+CREATE TABLE IF NOT EXISTS paper_links (
+    run INTEGER PRIMARY KEY REFERENCES channel_runs(id),
+    paper_id TEXT NOT NULL,
+    repo TEXT NOT NULL,
+    repo_id INTEGER NOT NULL,
+    href TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS channel_entries (
     feed TEXT NOT NULL,
     uid TEXT NOT NULL,
@@ -54,6 +62,7 @@ class Signal:
 class Batch:
     items: list[Signal]
     note: str = ""
+    paper_link: tuple[str, str, int, str] | None = None
 
 
 def _github(db, client, *, search_pages=None):
@@ -99,6 +108,30 @@ def _papers(db, client, requested=None):
     if previous and not db.execute("SELECT 1 FROM paper_editions WHERE day=?", (previous,)).fetchone():
         note += f"，未保存上期 {previous}"
     return Batch(items, note)
+
+
+def _paper_repo(db, client, pid):
+    row = db.execute("""
+        SELECT json_extract(item,'$.metrics.repo') FROM channel_entries WHERE feed='papers' AND uid=?
+    """, (pid,)).fetchone()
+    if not row or not row[0] or not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+", row[0]):
+        raise CollectionError("本地论文没有可核对的仓库")
+    repo = row[0]
+    matches = list(db.execute("""
+        SELECT json_extract(item,'$.metrics.repo_id') FROM channel_entries
+        WHERE feed='github-search' AND json_extract(item,'$.metrics.repo')=? COLLATE NOCASE
+    """, (repo,)))
+    if len(matches) != 1 or not matches[0][0] or repo.split("/")[1] in (".", ".."):
+        raise CollectionError("未在本地新建仓库搜索结果中找到唯一编号")
+    rid = matches[0][0]
+    if db.execute("""
+        SELECT 1 FROM channel_entries WHERE feed='papers' AND uid<>?
+        AND json_extract(item,'$.metrics.repo')=? COLLATE NOCASE
+    """, (pid, repo)).fetchone():
+        raise CollectionError("多篇论文使用同一仓库，分开保留")
+    data = client.get(f"https://github.com/{repo}", follow=False)
+    href = papers.readme_paper(data, repo, rid, pid)
+    return Batch([], f"已核实 {repo} 的 README 指回论文 {pid}", (pid, repo, rid, href))
 
 
 def _wechat(db, client, feed, url):
@@ -214,11 +247,15 @@ def _record(db, feed, observed, batch, *, run=None):
             run = _begin(db, feed, observed)
         db.execute("UPDATE channel_runs SET status='ok', accepted=?, note=? WHERE id=?",
                    (len(accepted), note, run))
+        if batch.paper_link:
+            db.execute("INSERT INTO paper_links VALUES (?, ?, ?, ?, ?)", (run, *batch.paper_link))
         db.executemany("""
             INSERT INTO channel_entries VALUES (?, ?, ?, ?, ?)
             ON CONFLICT(feed,uid) DO UPDATE SET item=excluded.item, last_run=excluded.last_run
         """, ((*row, run, run) for row in accepted))
         first = db.execute("SELECT count(*) FROM channel_entries WHERE first_run=?", (run,)).fetchone()[0]
+    if batch.paper_link:
+        return note
     return f"保留 {len(accepted)}，首次入库 {first}。{note}"
 
 
@@ -255,6 +292,10 @@ def gather(args, sources, channels):
         raise ValueError("--hn-date 只用于 hn 渠道，不能查未来的发帖日")
     if args.papers_date and ("papers" not in channels or args.papers_date > today):
         raise ValueError("--papers-date 只用于 papers 渠道，不能查未来的上榜日")
+    if args.check_paper_repo is not None and (
+            not re.fullmatch(r"[0-9]{4}\.[0-9]{4,5}", args.check_paper_repo)
+            or not set(args.channel or ()) & {"github", "papers"}):
+        raise ValueError("--check-paper-repo 需要论文编号和明确指定的 github 或 papers 渠道")
     feeds = wechat.subscriptions(args.account or SAMPLE_ACCOUNTS) if "wechat" in channels else {}
     client = Client(browser=args.browser, official=True)
     if args.skip_host:
@@ -291,6 +332,8 @@ def gather(args, sources, channels):
             ok &= collect_feed(db, "v2ex", lambda: _v2ex(client))
         if "papers" in channels:
             ok &= collect_feed(db, "papers", lambda: _papers(db, client, args.papers_date), day=args.papers_date)
+        if pid := args.check_paper_repo:
+            ok &= collect_feed(db, "papers/" + pid, lambda: _paper_repo(db, client, pid))
         if "hf-blog" in channels:
             ok &= collect_feed(db, "hf-blog", lambda: _hf_blog(client))
         if "skills" in channels:

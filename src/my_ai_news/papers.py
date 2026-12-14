@@ -5,6 +5,7 @@ from datetime import date, datetime, timezone
 import json
 import re
 import sqlite3
+from urllib.parse import urlsplit
 
 from lxml import etree, html
 
@@ -14,6 +15,47 @@ from .readers import text
 from .report import _safe
 
 URL = "https://huggingface.co/papers"
+
+
+def paper_id(link):
+    parts = urlsplit(link)
+    if parts.netloc == "arxiv.org":
+        match = re.fullmatch(r"/(?:abs|pdf)/(\d{4}\.\d{4,5})(?:v[1-9]\d*)?(?:\.pdf)?", parts.path)
+    elif parts.netloc == "huggingface.co":
+        match = re.fullmatch(r"/papers/(\d{4}\.\d{4,5})", parts.path)
+    else:
+        return None
+    return match[1] if match else None
+
+
+def readme_paper(data, repo, rid, pid):
+    """Confirm an explicit paper link on the public project page. Never follow it."""
+    try:
+        doc = html.fromstring(data.decode("utf-8"))
+        url = f"https://github.com/{repo}"
+        if doc.xpath('//meta[@property="og:url"]/@content') != [url]:
+            raise CollectionError("仓库规范地址与榜单不一致")
+        for key, value in (("id", str(rid)), ("nwo", repo), ("public", "true"), ("is_fork", "false")):
+            name = "octolytics-dimension-repository_" + key
+            if doc.xpath('//meta[@name=$name]/@content', name=name) != [value]:
+                raise CollectionError("没能核实仓库编号、全名、公开状态或原始仓库身份")
+        article, = doc.xpath('//article[contains(concat(" ", normalize-space(@class), " "), " markdown-body ")]')
+        links = {}
+        for a in article.xpath(".//a[@href]"):
+            href = a.get("href")
+            key = paper_id(href)
+            if not key:
+                continue
+            if (not href.startswith("https://") or key != pid or urlsplit(href).query
+                    or urlsplit(href).fragment):
+                raise CollectionError("README 论文指向不唯一或链接不明确")
+            if text(a).casefold() in ("paper", "arxiv", "论文"):
+                links[key] = href
+        if pid not in links:
+            raise CollectionError("README 没有明确标注对应论文")
+        return links[pid]
+    except (ValueError, etree.LxmlError) as exc:
+        raise CollectionError("无法核对仓库 README") from exc
 
 
 @dataclass(frozen=True)

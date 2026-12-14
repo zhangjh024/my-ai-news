@@ -42,6 +42,9 @@ class GatherTest(TestCase):
     def test_invalid_source_never_falls_back_to_all(self):
         self.assertEqual(self.call("--channel", "papers", "--source", "a")[0], 1)
         self.assertEqual(self.call("--channel", "official", "--source", "missing")[0], 1)
+        self.assertEqual(self.call("--check-paper-repo", "2602.12345")[0], 1)
+        self.assertEqual(self.call("--channel", "github", "--check-paper-repo", "../demo")[0], 1)
+        self.assertEqual(self.call("--channel", "hn", "--check-paper-repo", "2602.12345")[0], 1)
         self.client.get.assert_not_called()
         self.assertEqual(list(self.directory.iterdir()), [])
 

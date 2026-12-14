@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import json
 import re
 import unicodedata
@@ -12,6 +12,7 @@ from .catalog import is_changelog
 from .discussions import _repository
 from .gather import Signal
 from .items import canonical
+from .papers import paper_id
 from .report import _lead, _published_day, _verified_articles
 
 
@@ -91,6 +92,13 @@ def observations(db, sources):
                        proof["url"] if proof else "", proof["title"] if proof else "")
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='channel_entries'").fetchone():
         return
+    proofs = {}
+    if db.execute("PRAGMA table_info(paper_links)").fetchone():
+        for proof in db.execute("""
+            SELECT p.*, r.observed FROM paper_links p JOIN channel_runs r ON p.run=r.id
+            WHERE r.id IN (SELECT max(id) FROM channel_runs GROUP BY feed) AND r.status='ok'
+        """):
+            proofs[proof["paper_id"]] = proof
     labels = {"trending": "GitHub Trending", "github-search": "GitHub 搜索",
               "hn": "Hacker News", "v2ex": "V2EX", "papers": "Hugging Face 每日论文",
               "hf-blog": "Hugging Face 博客", "terminal-bench": "Terminal-Bench",
@@ -104,19 +112,11 @@ def observations(db, sources):
         if is_changelog(item.title, item.url):
             continue
         feed = row["feed"]
+        if feed == "papers" and (proof := proofs.get(item.uid)):
+            if proof["repo"] == item.metrics["repo"] and paper_id(proof["href"]) == item.uid:
+                item.metrics["repo_check"] = {k: proof[k] for k in ("repo_id", "href", "observed")}
         label = labels.get(feed, feed.replace("wechat/", "公众号 · "))
         yield Evidence(feed, label, item, row["first_seen"], row["observed"])
-
-
-def _paper_id(link):
-    parts = urlsplit(link)
-    if parts.netloc == "arxiv.org":
-        match = re.fullmatch(r"/(?:abs|pdf)/(\d{4}\.\d{4,5})(?:v[1-9]\d*)?(?:\.pdf)?", parts.path)
-    elif parts.netloc == "huggingface.co":
-        match = re.fullmatch(r"/papers/(\d{4}\.\d{4,5})", parts.path)
-    else:
-        return None
-    return match[1] if match else None
 
 
 def _identity(ref, repo_ids, ranked):
@@ -135,7 +135,7 @@ def _identity(ref, repo_ids, ranked):
     if ref.channel == "wechat":
         return ("wechat", item.uid)
     link = canonical(ref.original or item.url)
-    if pid := _paper_id(link):
+    if pid := paper_id(link):
         return ("paper", pid)
     target = _repository(link)
     if target and target[1] == "项目":
@@ -178,7 +178,40 @@ def group(records, repo_ids=None):
     groups = defaultdict(list)
     for ref in records:
         groups[_identity(ref, ids, ranked)].append(ref)
+    _join_paper_projects(groups, ids)
     return [Event(key, sorted(items, key=_order)) for key, items in groups.items()]
+
+
+def _join_paper_projects(groups, ids):
+    """Only a dedicated project for this paper, not a library reused in papers."""
+    papers = defaultdict(list)
+    for key, refs in groups.items():
+        for ref in refs:
+            if ref.feed == "papers" and (repo := ref.item.metrics.get("repo")):
+                papers[repo.casefold()].append((key, ref))
+    for name, entries in papers.items():
+        if len(entries) != 1:
+            continue
+        key, paper = entries[0]
+        proof = paper.item.metrics.get("repo_check")
+        if not proof or ids[name] != {proof["repo_id"]}:
+            continue
+        repo_key = ("repo-id", str(proof["repo_id"]))
+        project = groups.get(repo_key, [])
+        slug = name.split("/")[-1]
+        if not re.match(re.escape(slug) + r"\s*[:：]", paper.item.title, re.I):
+            continue
+        # The new-project search covers seven days. Reject older or unrelated
+        # reposts, issues and other events that merely use this repository.
+        if not any(r.feed == "github-search" for r in project):
+            continue
+        if any(abs((date.fromisoformat(r.day) - date.fromisoformat(paper.day)).days) >= 7
+               for r in project):
+            continue
+        if not all(r.item.metrics["repo"].casefold() == name if r.channel == "github"
+                   else r.feed == "hn" and r.item.title.casefold() == slug for r in project):
+            continue
+        groups[key].extend(groups.pop(repo_key))
 
 
 _DASHES = str.maketrans("‐‑‒–—−", "------")
