@@ -80,7 +80,26 @@ def _row(choice):
             "sources": [_evidence(r) for r in event.sources]}
 
 
-def _gaps(db, sources, channels, start, end):
+def _wechat_gaps(events, start, end):
+    """Check the whole retained batch, even when only a subset was selected."""
+    batches = {}
+    for event in events:
+        for ref in event.sources:
+            if ref.channel != "wechat" or not start <= ref.day <= end:
+                continue
+            m = ref.item.metrics
+            if not all(m.get(k) for k in ("account", "mid", "idx")):
+                continue
+            key = ref.feed, ref.day, m["account"], m["mid"]
+            batches.setdefault(key, {})[m["idx"]] = ref.observed
+    for (feed, day, _, mid), entries in sorted(batches.items()):
+        if max(entries) != len(entries):
+            numbers = "、".join(map(str, sorted(entries)))
+            yield dict(feed=feed, day=day, observed=max(entries.values()), status="partial",
+                       note=f"推送 {mid} 本地只保留序号 {numbers}，可能缺篇或已按规则排除")
+
+
+def _gaps(db, sources, channels, start, end, events):
     """Last attempts, independent of which items survived the filter."""
     known = {s.id for s in sources if s.rule}
     rows = [("official/" + r["source"], "", r) for r in db.execute("""
@@ -109,6 +128,8 @@ def _gaps(db, sources, channels, start, end):
                          note=row["note"] or "采集尚未完成"))
     for name in sorted(set(channels or ()) - seen):
         gaps.append(dict(feed=name, day="", observed="", status="missing", note="没有对应的采集记录"))
+    if not channels or "wechat" in channels:
+        gaps.extend(_wechat_gaps(events, start, end))
     return gaps
 
 
@@ -123,7 +144,8 @@ def select(db, sources, today, *, since=None, new_since=None, level="selected",
     if limit is not None and limit < 1:
         raise ValueError("--limit 必须为正整数")
     choices = []
-    for choice in assess(from_archive(db, sources)):
+    events = from_archive(db, sources)
+    for choice in assess(events):
         event = choice.event
         if not _in_window(event.primary, start.isoformat(), today.isoformat()):
             continue
@@ -141,7 +163,7 @@ def select(db, sources, today, *, since=None, new_since=None, level="selected",
     return {"since": str(start), "through": str(today), "new_since": cutoff.isoformat() if cutoff else "",
             "events": len(choices),
             "observations": sum(len(c.event.sources) for c in choices),
-            "gaps": _gaps(db, sources, channels, start.isoformat(), today.isoformat()),
+            "gaps": _gaps(db, sources, channels, start.isoformat(), today.isoformat(), events),
             "counts": {k: counts[k] for k in LEVELS}, "matched": len(hits),
             "items": [_row(c) for c in hits[:limit]]}
 
