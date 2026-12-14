@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import sys
 
-from . import discussions, github_search, papers, trending, wechat
+from . import discussions, github_search, hf_blog, papers, trending, wechat
 from .catalog import is_changelog
 from .http import CollectionError, Restricted
 from .items import canonical, clean
@@ -147,6 +147,14 @@ def _v2ex(client):
     return Batch(items, "仅最新主题窗口，可能漏收。只记录主帖里的 GitHub 链接，不打开外链")
 
 
+def _hf_blog(client):
+    posts = hf_blog.articles(client)
+    items = [Signal(post.url, post.title, post.url, post.day,
+                    metrics=dict(byline=post.byline, all_hf=post.all_hf)) for post in posts]
+    marked = sum(p.all_hf for p in posts)
+    return Batch(items, f"{marked} 篇作者均有 HF 标记，不能由此认定机构正式发稿")
+
+
 def _record(db, feed, observed, batch):
     accepted, seen = [], set()
     for item in batch.items:
@@ -235,4 +243,6 @@ def gather(args, sources, channels):
             ok &= collect_feed(db, "v2ex", lambda: _v2ex(client))
         if "papers" in channels:
             ok &= collect_feed(db, "papers", lambda: _papers(db, client))
+        if "hf-blog" in channels:
+            ok &= collect_feed(db, "hf-blog", lambda: _hf_blog(client))
     return int(not ok)

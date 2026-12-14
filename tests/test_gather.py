@@ -193,3 +193,19 @@ class GatherTest(TestCase):
                                                Signal("log2", "News", "https://example.org/changelog/")]))
             self.assertEqual([r[0] for r in db.execute("SELECT uid FROM channel_entries WHERE feed='other'")],
                              ["a"])
+
+    def test_hf_blog_keeps_mixed_attribution_apart_and_skips_logs_and_suggestions(self):
+        from test_hf_blog import article, listing
+
+        self.client.get.return_value = listing([
+            article("all", [True, True]), article("mixed", [True, False]),
+            article("unknown", [True], numCoauthors=2), article("outside", [False]),
+            article("news", [True], isHFChangelog=True), article("release-notes", [True])])
+        code, out, _ = self.call("--channel", "hf-blog")
+        self.assertEqual(code, 0)
+        self.assertIn("1 篇作者均有 HF 标记", out)
+        self.client.get.assert_called_once_with("https://huggingface.co/blog")
+        with read_database(self.directory) as db:
+            posts = [json.loads(r[0]) for r in db.execute("SELECT item FROM channel_entries ORDER BY rowid")]
+            self.assertEqual([i["title"] for i in posts], ["all", "mixed", "unknown", "outside"])
+            self.assertEqual([i["metrics"]["all_hf"] for i in posts], [True, False, False, False])
