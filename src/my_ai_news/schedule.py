@@ -1,6 +1,7 @@
 """Compute which work is due on explicit invocation. No background processes."""
 
 from datetime import datetime, timedelta, timezone
+from itertools import pairwise
 from pathlib import Path
 import sqlite3
 
@@ -20,7 +21,7 @@ def slot_start(now: datetime, hour: int, interval: int) -> datetime:
 
 def missed_checks(db: sqlite3.Connection, directory: Path, sources: list[Source],
                   now: datetime, hour: int, interval: int) -> str:
-    """Look back one local daily cycle. A recorded failure is an attempt, not a skipped slot."""
+    """Detail the last local cycle and summarize older gaps since the previous edition."""
     last = db.execute("""
         SELECT through_run, written FROM reports ORDER BY through_run DESC, written DESC LIMIT 1
     """).fetchone()
@@ -29,27 +30,54 @@ def missed_checks(db: sqlite3.Connection, directory: Path, sources: list[Source]
         last = draft
     cutoff = datetime.fromisoformat(last["written"]).astimezone(timezone.utc) if last else None
     active = {s.id for s in sources if s.rule}
-    attempts = [(sid, datetime.fromisoformat(stamp).astimezone(timezone.utc))
+    attempts = [(datetime.fromisoformat(stamp).astimezone(timezone.utc), sid)
                 for sid, stamp in db.execute("""
                     SELECT source, observed FROM runs
                     WHERE id>? OR id IN (SELECT min(id) FROM runs GROUP BY source)
                 """, (last["through_run"] if last else 0,)) if sid in active]
+    if not attempts:
+        return ""
+    attempts.sort(reverse=True)
+    days = 1
+    if cutoff:
+        since = max(cutoff, attempts[-1][0]).astimezone(now.tzinfo)
+        days = max(1, (now.date() - since.date()).days + 1)
     # Resolve both ends separately. A skipped spring hour has no duration,
     # and both occurrences of a repeated hour belong to one wall-clock slot.
-    edges = [slot_start(now - timedelta(hours=h), hour, interval).astimezone(timezone.utc)
-             for h in range(24, -1, -interval)]
+    recent = slot_start(now - timedelta(days=1), hour, interval).astimezone(timezone.utc)
+    edges = (slot_start(now - timedelta(hours=h), hour, interval).astimezone(timezone.utc)
+             for h in range(24 * days, -1, -interval))
+    known = set()
+    earlier = 0
+    first_gap = ""
     gaps = []
-    for start, end in zip(edges, edges[1:]):
+    for start, end in pairwise(edges):
         if start >= end or (cutoff and start <= cutoff):
             continue
-        known = {sid for sid, when in attempts if when < start}
-        missing = known - {sid for sid, when in attempts if start <= when < end}
-        if missing:
-            names = f"（{'、'.join(sorted(missing))}）" if len(missing) <= 4 else ""
-            gaps.append(f"{start.astimezone(now.tzinfo):%m-%d %H:%M} 起 {len(missing)} 个来源无采集记录{names}")
+        # Consume each attempt once, including recorded failures. A newly
+        # observed source is expected only from the next slot onwards.
+        while attempts and attempts[-1][0] < start:
+            known.add(attempts.pop()[1])
+        missing = known.copy()
+        while attempts and attempts[-1][0] < end:
+            sid = attempts.pop()[1]
+            known.add(sid)
+            missing.discard(sid)
+        if not missing:
+            continue
+        names = f"（{'、'.join(sorted(missing))}）" if len(missing) <= 4 else ""
+        info = f"{start.astimezone(now.tzinfo):%m-%d %H:%M} 起 {len(missing)} 个来源无采集记录{names}"
+        if start < recent:
+            earlier += 1
+            first_gap = first_gap or info
+        else:
+            gaps.append(info)
+    if earlier:
+        gaps.append(f"本期更早有 {earlier} 个时段缺少检查，最早为 {first_gap}")
     if not gaps:
         return ""
-    return f"按本次每 {interval} 小时的设置回看最近一天，短列表可能漏收 · " + "。".join(gaps)
+    scope = "本期" if earlier else "最近一天"
+    return f"按本次每 {interval} 小时的设置回看{scope}，短列表可能漏收 · " + "。".join(gaps)
 
 
 def stopped_hosts(db: sqlite3.Connection, now: datetime, hour: int, interval: int) -> set[str]:

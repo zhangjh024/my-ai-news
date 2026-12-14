@@ -16,6 +16,23 @@ MORNING = datetime(2026, 2, 1, 8, 0, tzinfo=LOCAL)
 
 
 class TestSchedule(TestCase):
+    def test_older_missed_slots_are_counted_once_and_summarized(self):
+        with TemporaryDirectory() as tmp, database(Path(tmp)) as db:
+            client = Mock()
+            client.get.return_value = feed("same")
+            update(db, SOURCE, client, MORNING.isoformat())
+            save(db, [SOURCE], Path(tmp), MORNING)
+            now = MORNING + timedelta(days=8)
+            # A different source joins at the start of a complete recent day.
+            for hours in (24, 18, 12, 6):
+                for source in (SOURCE, OTHER):
+                    update(db, source, client, (now - timedelta(hours=hours)).isoformat())
+            note = missed_checks(db, Path(tmp), [SOURCE, OTHER], now, 8, 6)
+            self.assertIn("更早有 27 个时段", note)
+            self.assertIn("02-01 14:00 起 1 个来源无采集记录（a）", note)
+            self.assertEqual(note.count("无采集记录"), 1)
+            self.assertFalse(missed_checks(db, Path(tmp), [OTHER], now, 8, 6))
+
     def test_count_only_previously_seen_sources_in_closed_slots(self):
         with TemporaryDirectory() as tmp, database(Path(tmp)) as db:
             client = Mock()

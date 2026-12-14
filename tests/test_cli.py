@@ -640,6 +640,27 @@ class TestCLI(TestCase):
         self.assertEqual(self.client.get.call_count, 2)
 
     @patch("my_ai_news.__main__.datetime")
+    def test_late_edition_keeps_earlier_gaps_after_checks_resume(self, clock):
+        first = datetime(2026, 12, 12, 8, 1, tzinfo=timezone.utc)
+        self.client.get.return_value = feed("same")
+        for hours in (0, 16):
+            clock.now.return_value = first + timedelta(hours=hours)
+            self.assertEqual(self.call("run")[0], 0)
+        # The missed 14:00 slot has fallen outside the most recent local day.
+        clock.now.return_value = first + timedelta(hours=37)
+        plan = self.call("run", "--dry-run")[1]
+        self.assertEqual(self.client.get.call_count, 4)
+        self.assertEqual(self.call("run")[0], 0)
+        report = (Path(self.directory) / "reports/2026-12-13.md").read_text()
+        for text in (plan, report):
+            self.assertIn("更早有 1 个时段", text)
+            self.assertIn("12-12 14:00 起 2 个来源无采集记录", text)
+            for hour in ("02", "08", "14"):
+                self.assertIn(f"12-13 {hour}:00 起 2 个来源无采集记录", text)
+            self.assertNotIn("间隔超过 24 小时", text)
+        self.assertNotIn("无采集记录", self.call("run", "--dry-run")[1])
+
+    @patch("my_ai_news.__main__.datetime")
     def test_skipped_slot_survives_recovery_until_the_next_scheduled_edition(self, clock):
         first = datetime(2026, 12, 12, 8, 1, tzinfo=timezone.utc)
         self.client.get.return_value = feed("same")

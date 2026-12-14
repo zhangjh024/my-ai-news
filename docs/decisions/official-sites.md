@@ -1149,6 +1149,12 @@
 - [Camera3R](https://research.google/pubs/camera3r-feed-forward-3d-reconstruction-from-heterogeneous-camera-models/)与所链[预印本](https://arxiv.org/abs/2611.13453)题名相同，第二作者分别为 Verse Zhou 和 Yunwen Zhou。预印本首次提交于 2026-11-10。[跨地区调查](https://research.google/pubs/that-experience-still-haunts-me-to-this-day-a-multi-country-survey-of-ai-image-based-sexual-abuse-victimization/)与[同一 DOI 的 Crossref 登记](https://api.crossref.org/works/10.1080/10447318.2026.2723677)所列四位作者相同，题名分别用了 Multi-Country 和 Multi-Region。登记的在线发表日为 2026-09-08。期刊原页没能核实。
 - [llms.txt 综述](https://research.google/pubs/manifest-assisted-retrieval-in-artificial-intelligence-search-evidence-gaps-and-a-security-evaluation-framework-for-llmstxt/)的 Google 详情没有原文下载链接。[题名相似的预印本](https://arxiv.org/abs/2610.38361)标题结尾不同，署名也不同，没能核实对应关系。
 
+## 2026-12-13 核对延迟出报时还会不会漏掉较早的空档
+
+- 只读回放晚间补跑前的两份试跑库。按本机 08:00 出报的库里，12 月 12 日 14:00 和次日 02:00、08:00、14:00 四个时段都没有 38 个来源的采集记录。相邻的成功检查相隔都不到 24 小时，原来的提醒只列出后面三个时段。
+- 预检和按时段出报保留最近一天的明细。上期出报后还有更早的空档时，另列缺少检查的时段数和最早一处。重放后补出了 12 月 12 日 14:00 这一处。按 05:00 出报的独立库仍只提示原来的三个时段。没有改写已出日报，也不能根据空档推定漏了几篇。
+- 在纽约两次夏令时切换前后分别模拟连续运行、较早漏跑和最近漏跑。每种情况用全部 24 个出报小时、8 种间隔和两种时间表示交叉核对，合计 2304 组。连续运行没有误报，另两种都只提示漏掉的时段。
+
 ## 待定
 
 - Google 开发者博客可以沿用全栏目、只收 AI 和 Gemini，或保留全栏目并单列疑似客户案例复核。建议选最后一种。抽查时白名单会漏掉 5 篇与 AI 相关的文章，不能把标签外的内容一概排除。
