@@ -14,7 +14,7 @@ def _basis(ref):
         return "上榜"
     if ref.channel in ("github", "skills", "terminal-bench", "models"):
         return "观察"
-    if ref.channel in ("hn", "v2ex", "jike"):
+    if ref.channel in ("hn", "v2ex", "jike", "forum"):
         return "发帖"
     return "发表" if _utc_day(ref.item.published) else "首次发现"
 
@@ -53,7 +53,8 @@ def _rank(choice):
     """Compare votes or replies only among peers, after relevance and date."""
     ref = choice.event.primary
     metrics = ref.item.metrics
-    measure = {"hn": "points", "v2ex": "comments", "jike": "comments", "papers": "votes"}.get(ref.channel)
+    measure = {"hn": "points", "v2ex": "comments", "jike": "comments", "forum": "comments",
+               "papers": "votes"}.get(ref.channel)
     rank = -metrics[measure] if measure else metrics.get("rank", 0)
     background = choice.level == "review" and (
         _basis(ref) == "首次发现" or ref.channel in ("skills", "terminal-bench", "models"))

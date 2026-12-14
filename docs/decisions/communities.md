@@ -272,6 +272,12 @@
 - 打开[公告区首页](https://forum.cursor.com/c/announcements/11)，可见 Announcements 和 Release Discussions。列表最后一列是 Activity。关于 Grok 4.7 的讨论显示 12 月 12 日有活动，不能据此认定当天发帖。
 - 2026-12-14 03:45 UTC，本机直接读取同一公开页面返回 HTTP 403。立即停止，没有再请求订阅、主题或其他接口。当前程序能否稳定读取和核实公告发帖时间都没能核实，未接入统一采集。
 
+## 2026-12-13 统一采集可选的 Google AI 开发者论坛
+
+- 2026-12-14 03:47 UTC，用 `gather --channel forum` 试读[最新活动页](https://discuss.ai.google.dev/latest)和页面列出的[新帖订阅](https://discuss.ai.google.dev/latest.rss)。各有 30 个主题，重合 19 个编号。其中一条的两个标题语言不同，只保留编号、地址、标题和分类都一致的 18 条。活动页的最后活动时间可能来自回复，取订阅的发帖时间。仅这一页不能覆盖全部新主题。
+- 逐条对照上述字段和页面回复数。[Yeet 项目介绍](https://discuss.ai.google.dev/t/showcase-yeet-trigger-local-antigravity-projects-from-ios-share-sheet-system-translate-open-source-bridge-zero-vendor-relay/213449)的主题页标记发帖时间为 03:36:55 UTC，与订阅一致。只在主帖找到一条 GitHub 项目链接，未从引用、回复或纯文本推测仓库。统一库未保存用户名及正文。
+- 初筛保留项目介绍 1 条，3 条技术问题待核对，略过 14 条账号、账单或登录类求助。回放重复采集、标题不一致、时间缺时区、编号冲突、引用链接和更新日志等情况。只试读这一个论坛，未扩大到其他论坛。
+
 ## 待定
 
 - 讨论里明确写出但不可点击的 GitHub 地址，可忽略，也可按原样单列给人核对。建议先单列，不推测不完整的仓库名，也不将文字引用计入已核实项目数。上面 Google 论坛的 issue 只出现在代码片段里。

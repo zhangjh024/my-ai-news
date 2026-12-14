@@ -131,6 +131,15 @@ def classify(event: Event, *, edition=None) -> Choice:
     # A publisher naming itself in the lead may be discussing an unrelated activity.
     topic = " ".join([title, tags, _PUBLISHER.sub("", item.summary)]) if channel == "official" else context
     ai = _AI.search(topic) or _AI_BENCHMARK.search(topic)
+    if channel == "forum":
+        projects = [r for r in item.metrics.get("references", ()) if r["kind"] == "项目"]
+        if _RISK.search(title) or _UNCERTAIN.search(title):
+            return choice("review", "论坛风险线索或未确认的说法，需回查原始披露")
+        if ai and re.match(r"^\[Showcase\]", title, re.I) and projects:
+            return choice("keep", "开发者展示 AI 项目并给出 GitHub 链接，尚未独立核实")
+        if re.search(r"\b(appeal|suspension|suspended|billing|account|auth loop)\b", title, re.I):
+            return choice("skip", "开发者论坛的个人账号、账单或登录求助")
+        return choice("review", "开发者论坛讨论，未核实具体影响或发布")
     if not ai and channel in ("hn", "v2ex", "jike", "news"):
         return choice("skip", "现有标题与说明没有明确 AI 线索")
     if _UNCERTAIN.search(title):

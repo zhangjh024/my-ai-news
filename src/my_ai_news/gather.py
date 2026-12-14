@@ -6,7 +6,8 @@ import json
 import re
 import sys
 
-from . import discussions, github_search, hf_blog, jike, media, models, papers, skills, terminal_bench, trending, wechat
+from . import (discussions, forum, github_search, hf_blog, jike, media, models, papers, skills,
+               terminal_bench, trending, wechat)
 from .catalog import is_changelog
 from .http import CollectionError, Restricted
 from .items import canonical, clean
@@ -198,13 +199,22 @@ def _hn(client, day):
     return Batch(items, f"UTC 发帖日 {day}，读取时至少 50 分，未访问主帖外链")
 
 
+def _topics(topics):
+    return [Signal(str(t.id), t.title, t.url, t.created.isoformat(), via=t.url,
+                   metrics=dict(comments=t.replies, node=t.node,
+                                references=[r for r in t.references if not is_changelog("", r["url"])]))
+            for t in topics]
+
+
 def _v2ex(client):
-    topics = discussions.latest_topics(client)
-    items = [Signal(str(t.id), t.title, t.url, t.created.isoformat(), via=t.url,
-                    metrics=dict(comments=t.replies, node=t.node,
-                                 references=[r for r in t.references if not is_changelog("", r["url"])]))
-             for t in topics]
+    items = _topics(discussions.latest_topics(client))
     return Batch(items, "仅最新主题窗口，可能漏收。只记录主帖里的 GitHub 链接，不打开外链")
+
+
+def _google_forum(client):
+    topics, cards, posts = forum.latest(client)
+    return Batch(_topics(topics), f"活动页 {cards} 个主题，新帖订阅 {posts} 个，仅取两处能对上的主帖，"
+                                  "按发帖时间取日，可能漏收")
 
 
 def _hf_blog(client):
@@ -378,6 +388,8 @@ def gather(args, sources, channels):
                 ok &= collect_feed(db, "hn", lambda: _hn(client, day), day=day)
         if "v2ex" in channels:
             ok &= collect_feed(db, "v2ex", lambda: _v2ex(client))
+        if "forum" in channels:
+            ok &= collect_feed(db, "forum/google", lambda: _google_forum(client))
         if name := args.check_repo:
             ok &= collect_feed(db, "github/" + name.casefold(), lambda: _community_project(db, client, name))
         for name, url in circles.items():

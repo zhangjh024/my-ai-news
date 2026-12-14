@@ -118,7 +118,8 @@ def observations(db, sources, snapshots=None):
         """):
             proofs[proof["paper_id"]] = proof
     labels = {"trending": "GitHub Trending", "github-search": "GitHub 搜索",
-              "hn": "Hacker News", "v2ex": "V2EX", "papers": "Hugging Face 每日论文",
+              "hn": "Hacker News", "v2ex": "V2EX", "forum/google": "Google AI 开发者论坛",
+              "papers": "Hugging Face 每日论文",
               "hf-blog": "Hugging Face 博客", "terminal-bench": "Terminal-Bench",
               "skills": "skills.sh", "models": "Hugging Face 热门模型", "news/the-verge": "The Verge"}
     for row in db.execute("""
