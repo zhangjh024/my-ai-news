@@ -1155,6 +1155,12 @@
 - 预检和按时段出报保留最近一天的明细。上期出报后还有更早的空档时，另列缺少检查的时段数和最早一处。重放后补出了 12 月 12 日 14:00 这一处。按 05:00 出报的独立库仍只提示原来的三个时段。没有改写已出日报，也不能根据空档推定漏了几篇。
 - 在纽约两次夏令时切换前后分别模拟连续运行、较早漏跑和最近漏跑。每种情况用全部 24 个出报小时、8 种间隔和两种时间表示交叉核对，合计 2304 组。连续运行没有误报，另两种都只提示漏掉的时段。
 
+## 2026-12-13 核对 Meta 工程博客的短订阅能否接回上次记录
+
+- 逐项对照[工程博客首页](https://engineering.fb.com/)、首页链接的[第二页](https://engineering.fb.com/page/2/)和[订阅](https://engineering.fb.com/feed/)。两页各 12 篇，合计 24 个不同原文地址。订阅只有 9 篇，与首页前 9 篇的链接、标题和顺序一致，按现有分类保留 5 篇。
+- 首页另外 3 篇也符合现有分类。逐篇打开原文，[Intelligent Delivery](https://engineering.fb.com/2026/11/11/ml-applications/intelligent-delivery-serve-better-ads/)发表于 11 月 11 日，[Your Algorithm](https://engineering.fb.com/2026/11/10/ml-applications/your-algorithm-giving-people-more-ways-to-personalize-facebook-recommendations/)和 [TLX](https://engineering.fb.com/2026/11/10/open-source/tlx-a-hardware-native-gpu-compiler-for-production-ml/)发表于 11 月 10 日。TLX 卡片上只显示 Open Source，页面的分类标记和原文都列出 ML Applications。只看卡片上的第一个分类会漏掉这篇。
+- 用两页中连续 9 个原文地址模拟上一次成功的订阅，逐次平移，得到 16 种位置。移过 0 至 7 篇都能接上，移过 8 至 15 篇都报重叠不足。订阅没提供下一页，再读同一份订阅仍接不上。这是离线模拟，没能核实实际停机期间是否漏收。
+
 ## 待定
 
 - Google 开发者博客可以沿用全栏目、只收 AI 和 Gemini，或保留全栏目并单列疑似客户案例复核。建议选最后一种。抽查时白名单会漏掉 5 篇与 AI 相关的文章，不能把标签外的内容一概排除。
