@@ -1,0 +1,75 @@
+from dataclasses import replace
+from unittest import TestCase
+
+from my_ai_news.events import Event
+from my_ai_news.priority import classify
+from test_events import ref
+
+
+def decision(channel, title, *, support=(), **kwargs):
+    item = ref(channel, "https://example.org/item", title=title, **kwargs)
+    others = [replace(item, feed=extra) for extra in support]
+    result = classify(Event(("url", item.item.url), [item, *others]))
+    assert result.reason
+    return result.level
+
+
+class TestPriority(TestCase):
+    def test_only_clear_news_and_risk_reporting_get_priority(self):
+        for headline in ("Introducing Lab-3", "Lab 3 System Card", "政策与风险报告更新",
+                         "New capabilities in AI", "AI customer case", "AI bug fixes"):
+            with self.subTest(headline=headline):
+                expected = ("skip" if "bug" in headline or "customer" in headline else
+                            "keep" if "capabilities" in headline else "priority")
+                tags = ["AI Adoption"] if "customer" in headline else []
+                self.assertEqual(decision("official/example", headline, tags=tags), expected)
+        self.assertEqual(decision("official/example", "New capabilities in AI", support=("hn",)), "priority")
+        self.assertEqual(decision("official/example", "Introducing Model 2", review=True), "review")
+        self.assertEqual(decision("official/example", "Introducing Model 2", published="2025-10"), "review")
+        self.assertEqual(decision("official/example", "Agent harnesses for long tasks"), "keep")
+
+    def test_attention_alone_cannot_promote_off_topic_material(self):
+        for title in ("New railway opens", "Better email patterns", "Why my travel agent retired",
+                      "A proposal for donations to GitHub", "Buying an eSIM to stay connected"):
+            self.assertEqual(decision("hn", title, points=10000), "skip")
+        for title in ("AI 中转站开业！", "保号卡实测可以注册 ChatGPT", "Claude 拼车", "AI应用团队招聘"):
+            self.assertEqual(decision("v2ex", title, comments=999), "skip")
+        self.assertEqual(decision("v2ex", "AI 应用发布", node="promotions"), "skip")
+        self.assertEqual(decision("hn", "Ask HN: How to use Claude?", points=700), "review")
+        self.assertEqual(decision("hn", "Lab reportedly releases AI service"), "review")
+
+    def test_relevance_extends_beyond_english_ai_token(self):
+        for title in ("世界模型架构研究", "多模型编排开源", "异构推理实测", "具身智能基准",
+                      "语音识别开源", "LLM 推理评测", "MCP 插件发布"):
+            self.assertEqual(decision("wechat/A", title), "keep", title)
+        self.assertEqual(decision("wechat/B", "Agent能学会走路吗"), "review")
+        self.assertEqual(decision("wechat/B", "Personal Agent 的体验"), "review")
+        self.assertEqual(decision("wechat/B", "AI 新模型发布会报名"), "skip")
+        self.assertEqual(decision("v2ex", "我做了 Agent Skill 调试工具", comments=0,
+                                  references=[{"kind": "项目"}]), "keep")
+        self.assertEqual(decision("hn", "Show HN: Chat with a local LLM"), "keep")
+        self.assertEqual(decision("hn", "A new bill on frontier AI"), "keep")
+        self.assertEqual(decision("hn", "Service reports suspected AI security incident"), "keep")
+        self.assertEqual(decision("wechat/A", "AI攻克著名猜想，首次给出证明论文"), "review")
+
+    def test_github_scope_evidence_and_stars(self):
+        for text in ("Inference engine for LLMs", "AI foundation model", "Curated list of AI resources"):
+            self.assertEqual(decision("trending", "org/app", summary=text, stars=9000), "skip")
+        self.assertEqual(decision("trending", "org/app", stars=100000), "review")
+        self.assertEqual(decision("github-search", "org/app", summary="AI coding agent"), "review")
+        self.assertEqual(decision("trending", "org/app", summary="MCP server",
+                                  support=("github-search",)), "review")
+        self.assertEqual(decision("trending", "org/app", summary="AI coding agent",
+                                  support=("skills",)), "keep")
+
+    def test_board_positions_and_external_byline_are_not_news(self):
+        for name in ("terminal-bench", "models", "skills"):
+            self.assertEqual(decision(name, "New AI", rank=1), "review")
+        self.assertEqual(decision("hf-blog", "Agents", all_hf=False), "review")
+        self.assertEqual(decision("hf-blog", "Agents", all_hf=True), "keep")
+
+    def test_papers_use_evidence_not_votes_alone(self):
+        self.assertEqual(decision("papers", "Tools", votes=1500, repo=""), "review")
+        self.assertEqual(decision("papers", "Tools", votes=0, repo="org/repo"), "review")
+        self.assertEqual(decision("papers", "Tools", votes=1, repo="org/repo"), "keep")
+        self.assertEqual(decision("papers", "Tools", votes=0, repo="", support=("hn",)), "priority")

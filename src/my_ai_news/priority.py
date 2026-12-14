@@ -1,0 +1,137 @@
+"""Explainable first-pass triage of events. Never treat popularity as verification."""
+
+from dataclasses import dataclass
+import re
+import unicodedata
+
+from .events import Event, _launch, _utc_day
+
+LEVELS = {"priority": "优先", "keep": "保留", "review": "待核对", "skip": "略过"}
+_AI = re.compile(
+    r"(?<![a-z])(?:ai|agi|llms?|vlms?|ml|mcp|gpt|rag|asr|tts|mlops|generative ai|open[- ]weights?|"
+    r"(?:coding|personal|autonomous) agents?|agent (?:swarms?|skills?|frameworks?|harness(?:es)?|memory)|"
+    r"agents?(?=[\u4e00-\u9fff])|agentic|chatbots?|"
+    r"diffusion models?|frontier models?|transformers?|neural networks?|machine learning|"
+    r"deep learning|language models?|prompt injection|prompt engineering|coding assistants?)(?![a-z])"
+    r"|OpenAI|ChatGPT|Anthropic|Claude|DeepSeek|Gemini|Hugging Face|AlphaFold|"
+    r"(?<![a-z])(?:Codex|Copilot|Qwen|Grok|Llama|Gemma|GLM|OpenCode|LangChain|LangGraph|"
+    r"Cursor|Ollama|Kimi|Mistral|Midjourney|Stable Diffusion|TensorFlow|PyTorch|Nano Banana|Antigravity)(?![a-z])"
+    r"|\b(?:Opus|Sonnet|Fable)\s*\d|Opus and Sonnet|人工智能|机器学习|大模型|语言模型|多模态|提示词|智能体|具身智能|"
+    r"(?:推理|世界|多|视频|图像|视觉|循环|状态空间|基础|开源|\d+[BT])模型|模型训练|异构推理|"
+    r"深度学习|视频生成|语音识别|语音合成|生成式|编程助手|强化学习|千问|智谱|混元|模型推理", re.I)
+_PROMOTION = re.compile(r"招聘|直招|[送抽]码|拼车|中转站|代充|代购|优惠码|抽奖|折扣码|招募体验|限时优惠"
+                        r"|保号|接码平台|推广码|\b(?:we.re hiring|is hiring|coupon code|referral code|giveaway)\b", re.I)
+_LOW_SIGNAL = re.compile(r"\b(?:typo|bug ?fix(?:es)?|patch notes|quickstart|beginner.s guide|tutorial|"
+                         r"webinar|register now|customer story|hands-on lab|recap)\b|入门教程|报名|参会攻略|活动预告|"
+                         r"大会.{0,5}(?:倒计时|还有|明天见)|修复错别字|修复小问题|修复文案|岗位推荐", re.I)
+_RISK = re.compile(r"\b(?:system card|model card|risk assessments?|safety evaluations?|safety report|"
+                   r"security incident|security advisory|data breach|vulnerabilit(?:y|ies)|"
+                   r"incident report|malicious campaign|prompt injection)\b"
+                   r"|系统卡|模型卡|风险评估|风险报告|安全事件|数据泄露|安全通告|安全评估", re.I)
+_CHANGE = re.compile(r"\b(?:introduc(?:es?|ing)|announc(?:es?|ing)|launch(?:es|ing|ed)?|release[sd]?|unveils?|"
+                     r"generally available|now available|open[- ]sources?|deprecat\w*|shutting down|"
+                     r"adds?|new features?|new models?|now supports?|expands?|expanding|now ships?)\b"
+                     r"|发布|上线|推出|开源|新增|下线|停用|正式开放|首发|支持接入", re.I)
+_RESEARCH = re.compile(r"\b(?:research|study|benchmark\w*|evaluation|findings|paper|training|"
+                       r"fine[- ]tuning|reasoning|inference|architecture|engineering|alignment|"
+                       r"policy|governance|legislation|regulation|bill|act|economics)\b"
+                       r"|基准|评测|研究|论文|训练|数据集|架构|技术报告|实验|实测|监管|法案|综述", re.I)
+_UNCERTAIN = re.compile(r"\b(?:rumou?rs?|reportedly|allegedly|unconfirmed)\b|疑似|传闻|网传|曝光|据传|爆料|或将|"
+                        r"猜想.{0,24}证明|宣称|首曝", re.I)
+_MODEL = re.compile(r"foundation model|inference (?:engine|framework|runtime)|model weights|"
+                    r"base model|推理框架|基础模型|模型权重", re.I)
+_COLLECTION = re.compile(r"\b(?:curated (?:list|collection)|awesome[- ]|list of resources)\b|资源合集", re.I)
+
+
+@dataclass(frozen=True)
+class Choice:
+    event: Event
+    level: str
+    reason: str
+
+
+def classify(event: Event) -> Choice:
+    ref = event.primary
+    item = ref.item
+    channel = ref.channel
+    title = unicodedata.normalize("NFKC", event.title)
+    tags = " ".join(item.metrics.get("tags", ()))
+    context = " ".join([title, tags, item.summary])
+    channels = {s.channel for s in event.sources}
+
+    def choice(level, reason):
+        return Choice(event, level, reason)
+
+    if _PROMOTION.search(title) or item.metrics.get("node") == "promotions":
+        return choice("skip", "招聘、促销或交易信息")
+    if item.metrics.get("review"):
+        return choice("review", "原采集记录待核对，不能据此确认新发布")
+    if channel in ("official", "hf-blog", "wechat") and not _utc_day(item.published):
+        return choice("review", "只有首次观察时间或不完整日期")
+    if channel == "terminal-bench":
+        return choice("review", "榜单快照，不能由名次或发布日期判定新上榜")
+    if channel == "models":
+        return choice("review", "热门模型样本，需核实首次发布和模型归属")
+    if channel == "skills":
+        return choice("review", "只有技能榜卡片，安装统计窗口和项目归属待核对")
+    if channel == "papers":
+        if "hn" in channels:
+            return choice("priority", "上榜论文另有社区讨论直接引用同一论文编号")
+        if item.metrics["repo"] and item.metrics["votes"] > 0:
+            return choice("keep", "上榜论文有投票和仓库链接，未确认是否含复现代码")
+        return choice("review", "只有论文榜记录，缺少投票或仓库线索")
+    if channel == "hf-blog" and not item.metrics["all_hf"]:
+        return choice("review", "作者标记不全或含外部署名，不能认作平台发布")
+    if channel == "github":
+        if _MODEL.search(item.summary):
+            return choice("skip", "模型或推理框架不按 GitHub 工具收录")
+        if _COLLECTION.search(item.summary):
+            return choice("skip", "资源列表，未见独立工具用途")
+        if not item.summary:
+            return choice("review", "缺少项目简介，不能只凭名称或星数判断")
+        if not _AI.search(item.summary):
+            return choice("review", "项目简介未能确认 AI 用途")
+        if channels & {"hn", "v2ex", "skills"}:
+            return choice("keep", "项目简介与 AI 相关，另有同仓库线索，星数真实性未核实")
+        return choice("review", "仅有 GitHub 候选，尚需核对项目用途和独立讨论")
+
+    if _UNCERTAIN.search(title):
+        return choice("review", "标题带有未确认说法，需要一手出处")
+    if _RISK.search(title) and channel == "official":
+        return choice("priority", "官网安全事件或独立风险评估")
+    if _LOW_SIGNAL.search(title) or ref.feed.endswith("-events"):
+        return choice("skip", "活动通知、入门教程或琐碎修订")
+    if channel == "official":
+        if "AI Adoption" in item.metrics.get("tags", ()):
+            return choice("skip", "客户采用案例，未见独立发布")
+        if _launch(ref) or event.key[0] == "release":
+            return choice("priority", "官网明确发布产品或版本")
+        if channels & {"hn", "v2ex"}:
+            return choice("priority", "官网原文另有社区直接讨论")
+        if _CHANGE.search(title) or _RISK.search(context) or _RESEARCH.search(context):
+            return choice("keep", "官网发布、技术研究、安全或政策信息")
+        if _AI.search(context) or re.search(r"\bagents?\b", context, re.I):
+            return choice("keep", "官网标题或导语可确认 AI 主题")
+        return choice("review", "官网栏目中未能确认具体 AI 动态")
+    if channel == "hf-blog":
+        return choice("keep", "博客主列表作者均有 HF 标记，机构归属未独立核实")
+    if channel == "wechat" and event.key[0] == "release":
+        return choice("keep", "多个公众号订阅报道同一发布，正文未核实")
+    if not _AI.search(context):
+        if channel == "wechat" and _RESEARCH.search(title):
+            return choice("review", "标题提及研究或实测，需核对是否与 AI 相关")
+        return choice("skip", "现有标题与说明没有明确 AI 线索")
+    if channel == "wechat":
+        if _CHANGE.search(title) or _RISK.search(title) or _RESEARCH.search(title):
+            return choice("keep", "公众号订阅可见发布或研究线索，正文未核实")
+        return choice("review", "公众号标题涉及 AI，具体事件尚未核实")
+    if channel in ("hn", "v2ex"):
+        if title.endswith(("?", "？")) or title.casefold().startswith("ask hn:"):
+            return choice("review", "社区提问，尚未确认具体事件")
+        if _RISK.search(title):
+            return choice("keep", "社区安全线索，需回查原始披露")
+        if (item.metrics.get("references") or title.casefold().startswith("show hn:")
+                or _CHANGE.search(title) or _RESEARCH.search(title)):
+            return choice("keep", "社区中的 AI 项目、技术或政策线索，未独立核实")
+        return choice("review", "社区讨论涉及 AI，热度不代表事实已核实")
+    return choice("review", "尚未确认具体事件")
