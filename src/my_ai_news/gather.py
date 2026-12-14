@@ -173,17 +173,26 @@ def _wechat(db, client, feed, url):
     index = wechat.parse_index(client.get(url))
     items = []
     gaps = 0
+    kept = []
     for mid in sorted(index.batches, key=index.times.get, reverse=True):
         articles = index.batches[mid]
-        gaps += max(articles) != len(articles)
+        gap, cut = wechat.check_batch(index, mid)
+        gaps += gap
+        if cut and not gap:
+            kept = sorted(articles)
         for idx, (title, link, description) in sorted(articles.items()):
             uid = f"{index.account}:{mid}:{idx}"
             lead = _plain_text(description)
+            metrics = dict(account=index.account, mid=mid, idx=idx, name=index.heading)
+            if cut and not gap:
+                # Later checks must not mistake the feed's own limit for missing articles.
+                metrics["window_edge"] = True
             items.append(Signal(uid, title, link, index.times[mid].isoformat(),
-                                "" if lead == title else lead[:280], via=url,
-                                metrics=dict(account=index.account, mid=mid, idx=idx, name=index.heading)))
+                                "" if lead == title else lead[:280], via=url, metrics=metrics))
 
     note = f"{len(index.batches)} 批，仅读取订阅，正文没能核实"
+    if kept:
+        note += f"，最早一批只剩第 {'、'.join(map(str, kept))} 篇，前面的已超出订阅保留的篇数"
     if gaps:
         note += f"，其中 {gaps} 批有缺号"
     previous = {r[0] for r in db.execute("""

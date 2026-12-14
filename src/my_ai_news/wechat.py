@@ -45,6 +45,21 @@ class Index:
     account: str
     batches: dict[str, dict[int, tuple[str, str, str]]]
     times: dict[str, datetime]
+    tail: str = ""  # push of the last listed article
+
+
+def check_batch(index: Index, mid: str) -> tuple[bool, bool]:
+    """Return (gap, cut) for one push.
+
+    The services list the newest articles first and keep a fixed number, so the
+    last listed push can lose its leading articles. That alone is not a gap.
+    """
+    numbers = sorted(index.batches[mid])
+    # Only the oldest push can be cut off; in an out-of-order feed the last one is not it.
+    oldest = index.times[mid] == min(index.times.values())
+    cut = mid == index.tail and oldest and numbers[0] > 1
+    start = numbers[0] if cut else 1
+    return numbers != list(range(start, numbers[-1] + 1)), cut
 
 
 def _article(url: str) -> tuple[str, str, int]:
@@ -71,7 +86,7 @@ def parse_index(data: bytes) -> Index:
     if not heading or not entries:
         raise CollectionError("公开订阅缺少名称或文章")
 
-    account = ""
+    account = tail = ""
     batches: dict[str, dict[int, tuple[str, str, str]]] = {}
     times: dict[str, datetime] = {}
     for entry in entries:
@@ -93,7 +108,8 @@ def parse_index(data: bytes) -> Index:
             raise CollectionError("同一推送中序号重复或时间不一致")
         description = clean(entry.findtext("description"))
         batch[idx] = title, url, description
-    return Index(heading, account, batches, times)
+        tail = mid
+    return Index(heading, account, batches, times, tail)
 
 
 def inspect(name: str, data: bytes) -> str:
@@ -111,8 +127,12 @@ def inspect(name: str, data: bytes) -> str:
     for mid in sorted(batches, key=times.get, reverse=True):
         articles = batches[mid]
         lines.extend(["", f"## {times[mid]:%Y-%m-%d %H:%M} · {len(articles)} 篇", ""])
-        if max(articles) != len(articles):
+        gap, cut = check_batch(index, mid)
+        if gap:
             lines.extend(["**序号有缺号，本批可能不完整。**", ""])
+        elif cut:
+            kept = "、".join(map(str, sorted(articles)))
+            lines.extend([f"**订阅里最早的一批，只剩第 {kept} 篇，前面的已超出订阅保留的篇数。**", ""])
         for idx, (title, url, description) in sorted(articles.items()):
             link = quote(url, safe=":/#?&=%+,;@~-._")
             note = ""

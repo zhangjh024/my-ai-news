@@ -167,7 +167,9 @@ class GatherTest(TestCase):
         args = ("--channel", "wechat", "--account", "Old")
         with patch("my_ai_news.wechat.LIST") as sources:
             sources.read_text.return_value = catalog
-            self.assertIn("1 批有缺号", self.call(*args, "--account", "Sample")[1])
+            first = self.call(*args, "--account", "Sample")[1]
+            self.assertIn("最早一批只剩第 4 篇", first)
+            self.assertNotIn("缺号", first)
             self.client.get.assert_called_once_with(FEED)
             self.assertIn("首次入库 0", self.call(*args)[1])
             self.assertIn("标识变化", self.call(*args)[2])
@@ -178,6 +180,23 @@ class GatherTest(TestCase):
             self.assertEqual({r["feed"] for r in rows}, {"wechat/Sample"})
             self.assertEqual([r["uid"] for r in rows], ["abc:7:1", "abc:7:2", "abc:3:4", "abc:8:1"])
             self.assertEqual(json.loads(rows[0]["item"])["published"], "2026-01-03T03:30:00+08:00")
+            self.assertTrue(json.loads(rows[2]["item"])["metrics"]["window_edge"])
+            self.assertNotIn("window_edge", json.loads(rows[0]["item"])["metrics"])
+
+    def test_wechat_hole_is_a_gap_but_the_feed_limit_is_not(self):
+        from datetime import date
+        from test_wechat import SOURCE as CATALOG, entry, xml
+        from my_ai_news.shortlist import select
+
+        self.client.get.side_effect = [xml(entry(9, 1), entry(8, 3), entry(8, 1), entry(5, 4), entry(5, 3))]
+        with patch("my_ai_news.wechat.LIST") as sources:
+            sources.read_text.return_value = CATALOG
+            out = self.call("--channel", "wechat", "--account", "Sample")[1]
+        self.assertIn("1 批有缺号", out)
+        self.assertIn("最早一批只剩第 3、4 篇", out)
+        with read_database(self.directory) as db:
+            gap, = select(db, [], date(2026, 1, 3))["gaps"]
+        self.assertIn("推送 8 本地只保留序号 1、3", gap["note"])
 
     def test_paper_date_checks_one_edition_and_reuses_ids_from_home(self):
         from my_ai_news.papers import URL

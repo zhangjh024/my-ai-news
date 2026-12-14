@@ -42,9 +42,24 @@ class TestWechat(TestCase):
         self.assertIn(r"New \[title\]", text)
         self.assertEqual(text.count("[Title]"), 3)
         self.assertEqual(text.count("3 篇的标题和订阅说明相同"), 3)
-        self.assertEqual(text.count("缺号"), 1)
+        # The last listed push lost its leading articles to the feed's limit.
+        self.assertNotIn("缺号", text)
+        self.assertIn("只剩第 4 篇", text)
         self.assertNotIn("Not for storage", text)
         self.assertIn("没能核实", text)
+
+    def test_holes_are_gaps_even_in_the_last_push(self):
+        middle = inspect("Sample", xml(entry(34, 1), entry(33, 3), entry(33, 1), entry(30, 4), entry(30, 3)))
+        self.assertEqual(middle.count("缺号"), 1)
+        self.assertIn("只剩第 3、4 篇", middle)
+        last = inspect("Sample", xml(entry(34, 1), entry(30, 4), entry(30, 2)))
+        self.assertEqual(last.count("缺号"), 1)
+        self.assertNotIn("只剩", last)
+        # Listed last but not the oldest push: the feed's limit cannot explain it.
+        later = "Sat, 03 Jan 2026 19:30:00 +0000"
+        unordered = inspect("Sample", xml(entry(30, 1), entry(34, 3, when=later), entry(34, 2, when=later)))
+        self.assertEqual(unordered.count("缺号"), 1)
+        self.assertNotIn("只剩", unordered)
 
     def test_repeated_titles_do_not_establish_identical_descriptions(self):
         for second in ("", "Title", "Another intro"):

@@ -83,7 +83,7 @@ def _row(choice):
 
 def _wechat_gaps(events, start, end):
     """Check the whole retained batch, even when only a subset was selected."""
-    batches = {}
+    batches, edges = {}, set()
     for event in events:
         for ref in event.sources:
             if ref.channel != "wechat" or not start <= ref.day <= end:
@@ -93,11 +93,17 @@ def _wechat_gaps(events, start, end):
                 continue
             key = ref.feed, ref.day, m["account"], m["mid"]
             batches.setdefault(key, {})[m["idx"]] = ref.observed
-    for (feed, day, _, mid), entries in sorted(batches.items()):
-        if max(entries) != len(entries):
-            numbers = "、".join(map(str, sorted(entries)))
+            if m.get("window_edge"):
+                edges.add(key)
+    for key, entries in sorted(batches.items()):
+        feed, day, _, mid = key
+        numbers = sorted(entries)
+        # The feed's own limit can only remove the leading articles of its last push.
+        first = numbers[0] if key in edges else 1
+        if numbers != list(range(first, numbers[-1] + 1)):
+            listed = "、".join(map(str, numbers))
             yield dict(feed=feed, day=day, observed=max(entries.values()), status="partial",
-                       note=f"推送 {mid} 本地只保留序号 {numbers}，可能缺篇或已按规则排除")
+                       note=f"推送 {mid} 本地只保留序号 {listed}，可能缺篇或已按规则排除")
 
 
 def _gaps(db, sources, channels, start, end, events):

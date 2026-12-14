@@ -197,6 +197,19 @@ class TestShortlist(TestCase):
             _record(db, "wechat/A", NOW, Batch([article("A", 1), article("A", 3)]))
         self.assertEqual(self.query()["gaps"], [])
 
+    def test_wechat_feed_limit_is_not_a_gap_but_a_hole_is(self):
+        def article(account, idx):
+            return Signal(f"{account}:7:{idx}", "AI news", f"https://example.org/{account}/{idx}",
+                          "2026-02-03T01:00:00+08:00",
+                          metrics=dict(account=account, mid="7", idx=idx, window_edge=True))
+
+        with database(self.root) as db:
+            _record(db, "wechat/A", NOW, Batch([article("A", 3), article("A", 4)]))
+            _record(db, "wechat/B", NOW, Batch([article("B", 2), article("B", 4)]))
+        gap, = self.query(channels=["wechat"])["gaps"]
+        self.assertEqual(gap["feed"], "wechat/B")
+        self.assertIn("序号 2、4", gap["note"])
+
     def test_old_runs_without_day_column_still_surface_failures_without_migration(self):
         with database(self.root) as db:
             db.execute("ALTER TABLE channel_runs DROP COLUMN query_day")
