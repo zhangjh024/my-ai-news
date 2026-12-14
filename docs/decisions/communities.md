@@ -225,6 +225,15 @@
 - **打开核实**：抽查 3 个首页主列表没看到的主题。分别对照单帖、仓库与 README。[编程助手讨论帖](https://www.v2ex.com/t/1264248)指向 [talk.md](https://github.com/chuchiring/talk.md)，仓库比主帖早 9 分 51 秒创建。[Mearl 讨论](https://www.v2ex.com/t/1264262)指向的[智能体工具](https://github.com/mearlhq/mearl)已创建超过 40 天。这两帖当时都没有回复。[ClipHub](https://github.com/wefantasy/cliphub)的主要用途是剪贴板管理和本地命令自动化，没能核实 AI 相关性。
 - **对照**：按仓库编号和全名核对当时已有的 GitHub 日榜和新仓库搜索样本，3 个都没命中。新帖能带来线索，但无法单独证明仓库刚发布或正在走热。未将这些项目列入清单。
 
+## 2026-12-13 回看当天稍晚才出现在搜索结果里的无外链讨论
+
+- 同一时段按主帖编号复查，12 月 13 日 00:00 至 06:35 UTC 前发出的主帖，首次查询时有 3 个达到 50 分，次日 02:27 UTC 有 13 个，原来 3 个都在。没能核实各帖何时过线。
+- [Ask HN 的乐观话题](https://news.ycombinator.com/item?id=50872798)在后一次结果中出现。主帖没有外链。02:28:11 UTC 用单帖命令读到 613 分、1184 条评论正文，与当时页面标注的评论总数一致。分别打开 3 个评论地址核对原链接，再读了所指公开仓库的 README。
+- [storytold/autocraft](https://github.com/storytold/autocraft) · [评论 50878360](https://news.ycombinator.com/item?id=50878360)。编程 agent 工具，用模型协助维护者分拣和处理 issue、PR。
+- [Niko1221/Strata](https://github.com/Niko1221/Strata) · [评论 50877457](https://news.ycombinator.com/item?id=50877457)。桌面 AI 应用，支持本地对话、编程和图像处理。
+- [sfumato-ai/seppia](https://github.com/sfumato-ai/seppia) · [评论 50876205](https://news.ycombinator.com/item?id=50876205)。推理引擎，按项目约定不列为 GitHub 工具候选。
+- 两个候选仓库创建时间都早于最近 7 天。没有在本机已有的日榜、新仓库搜索和论文榜快照中找到这两个完整仓库名。抽样范围有限，没能核实评论得分、项目热度是否真实或是否应该收录。
+
 ## 待定
 
 - 讨论里明确写出但不可点击的 GitHub 地址，可忽略，也可按原样单列给人核对。建议先单列，不推测不完整的仓库名，也不将文字引用计入已核实项目数。上面 Google 论坛的 issue 只出现在代码片段里。
