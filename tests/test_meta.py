@@ -103,6 +103,55 @@ class TestEngineering(TestCase):
             collect(self.source, self.client, prior, max_pages=2)
 
 
+class TestNewsArchive(TestCase):
+    def setUp(self):
+        self.source = next(s for s in load() if s.id == "meta-news")
+        self.home = self.source.url + "tag/ai/"
+        self.client = Mock()
+        self.feed = ("<rss><channel>" + "".join(
+            f"<item><title>{name}</title><link>{self.source.url}2026/12/{name}/</link>"
+            "<pubDate>2026-12-01T04:00:00Z</pubDate><category>AI</category></item>"
+            for name in ("one", "two")) + "</channel></rss>").encode()
+        self.prior = tuple("url:" + self.source.url + "2026/11/" + name for name in ("a", "b"))
+        rows = "".join(
+            f'<article class="loop-card tag-ai"><h3 class="entry-title"><a rel="bookmark" '
+            f'href="{self.source.url}2026/{path}/">{path[3:]}</a></h3>'
+            '<time class="updated" datetime="2026-12-08T10:00:00-08:00"></time>'
+            '<time class="entry-date published" datetime="2026-11-30T20:00:00-08:00"></time></article>'
+            for path in ("12/one", "12/two", "11/extra", "11/a", "11/b", "11/before"))
+        self.archive = (f'<link rel="canonical" href="{self.home}"><body class="archive tag-ai">'
+                        f'<div class="posts">{rows}</div></body>').encode()
+
+    def test_only_ai_tag_and_published_time_are_used(self):
+        self.client.get.side_effect = [self.feed, self.archive]
+        result = collect(self.source, self.client, self.prior)
+        self.assertEqual(self.client.get.call_args_list, [call(self.source.feed), call(self.home)])
+        self.assertEqual([item.title for item in result.batch.items], ["one", "two", "extra"])
+        self.assertEqual(result.batch.items[-1].published, "2026-12-01T04:00:00+00:00")
+        self.assertEqual(result.batch.items[-1].tags, ("AI",))
+
+    def test_reject_out_of_order_cards_and_skip_log_tags(self):
+        # The third card is the first one beyond the feed.
+        card = b'<article class="loop-card tag-ai">'
+        *first_two, tail = self.archive.split(card, 3)
+        prefix = card.join(first_two)
+        self.client.get.side_effect = [self.feed, prefix + card + tail.replace(b"20:00:00", b"21:00:00", 1)]
+        with self.assertRaisesRegex(CollectionError, "日期"):
+            collect(self.source, self.client, self.prior)
+        self.client.get.side_effect = [self.feed, prefix + card.replace(b"tag-ai", b"tag-ai tag-change-log") + tail]
+        result = collect(self.source, self.client, self.prior)
+        self.assertEqual([item.title for item in result.batch.items], ["one", "two"])
+
+    def test_refuse_unverified_tag_page_or_publication_date(self):
+        for before, after in [(b"archive tag-ai", b"archive"), (b"loop-card tag-ai", b"loop-card tag-ai-tools"),
+                              (b"published", b"updated"), (b"20:00:00", b"20:01:00"), (b"-08:00", b""),
+                              (b"/tag/ai/", b"/"), (b"about.fb.com/news/2026", b"other.example/2026")]:
+            with self.subTest(before=before):
+                self.client.get.side_effect = [self.feed, self.archive.replace(before, after)]
+                with self.assertRaises(CollectionError):
+                    collect(self.source, self.client, self.prior)
+
+
 class TestMeta(TestCase):
     def test_publication_titles_and_topics_are_separate_from_unreliable_dates(self):
         source = next(s for s in load() if s.id == "meta-publications")

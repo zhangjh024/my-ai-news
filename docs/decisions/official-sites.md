@@ -1173,6 +1173,11 @@
 - 每张卡片同时给出发布和更新时间，按 UTC 取日时有 13 篇两者不同。例如[与美国高校的合作](https://about.fb.com/news/2026/10/meta-partners-with-five-us-universities-to-accelerate-medical-and-scientific-breakthroughs/)发布于 10 月 28 日，更新于 12 月 8 日。又逐一对照了首页订阅以外的 [Muse Wonder](https://about.fb.com/news/2026/10/introducing-muse-wonder-models/)、[数据中心误解](https://about.fb.com/news/2026/10/debunking-the-biggest-data-center-myths/)、[数据中心与 AI](https://about.fb.com/news/2026/10/meta-data-centers-ai-approach/)和[小企业应用](https://about.fb.com/news/2026/09/introducing-muse-small-business/)，发布日期与原文一致。
 - 将连续 10 篇当作上次记录，逐次平移。19 种位置有 10 种只读订阅接不上。只核对现有的 AI 标签范围，不引入新闻总页的其他文章。
 
+## 2026-12-13 Meta 新闻按 AI 标签页补查短订阅的缺口
+
+- 仅当现有 AI 标签订阅接不上历史且没有下一页时，沿同栏目的网页补查。标签页和每张卡片都须有明确的 AI 标签。取带时区的发布时间，忽略另列的更新时间。原文地址越界、标签不符、缺少发布时间或顺序异常时都停止，不改上一次成功记录。
+- 逐一在独立临时库回放上述 19 种位置，9 种只需订阅，4 种加读首页，6 种还读了第二页。逐篇核对变更记录的时间和日报的原文地址，均与预期一致。再次采集都只读订阅，无新增或修订。另用工程博客的 16 种位置回归核对，结果未变。
+
 ## 待定
 
 - Google 开发者博客可以沿用全栏目、只收 AI 和 Gemini，或保留全栏目并单列疑似客户案例复核。建议选最后一种。抽查时白名单会漏掉 5 篇与 AI 相关的文章，不能把标签外的内容一概排除。

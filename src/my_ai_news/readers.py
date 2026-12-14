@@ -514,12 +514,40 @@ def listing_date(value: str) -> str:
     return date_text(value)
 
 
-def engineering_archive(source: Source, data: bytes, url: str, previous: str) -> Page:
-    """Read the dated WordPress cards, including categories not shown in the byline."""
+def meta_archive(source: Source, data: bytes, url: str, previous: str) -> Page:
+    """The two Meta WordPress archives use different cards but the same page links."""
     document = html.fromstring(data.decode("utf-8"))
     if (document.xpath('//link[@rel="canonical"]/@href') != [url]
             or previous and document.xpath('//link[@rel="prev"]/@href') != [previous]):
-        raise CollectionError("工程博客归档页地址或上一页不符")
+        raise CollectionError("Meta 归档页地址或上一页不符")
+    items = _news_cards(source, document) if source.id == "meta-news" else _engineering_cards(source, document)
+    links = document.xpath('//link[@rel="next"]/@href')
+    if not items or len(links) > 1:
+        raise CollectionError("Meta 归档为空或下一页不唯一")
+    return Page(items, links[0] if links else "")
+
+
+def _news_cards(source: Source, document) -> list[Item]:
+    if "tag-ai" not in document.xpath("string(//body/@class)").split():
+        raise CollectionError("未核实 Meta 新闻的 AI 标签页")
+    items = []
+    for card in document.xpath('//div[@class="posts"]//article'):
+        classes = card.get("class", "").split()
+        links = card.xpath('.//h3//a[@rel="bookmark"][@href]')
+        times = [t.get("datetime") for t in card.xpath(".//time") if "published" in t.get("class", "").split()]
+        if ("tag-ai" not in classes or len(links) != 1 or not text(links[0])
+                or len(times) != 1 or not times[0] or not datetime.fromisoformat(times[0]).tzinfo):
+            raise CollectionError("Meta 新闻归档缺少 AI 标签、标题或发布时间")
+        href = links[0].get("href")
+        if not re.fullmatch(re.escape(source.url) + r"\d{4}/\d{2}/[^/?#]+/?", href):
+            raise CollectionError("Meta 新闻归档的原文地址异常")
+        labels = [c.partition("-")[2] for c in classes if c.startswith(("category-", "tag-"))]
+        tags = ("AI", *(label for label in labels if is_changelog("", "", (label,))))
+        items.append(Item(text(links[0]), href, date_text(times[0]), tags=tags))
+    return items
+
+
+def _engineering_cards(source: Source, document) -> list[Item]:
     items = []
     for card in document.xpath("//main//article"):
         links = card.xpath('.//*[@class="entry-title"]//a[@rel="bookmark"][@href]')
@@ -542,10 +570,7 @@ def engineering_archive(source: Source, data: bytes, url: str, previous: str) ->
         tags.extend(tag for tag in (*source.include, *source.exclude) if tag.lower().replace(" ", "-") in labels)
         tags.extend(label for label in labels if is_changelog("", "", (label,)))
         items.append(Item(text(links[0]), href, published, tags=tuple(dict.fromkeys(tags))))
-    links = document.xpath('//link[@rel="next"]/@href')
-    if not items or len(links) > 1:
-        raise CollectionError("工程博客归档为空或下一页不唯一")
-    return Page(items, links[0] if links else "")
+    return items
 
 
 def _cursor_directory(source: Source, document, visible: list[Item], has_more: bool) -> Page:
