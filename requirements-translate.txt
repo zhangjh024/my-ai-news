@@ -1,0 +1,3 @@
+# Optional local reader translation. The collector does not need these packages.
+ctranslate2==4.9.3
+sentencepiece==0.2.3
