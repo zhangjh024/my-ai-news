@@ -1,4 +1,6 @@
-# 榜单
+# 榜单（已暂停）
+
+> 2026-12-21 起暂停日常采集，阅读页不展示。以下清单仅供按需核对。
 
 > 2026-12-08 整理。每个方向只留一个榜。skills.sh 和 Terminal-Bench 的地址当天核对过。
 
@@ -6,7 +8,7 @@
 
 | 名称 | 地址 | 获取方式 | 备注 |
 |---|---|---|---|
-| Arena | https://arena.ai/leaderboard | 浏览器，要先过 Cloudflare 人机验证 | 原 LMArena，模型能力榜。各个子榜一起看：文本、WebDev、Agent、文生图、文生视频。Polymarket 上的 AI 市场大多按它结算。地址还没能打开核实 |
+| Arena | https://arena.ai/leaderboard | `Computer Use`（本机 Chrome） | 原 LMArena，模型能力榜。各个子榜一起看：文本、WebDev、Agent、文生图、文生视频。Polymarket 上的 AI 市场大多按它结算。等待 Cloudflare 自动检查后可读概览、Agent 分类榜和模型详情，其他子榜未核实 |
 
 ## T2
 

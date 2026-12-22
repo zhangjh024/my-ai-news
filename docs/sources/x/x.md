@@ -1,6 +1,6 @@
 # X
 
-> 账号名和归属在 2026-12-06 核对过。
+> 原有账号名和归属在 2026-12-06 核对过。2026-12-18 新增 @ClaudeDevs。
 
 ## 一级：官方账号
 
@@ -11,6 +11,7 @@
 | ChatGPT | https://x.com/ChatGPT | 旧账号 @ChatGPTapp 已不存在 |
 | Anthropic | https://x.com/AnthropicAI | |
 | Claude | https://x.com/claudeai | |
+| Claude Developers | https://x.com/ClaudeDevs | Claude API、Managed Agents 等开发者产品 |
 | Google AI | https://x.com/GoogleAI | |
 | Google DeepMind | https://x.com/GoogleDeepMind | |
 | Gemini 应用 | https://x.com/GeminiApp | Gemini 官网在机构资料中列出此账号 |

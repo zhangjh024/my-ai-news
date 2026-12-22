@@ -15,7 +15,6 @@
 
 - **怎么试的**：从 [V2EX 首页](https://www.v2ex.com/)选了[介绍多 Bot 协作工具的帖子](https://www.v2ex.com/t/1263879#reply4)。详情页标注发布时间为 2026-12-11 05:37:01 UTC，能读到 4 条回复。回复没有可比较的点赞数，本次只把它们当线索。
 - **结果**：正文提到 [Togobot](https://github.com/alexazhou/togobot)，回复里另有 [DS-Bot](https://github.com/Fei-Craft/DS-Bot) 和 [OpenMausBot](https://github.com/milind-soni/OpenMausBot)。逐个打开，仓库名和链接能对上，README 都介绍了多个 AI 助手协作。都是项目首页，没有版本发布或 issue 链接。
-- **交叉核对**：其中 DS-Bot 也出现在本次核过的 [HelloGitHub 第 128 期](https://hellogithub.com/en/periodical/volume/128)，两个入口指向同一仓库。一个来自回复，一个来自人工精选，不能说是多个社区独立发帖，也不能把主帖的热度算给回复里提到的项目。
 
 ## 2026-12-12 核对 Product Hunt 订阅的日期含义
 
@@ -278,7 +277,98 @@
 - 逐条对照上述字段和页面回复数。[Yeet 项目介绍](https://discuss.ai.google.dev/t/showcase-yeet-trigger-local-antigravity-projects-from-ios-share-sheet-system-translate-open-source-bridge-zero-vendor-relay/213449)的主题页标记发帖时间为 03:36:55 UTC，与订阅一致。只在主帖找到一条 GitHub 项目链接，未从引用、回复或纯文本推测仓库。统一库未保存用户名及正文。
 - 初筛保留项目介绍 1 条，3 条技术问题待核对，略过 14 条账号、账单或登录类求助。回放重复采集、标题不一致、时间缺时区、编号冲突、引用链接和更新日志等情况。只试读这一个论坛，未扩大到其他论坛。
 
+## 2026-12-15 用 Computer Use 采集指定社区
+
+- Linux.do、Reddit、Product Hunt 和 Grok 社区论坛在清单的“获取方式”栏标为 `Computer Use`，由 agent 操作获准使用的本机 Chrome 只读采集。
+- [Skydive 试跑](../research/browser-collection.md)在已有登录会话中读到了 Linux.do 和 Reddit 的帖子，也读到了 Product Hunt 的产品详情和 Grok 公告区的旧帖。Product Hunt 订阅缺少票数，直接请求 Grok 公告区曾受阻，现有接口保留作补充。标签只指定采集方式，自动采集的稳定性仍待验证。
+
+## 2026-12-15 Reddit 用 Arctic Shift 自动采，登录状态的浏览器作备用
+
+- **定了什么**：Reddit 由程序通过第三方归档接口 [Arctic Shift](https://github.com/ArthurHeitmann/arctic_shift) 自动采集，接进统一采集的 `reddit` 渠道。备用方法是登录状态的浏览器，参考 [ai-news-brief](https://github.com/frankzch/ai-news-brief)（Playwright 加持久登录的浏览器配置）和 [reddit-universal-scraper](https://github.com/ksanjeev284/reddit-universal-scraper)（浏览器扩展在用户登录浏览时收集）的做法。备用方法这次没有实现。
+- **怎么采**：照 Hacker News 的做法，按 UTC 发帖日读，按帖子编号更新。默认回看前三个完整 UTC 日，只保留读取时至少 50 分的帖子。只存标题、链接、发帖时间、分数和评论数，不存作者和正文，不请求 Reddit 本身和帖子外链。
+- **为什么**：Reddit 的官方 API 已停止受理新申请并将在 2027-03 结束，RSS 已在 2026-11-13 关闭，公开 JSON 要登录。Claude 的 Chrome 扩展也不允许访问 reddit.com。Arctic Shift 是普通的 HTTP 接口，不要账号，换 agent 不受影响。
+- **为什么回看三天**：Arctic Shift 在帖子发出时入库，分数和评论数约 36 小时后才更新。前三天里最早的一天分数一定已经更新，较近的两天用来尽早发现已经过线的帖子。
+- **没选的方案**：官方 API、公开 JSON 和 RSS 已经走不通。自建 Redlib 要多跑一个服务，还要交出账号 Cookie。reddrix 的反检测抓取属于绕过限制。付费的 redditapis.com 来历没核实。PullPush 的数据停在 2026-10-13。详见[竞品做法里的 Reddit 一节](../research/competitor-methods.md)。
+- **和以前决定的关系**：12-14 定过“不再接新渠道”，Reddit 是用户这次明确要接的例外。清单里 Reddit 的获取方式标的是 `Computer Use`（本机 Chrome），现在它成了备用。
+- **当时的数据**：2026-12-15 07:27 UTC 实测，r/LocalLLaMA 在 12-12 全天有 98 帖，其中 20 帖至少 50 分。当天的最新一帖发于查询前 10 分钟。 07:35 UTC 首次正式采集 r/LocalLLaMA，12-12 至 12-14 三天共 309 帖，过线入库 61 帖，其中 1 帖和 Hacker News 的主帖指向同一原文。12-14 那天第一次查询超时（HTTP 422），隔 20 秒重试成功，所以程序遇到超时会等 10 秒重试一次，再失败记为缺口。
+- **风险**：Arctic Shift 是个人维护的免费服务，维护者说不能保证 2027 年 1 月和 3 月之后还能继续入库，12-08 起不再收 NSFW 内容。它失效时改用备用方法，备用方法依赖用户的 Reddit 登录状态和 agent 的浏览器控制能力。
+
+## 2026-12-15 Reddit 版块名单
+
+- **定了什么**：用户让 Claude Code 拟名单。选了 9 个版块，写在[社区清单](../sources/communities/communities.md)的“Reddit 版块”里：r/LocalLLaMA、r/singularity、r/OpenAI、r/ClaudeAI、r/GeminiAI、r/StableDiffusion、r/ClaudeCode、r/codex、r/opencode。清单里 Reddit 一行的获取方式也按当天的决定改成了 Arctic Shift 接口，本机 Chrome 作备用。
+- **候选从哪来**：四个竞品的配置（reddit-ai-trends、tech-news-digest、ai-news-brief、Horizon），按项目范围补的编程 agent、MCP、提示词和应用类版块，以及在 Arctic Shift 里按产品名前缀查到的版块。共 43 个。
+- **怎么筛的**：沿用[筛选标准](../source-screening-criteria.md)的思路，换成适合版块的量法。
+  - 活跃：看一天里有没有帖子过 50 分。43 个候选都读了 12-11，入围和边缘的 16 个又读了 12-09。12-11 是 GPT-6.3 Astra 发布日，12-09 是普通工作日。
+  - 对口和重复：读各版块过线帖的标题来判断。社区按“整站读、逐帖判断”来采，所以夹有闲聊的版块也收，交给后面的判断步骤过滤。
+- **没选的**：
+  - 没有或几乎没有帖子过线（12-11 过线数 0 或 1）：r/MachineLearning、r/mcp、r/AI_Agents、r/LLMDevs、r/LangChain、r/Rag、r/PromptEngineering、r/ChatGPTPromptGenius、r/ChatGPTCoding、r/cursor、r/grok、r/GrokBot、r/GithubCopilot、r/opencodeCLI、r/modelcontextprotocol、r/ollama、r/openclaw、r/Bard、r/AgentsOfAI、r/MCPservers、r/GoogleAntigravityIDE。r/AIToolTesting、r/AgentSkills、r/GeminiCLI 当天没有帖子。把线降到 20 分，r/mcp、r/AI_Agents、r/PromptEngineering、r/LLMDevs 一天也只有 1 到 4 帖。
+  - 不对口：r/ChatGPT 的过线帖多是玩笑图和闲聊。r/vibecoding 多是个人作品展示。r/accelerate 两天各有 26 和 34 帖过线，但口号和表态类的帖子多，题材和 r/singularity 相同。r/ArtificialInteligence 的过线帖多是政治话题和玩笑。
+  - 题材和已选版块相同、量更小：r/LocalLLM（8 帖过线，r/LocalLLaMA 29 帖）、r/Anthropic（7 帖，r/ClaudeAI 22 帖）、r/artificial（2 帖，都在其他版块出现过）、r/comfyui（3 和 6 帖，话题和 r/StableDiffusion 重合）、r/DeepSeek 和 r/Qwen_AI（各 3 到 4 帖，两家的发布 r/LocalLLaMA 已有）。这一组按完全相同的标题或链接算，重合不到 80%，是按题材判断放弃的，可以加回来。
+- **代价**：MCP、提示词和 agent 框架在 Reddit 上没有够热的版块，这几类靠 GitHub 渠道覆盖。
+- **当时的数据**：07:54 至 07:59 UTC 按默认方式正式采集，9 个版块 × 3 个发帖日（12-12 至 12-14）。27 次读取里有 2 次查询超时，单独重跑后补上，没有缺口。共入库 379 帖，其中 r/singularity 100 帖、r/LocalLLaMA 61 帖、r/codex 51 帖。一次默认运行约 45 次请求，用时约 5 分钟。
+
+## 2026-12-15 Linux.do 由 agent 在本机 Chrome 翻页，写成文件再由程序入库
+
+- **定了什么**：Linux.do 继续由 agent 操作本机 Chrome 只读采集。每次读“当天热门”约 12 页，把读到的主题写成一个文件，由 `./news gather --channel linuxdo --linuxdo-file 文件` 校验后入库。只保留点赞不少于 50 的主题。步骤见[采集方法](../sources/communities/how-to-collect-linuxdo.md)。
+- **为什么**：第一次试采只读了一页 50 帖，用户觉得太少。实测翻 12 页能拿到 600 帖，按点赞不少于 50 筛出约 100 帖，和 Hacker News 的量相当。榜单不严格按点赞数排，所以要读够页数再筛。
+- **为什么写成文件再入库**：agent 读到的内容不直接写库，由程序核对地址、编号、时间和计数后再保存，做法和 X 一样。换 agent 时只要它能照方法文档读页面、写出同样格式的文件。
+- **没选的方案**：让程序借用浏览器的 `cf_clearance` Cookie 自动请求，要读取用户浏览器的 Cookie。用 Telegram 转发频道，没有点赞和回复数。伪装浏览器指纹属于绕过限制。详见[竞品做法里的 Linux.do 一节](../research/competitor-methods.md)。
+- **依赖**：要有能操作本机 Chrome 的 agent，用户要先在这个 Chrome 里通过 Cloudflare 验证并保持登录。这条渠道不能无人值守，所以不在默认采集里。请求用的是用户的登录账号，每次只读约 12 页，两次请求间隔 1.5 秒。
+- **和以前决定的关系**：12-14 定过“不再接新渠道”，这是用户明确要接的第二个例外，第一个是 Reddit。
+- **当时的数据**：2026-12-15 08:11 UTC 读 12 页共 600 个主题，发帖时间从 12-14 07:34 到 12-15 07:10 UTC。点赞不少于 100 的 36 帖，不少于 50 的 102 帖，不少于 30 的 181 帖。带“人工智能”标签的 269 帖。
+
+## 2026-12-15 Product Hunt 由 agent 在本机 Chrome 读日榜，写成文件再由程序入库
+
+- **定了什么**：Product Hunt 照 Linux.do 的做法接进正式库。agent 在本机 Chrome 里读太平洋时间已结束那天的“全部发布榜”，把票数不少于 50 的产品写成文件，由 `./news gather --channel producthunt --producthunt-file 文件` 校验入库。步骤见[采集方法](../sources/communities/how-to-collect-producthunt.md)。
+- **为什么读这个页面**：首页的“今天”榜票数还在变，“昨天”只显示前 5 名。按天的历史日榜能看到已结束那天的最终名次和票数。日榜默认的“Featured”页签是编辑精选，12-14 只有 17 项，“All”页签按票数给全部发布排名，过线的有 25 项，所以用“All”。
+- **怎么证明没漏**：“All”页签滚动加载，加载顺序不按名次，同一产品还可能渲染两次。实测名次严格按票数排，所以要求文件里的名次从 1 连续到第 k 名，并记下第 k+1 名的票数；它低于 50，就说明过线的产品已全部收到。
+- **没选的方案**：官方订阅程序能直接读，但没有票数和名次，发布日期跨好几周，排不出当天的榜。首页的“今天”榜在一天结束前票数还在变。
+- **依赖**：同 Linux.do，要有能操作本机 Chrome 的 agent，不能无人值守，不在默认采集里。读这个页面不需要登录。
+- **和以前决定的关系**：12-14 定过“不再接新渠道”，这是用户明确要接的例外，和 Reddit、Linux.do、Arena 同一批。
+- **当时的数据**：2026-12-15 08:33 UTC 读太平洋时间 12-14 的“All”页签，当天名次排到 359。票数不少于 50 的 25 项，第 26 名 40 票。入库后筛选结果：保留 22，略过 3 个和 AI 无关的产品。
+
+## 2026-12-15 Grok 社区论坛按栏目订阅自动采集
+
+- **定了什么**：Grok 社区论坛由程序直接读四个栏目的订阅：Announcements（含子栏目 Release Discussions）、Discussions、Guides、Showcase。接进统一采集的 `forum` 渠道，记为 `forum/grok`。`--channel forum` 现在默认采 Google AI 开发者论坛和 Grok 社区论坛两个，可用 `--forum google` 或 `--forum grok` 只采一个。
+- **为什么按栏目**：2026-12-15 分类数据显示一周约 300 个新主题，其中 Support 220 个（Bug Reports 204 个）、Ideas 54 个（功能请求 47 个），多是个人故障和功能愿望。当天热门 50 帖里 46 帖是 Bug Reports，点赞 0 到 2，按热度筛几乎留不下东西。四个栏目一周约 30 个新主题，其中 Showcase 的 Built for Grok 多是 MCP、技能和扩展，属于项目范围。
+- **栏目过滤条件**：不收 Support（Bug Reports、Help）、Ideas（Feature Requests、Feedback）、Account & Billing、Meta。Showcase 下的 Extension Verification 是发布者申请认证扩展，也不收。标明更新日志的主题按 AGENTS.md 不收。
+- **怎么读**：每个栏目读一次订阅，每份约 25 条，按发帖时间倒序。订阅里有发帖时间、栏目名、主帖正文和帖数，程序取帖数算回复数，只从主帖正文（不含引用）里记 GitHub 链接，不存正文和用户名。Showcase 一周约 24 帖，25 条能覆盖约一周，每天采一次不会漏。
+- **公告和发布讨论分开看**：待定里原建议“按网页分类区分，发布讨论只作社区线索”，这次按此实现。Announcements 栏目在筛选里归为“保留”，原因写“官方公告”；Release Discussions 按普通论坛讨论处理，归入待核对。
+- **没选的方案**：照 Google 论坛读最新活动页加新帖订阅，一次只覆盖几个小时，Grok 论坛一天约 40 个新主题会漏掉大半，而且多数是故障报告。读当天热门，理由见上。用本机 Chrome 采：这次程序直接请求能读，不需要；被拦时再用本机 Chrome 补采。
+- **当时的数据**：09:11 UTC 试读分类数据和当天热门，09:14 UTC 正式采集，4 次请求都成功。四个栏目订阅共 100 条，留下 98 个主题：Announcements 12、Release Discussions 13、Discussions 25、Guides 25、Showcase 23（Built for Grok 22、Built with Grok 1）。最新一条公告是 11-30 的更名公告。最近 7 天的 28 个主题里，筛选保留 11 个带 GitHub 链接的 AI 工具展示，其余待核对。
+
+## 2026-12-16 即刻保留公开帖子的完整文字
+
+- **定了什么**　用户要求即刻采集保存帖子全文。仍按原有圈子、公开首页和帖子筛选条件收集。核对页面可见文字后，将完整正文连同段落和原始链接写入 `channel_bodies`。不跟随外链，不保存作者资料、评论内容或媒体文件。
+- **为什么**　即刻没有独立标题，之前把开头 100 个字符当成标题，其余文字没有入库。用户截图里的[科技圈大小事原帖](https://m.okjike.com/originalPosts/6b20c91b65bca2672794fbbd)整理空白后有 225 个字符，旧记录在 “co” 后就断了。只加宽卡片无法恢复后半段。
+- **怎么读**　标题仍用短摘录，悬停卡片和阅读详情优先显示完整帖子，长文可滚动。旧记录只有摘录时标明「仅存摘录」。同一帖子再次采到时沿用原编号和首次发现时间，补入正文。第一遍判断沿用统一的素材长度上限和重判规则。
+- **没选的方案**　逐个打开原帖会增加请求。公开首页已经带有文字，采集程序会对照卡片可见内容，核对不通过就报告失败。此次没有批量回填正式库。
+- **试跑**　用单独的临时目录读取[科技圈大小事首页](https://m.okjike.com/topics/597ae4ac096cde0012cf6c06)。10 张卡片中 9 条入选，9 条都有独立正文。抽查[最长一帖](https://m.okjike.com/originalPosts/6b1d6b8ab95a204afe995390)，入库正文含换行共 3,987 个字符，与原帖文字逐字一致。截图那条不在本次首页，另外用核对过的公开原文做单条预览，验证悬停卡片和阅读详情都能读到末尾。
+
+## 2026-12-20 社区入选和看不出都补正文再复核
+
+按[正文复核流程](../sources/communities/review.md)处理模型初筛 V 和 ?。仅凭标题会误收内容，单独处理 need_more 又会漏掉已选内容。另取 5 条标记需补材料的 L 在副本中复核，其中两条仍为 L，三条没有正文。正式库和初筛库保持不动。
+
+采用含备用信源的对照试跑库，按 12 月 14 至 20 日 UTC 素材取样。12 月 20 日本机入库共 686 条原始记录。初筛模型入选 218 条，看不出 40 条，共 258 条。其中 208 条取得主帖、原文或其他可读材料，通过本机已配置的 API 完成复核。初筛 V 中，132 条保留，31 条改为 L，3 条为 M，6 条为 O，8 条为 ?，另有 38 条无正文而沿用初筛。初筛 ? 中，10 条改为 V，8 条为 L，1 条为 M，4 条为 O，5 条为 ?，另有 12 条无正文而沿用初筛。
+
+当前入选 180 条，较初筛 218 条净减 38 条。其中 142 条经复核入选，38 条等待正文。缺正文共 50 条，分别为 Reddit 45 条、HN 4 条、Linux.do 1 条。不以评论、图片文件名或无关版本补足正文。Techdirt 的评论也使用 article 标签，Wolfram 的正文在主帖嵌入的笔记本里，Product Hunt 产品页可能换到另一次发布。这些页面要按主帖或发布版本核对。
+
+复核新增 V2EX Pilotlight，正文提供自动化集成和 MCP 细节。移出 V2EX keep-awake-for-ai，正文只有工具名和链接。
+
+| 渠道 | 初筛入选 | 目标 | 完成 | 当前入选 |
+|---|---:|---:|---:|---:|
+| Reddit | 137 | 156 | 111 | 111 |
+| HN | 26 | 32 | 28 | 29 |
+| 论坛 | 18 | 22 | 22 | 18 |
+| 即刻 | 9 | 14 | 14 | 4 |
+| Linux.do | 8 | 12 | 11 | 3 |
+| Product Hunt | 12 | 13 | 13 | 10 |
+| V2EX | 8 | 9 | 9 | 5 |
+
 ## 待定
+
+
+- **Reddit 的分数线和帖量**：分数线暂时和 Hacker News 一样用 50。9 个版块一天约有 150 帖过线，是 Hacker News 的三倍左右。可以保持 50 交给判断步骤过滤，也可以提高分数线或按版块分别设线。建议先保持，等判断步骤跑通后按结果调。只读帖子自带的外链，正文里的 GitHub 链接没有收。
 
 - 讨论里明确写出但不可点击的 GitHub 地址，可忽略，也可按原样单列给人核对。建议先单列，不推测不完整的仓库名，也不将文字引用计入已核实项目数。上面 Google 论坛的 issue 只出现在代码片段里。
 
@@ -287,8 +377,6 @@
 - V2EX 可以按列表显示时间找近期讨论，或另查详情页的发帖时间来数新帖。建议用主题编号去重，另外记录发帖和最后回复时间。否则旧帖有新回复时会被当作新帖，回复数变化还会改变列表链接。
 
 - 按分数查主帖可每天只查前一天，也可回查相邻日期、按帖子 ID 去重。建议保留回查，分数会变，过线可能晚于发布时间。只看首页还会漏掉本次搜索中的大部分帖子。
-
-- 论坛公告可以全收，也可区分正式公告和发布讨论。建议按网页分类区分，后者只作社区线索。两类都出现在同一订阅里，单按订阅地址无法区分。
 
 - 对即刻可只按首页帖子 ID 发现线索，也可等找到公开的时间序列后再作为日更来源。建议先按前者处理并提示覆盖范围，首页顺序和日期跨度都无法证明收全当天内容。
 

@@ -154,6 +154,8 @@
 
 **观察**：agent 在这些项目里做的是**下游**的事：消费、改写、编排、写摘要，或者用 WebSearch/WebFetch 搜一圈。**没有一个项目让 agent 带着登录态浏览器去采集指定信源。**
 
+12-15 补充：[Agent-Reach](https://github.com/Panniantong/Agent-Reach) 给 agent 配了带登录状态的专用浏览器，能按需读 X、Reddit、小红书。但它是通用的读取工具，不按信源清单定时采集，见 4.3。
+
 ---
 
 ## 四、其他可参考的竞品
@@ -182,6 +184,62 @@
 | communities.md | [polyrabbit/hacker-news-digest](https://github.com/polyrabbit/hacker-news-digest) | 754 | 2026-12 | LLM 总结 HN，有中文翻译和 RSS 输出 |
 | communities.md | [liyedanpdx/reddit-ai-trends](https://github.com/liyedanpdx/reddit-ai-trends) | 880 | 2026-12 | 扫 AI 相关 subreddit 出趋势报告 |
 | github-huggingface.md | [wenbochang888/github-trending-spider](https://github.com/wenbochang888/github-trending-spider) | 164 | 2026-11 | GitHub Trending 加 HN，生成中文摘要 |
+
+### 4.3 给 agent 用的多平台读取工具（2026-12-15 补）
+
+#### [Panniantong/Agent-Reach](https://github.com/Panniantong/Agent-Reach)　⭐120,744 · MIT · 推送 2026-12-12
+
+不是 AI 资讯项目，是装给 agent 用的命令行工具：`agent-reach <渠道> <动作>`，让 Claude Code、Codex 这类 agent 能搜索和阅读自己够不着的平台。只读，按需调用，不定时采集，也不做筛选和合成。附一份 SKILL.md，链接到各家 agent 的 skill 目录。
+
+**当前支持 14 个渠道**（v1.6.2。README 的表和 `agent_reach/channels/` 下的文件一一对应）：
+
+| 渠道 | 等级 | 能做什么 | 怎么拿 | 要不要登录 |
+|---|---|---|---|---|
+| 网页 | 默认 | 搜索、读网页 | 搜索用 Exa 免费托管的 MCP，不要 key；读网页先用 Jina Reader，失败换 Exa | 不要 |
+| GitHub | 默认 | 搜仓库，读仓库和 README，读 issue 和 PR（含评论） | `gh` 命令行，失败换 GitHub API | 不要 |
+| V2EX | 默认 | 热门、节点、帖子和回复、用户 | V2EX 的公开 API | 不要 |
+| YouTube | 默认 | 搜索、视频信息、字幕、语音转文字 | yt-dlp；转文字用 Groq 或 OpenAI 的接口 | 不要；转文字要 key |
+| B 站 | 默认 | 搜索、视频信息、热门、字幕 | bili-cli，失败换 B 站公开接口 | 字幕要扫码登录 |
+| 小红书 | 可选 | 搜笔记、读正文、看评论 | OpenCLI 加专用浏览器 | 要 |
+| Reddit | 可选 | 搜帖子、读正文和评论、看版块最新帖 | OpenCLI 加专用浏览器；搜索和读帖先试公开网页 | 看走哪条路 |
+| 雪球 | 可选 | 行情、搜股票、热帖、热股 | 行情用腾讯的公开行情接口；热帖热股用专用浏览器同步过来的登录 | 热帖热股要 |
+| 小宇宙 | 可选 | 播客转文字 | Groq 的转写接口 | 要 Groq key |
+| LinkedIn | 可选 | 搜职位、读职位详情 | 先试公开网页，站内搜索走 OpenCLI | 站内搜索要 |
+| BOSS 直聘 | 可选 | 搜职位和 JD | boss-agent-cli 和 OpenCLI | 要 |
+| X | 实验 | 搜推文、用户资料、用户最近推文、推文和回复 | OpenCLI 加专用浏览器 | 要 |
+| Facebook | 实验 | 搜索、主页资料 | 同上 | 要 |
+| Instagram | 实验 | 搜用户、主页资料、用户帖子 | 同上 | 要 |
+
+"默认"是装好就能用，"可选"要用户说一声再装，"实验"是能用但平台反爬更严、随时可能失效。v1.6.2 发布前 40 个动作实测通过 25 个，X、小红书、Instagram、YouTube 读视频和字幕、Reddit 看版块等没在发布机上测通，经维护者批准照样发布。
+
+**支持过、后来删掉的**（据更新日志和删除时的 PR）：
+
+| 平台 | 删除时间 | 原因 |
+|---|---|---|
+| Discord | 2026-03-31（PR 234） | 没有 Bot Token 只能拿到服务器信息，拿不到消息 |
+| 今日头条 | 2026-03-31（PR 234） | 靠解析 HTML，不稳定 |
+| 公众号 | 2026-06-10（PR 347） | 实际读全文会被反爬拦住，却宣传成零配置 |
+| 微博 | 2026-06-10（PR 347） | 依赖一个没人维护的个人分支 |
+| 抖音 | 2026-06-10（PR 347） | 上游已归档，要手动配置 4 步，做不完 |
+| RSS | v1.6.0（2026-10-23） | 理由是 agent 自己能读订阅，并入"网页" |
+
+Instagram 在 v1.1.0 因上游 instaloader 被封删过一次，2026-06-29 改用 OpenCLI 加回。
+
+**专用浏览器**：
+
+- 所有要登录的平台共用一个专用浏览器配置（`~/.agent-reach/browser/profile`），和用户日常的 Chrome 分开，默认无头。
+- 第一次用某个站时，通过 OpenCLI 的浏览器扩展，把用户日常 Chrome 里这一个站的 Cookie 复制过去。不复制其他站，不动原浏览器，不读密码库。
+- 需要登录时打开窗口，由用户本人登录，从不代登。README 建议用小号。
+- 限速：同一平台最多 2 个请求同时跑，所有平台合计 4 个；同一平台两次搜索至少隔 10 秒。
+- 浏览器内核优先用 [CloakBrowser](https://github.com/CloakHQ/CloakBrowser)，装不上再用本机 Chrome。CloakBrowser 是反检测的 Chromium，首页自称能通过所有机器人检测，在源码层改了浏览器指纹。各网站怎么提取内容，全部交给 [OpenCLI](https://github.com/jackwener/opencli)。
+
+**和我们对照**：
+
+- 和我们的信源重叠的只有 X、Reddit、V2EX、GitHub 和普通网页。Hacker News、Product Hunt、Linux.do、即刻、Hugging Face、公众号、知乎都不支持。
+- 动作都是"搜一下、读一下"，没有"读全站热门再按热度筛"：X 只有搜索、某个用户的最近推文、单条推文串，没有 List 和首页时间线；Reddit 的 `subreddit` 读版块最新帖，不是按热度排。
+- 浏览器内核用的是反检测浏览器，属于绕过网站限制，按 AGENTS.md 的约定我们不照搬这一层。只复制单站 Cookie、不动日常浏览器、只读、由本人登录这几条，和我们的约定一致。
+- 它删公众号，是因为读微信原文被反爬拦住。我们读的是 Wechat2RSS 和 BestBlogs 的订阅，订阅里自带全文，不打开微信原文，不是同一条路。
+- 可以借鉴：每个动作配一串按顺序尝试的工具，失败自动换下一个；每次发布前按动作逐个实测，并写明哪些没测通。
 
 ---
 
