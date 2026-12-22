@@ -86,14 +86,12 @@ def classify(event: Event, *, edition=None) -> Choice:
         return choice("review", "原采集记录待核对，不能据此确认新发布")
     if channel in ("official", "hf-blog", "wechat", "news") and not _utc_day(item.published):
         return choice("review", "只有首次观察时间或不完整日期")
-    if channel == "terminal-bench":
+    if channel in ("terminal-bench", "arena"):
         return choice("review", "榜单快照，不能由名次或发布日期判定新上榜")
     if channel == "models":
         return choice("review", "热门模型样本，需核实首次发布和模型归属")
     if channel == "skills":
         return choice("review", "只有技能榜卡片，安装统计窗口和项目归属待核对")
-    if channel == "weekly":
-        return choice("review", "周刊列出的工具，未确认 AI 用途及项目发布时间")
     if channel == "papers":
         if "github" in channels:
             if "hn" in channels:
@@ -116,6 +114,8 @@ def classify(event: Event, *, edition=None) -> Choice:
     if channel == "hf-blog" and not item.metrics["all_hf"]:
         return choice("review", "作者标记不全或含外部署名，不能认作平台发布")
     if channel == "github":
+        if batch := item.metrics.get("batch"):
+            return choice("review", f"疑似成批刷量：同一天建、star 和 fork 数几乎一样，同批 {batch['size']} 个")
         if _MODEL.search(item.summary):
             return choice("skip", "模型或推理框架不按 GitHub 工具收录")
         if _COLLECTION.search(item.summary):
@@ -124,9 +124,9 @@ def classify(event: Event, *, edition=None) -> Choice:
             return choice("review", "缺少项目简介，不能只凭名称或星数判断")
         if not _AI.search(item.summary):
             return choice("review", "项目简介未能确认 AI 用途")
-        if item.metrics.get("homepage") and channels & {"v2ex", "forum"}:
+        if item.metrics.get("homepage") is True and channels & {"v2ex", "forum"}:
             return choice("keep", "社区介绍的项目有明确的 AI 用途说明，未验证功能或使用量")
-        if channels & {"hn", "v2ex", "skills"}:
+        if channels & {"hn", "v2ex", "reddit", "skills"}:
             return choice("keep", "项目简介与 AI 相关，另有同仓库线索，星数真实性未核实")
         return choice("review", "仅有 GitHub 候选，尚需核对项目用途和独立讨论")
 
@@ -135,15 +135,25 @@ def classify(event: Event, *, edition=None) -> Choice:
     ai = _AI.search(topic) or _AI_BENCHMARK.search(topic)
     if channel == "forum":
         projects = [r for r in item.metrics.get("references", ()) if r["kind"] == "项目"]
+        node = item.metrics.get("node", "")
+        if ref.feed == "forum/grok" and node == "Announcements":
+            return choice("keep", "Grok 在社区论坛公告区发布的官方公告")
         if _RISK.search(title) or _UNCERTAIN.search(title):
             return choice("review", "论坛风险线索或未确认的说法，需回查原始披露")
-        if ai and re.match(r"^\[Showcase\]", title, re.I) and projects:
+        if ai and (re.match(r"^\[Showcase\]", title, re.I) or node.startswith("Showcase")) and projects:
             return choice("keep", "开发者展示 AI 项目并给出 GitHub 链接，尚未独立核实")
         if re.search(r"\b(appeal|suspension|suspended|billing|account|auth loop)\b", title, re.I):
             return choice("skip", "开发者论坛的个人账号、账单或登录求助")
         return choice("review", "开发者论坛讨论，未核实具体影响或发布")
-    if not ai and channel in ("hn", "v2ex", "jike", "news"):
+    if channel == "producthunt":
+        if not (ai or "Artificial Intelligence" in item.metrics.get("tags", ())):
+            return choice("skip", "Product Hunt 当日榜上的产品，分类和简介没有 AI 线索")
+        return choice("keep", "Product Hunt 当日榜上的 AI 产品，票数真实性和产品功能未核实")
+    if not ai and channel in ("hn", "v2ex", "linuxdo", "jike", "news"):
         return choice("skip", "现有标题与说明没有明确 AI 线索")
+    if not ai and channel == "reddit":
+        # Listed subreddits are about AI, so a plain title is not grounds to drop a post.
+        return choice("review", "来自清单里的 AI 版块，标题没有明确线索，待判断")
     if _UNCERTAIN.search(title):
         return choice("review", "标题带有未确认说法，需要一手出处")
     if _RISK.search(title) and channel == "official":
@@ -155,7 +165,7 @@ def classify(event: Event, *, edition=None) -> Choice:
             return choice("skip", "客户采用案例，未见独立发布")
         if _launch(ref) or event.key[0] == "release":
             return choice("priority", "官网明确发布产品或版本")
-        if channels & {"hn", "v2ex"}:
+        if channels & {"hn", "v2ex", "reddit"}:
             return choice("priority", "官网原文另有社区直接讨论")
         if re.search(r"\b(?:named|recognized as) a leader in\b", title, re.I):
             return choice("review", "行业排名宣传，未确认独立发布或技术变化")
@@ -180,7 +190,7 @@ def classify(event: Event, *, edition=None) -> Choice:
         if _CHANGE.search(title) or _RISK.search(title) or _RESEARCH.search(title) or _AI_BENCHMARK.search(title):
             return choice("keep", "公众号订阅可见发布或研究线索，正文未核实")
         return choice("review", "公众号标题涉及 AI，具体事件尚未核实")
-    if channel in ("hn", "v2ex", "jike"):
+    if channel in ("hn", "v2ex", "reddit", "linuxdo", "jike"):
         if title.endswith(("?", "？")) or title.casefold().startswith("ask hn:"):
             return choice("review", "社区提问，尚未确认具体事件")
         if _RISK.search(title):

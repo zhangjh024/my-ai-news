@@ -70,6 +70,13 @@ class TestPriority(TestCase):
                                   support=("github-search",)), "review")
         self.assertEqual(decision("trending", "org/app", summary="AI coding agent",
                                   support=("skills",)), "keep")
+        # A likely star-farming batch stays for review even with other sightings.
+        marked = ref("github-search", "https://example.org/item", title="bot/app", summary="AI coding agent",
+                     batch=dict(size=199, stars=[103, 129], forks=[0, 1]))
+        result = classify(Event(("url", marked.item.url), [marked, replace(marked, feed="skills")]))
+        self.assertEqual(result.level, "review")
+        self.assertIn("疑似成批刷量", result.reason)
+        self.assertIn("199", result.reason)
 
     def test_board_positions_and_external_byline_are_not_news(self):
         for name in ("terminal-bench", "models", "skills"):

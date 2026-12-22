@@ -58,13 +58,14 @@ class Evidence:
     @property
     def day(self):
         """Time basis for filtering, never overwrite the publisher's date."""
-        if self.feed == "papers":
+        if self.feed in ("papers", "producthunt"):
             return self.item.metrics["listed"]
         if self.channel == "github":
-            if self.item.metrics.get("homepage"):
+            # A search result's homepage URL is not a separately checked project page.
+            if self.item.metrics.get("homepage") is True:
                 return _utc_day(self.first_seen)
             return _utc_day(self.item.metrics["observed"])
-        if self.feed in ("skills", "terminal-bench", "models"):
+        if self.feed in ("skills", "terminal-bench", "arena", "models"):
             return _utc_day(self.observed)
         return _utc_day(self.item.published) or _utc_day(self.first_seen)
 
@@ -124,8 +125,9 @@ def observations(db, sources, snapshots=None):
             # Name reuse is ambiguous, even if only one ID remains on a board.
             matched[key] = (row["repo_id"], row["day"]) if key not in matched else None
     labels = {"trending": "GitHub Trending", "github-search": "GitHub 搜索",
-              "hn": "Hacker News", "v2ex": "V2EX", "forum/google": "Google AI 开发者论坛",
-              "papers": "Hugging Face 每日论文", "weekly": "科技爱好者周刊",
+              "hn": "Hacker News", "v2ex": "V2EX", "linuxdo": "Linux.do", "forum/google": "Google AI 开发者论坛", "forum/grok": "Grok 社区论坛",
+              "producthunt": "Product Hunt", "arena": "Arena",
+              "papers": "Hugging Face 每日论文",
               "hf-blog": "Hugging Face 博客", "terminal-bench": "Terminal-Bench",
               "skills": "skills.sh", "models": "Hugging Face 热门模型", "news/the-verge": "The Verge"}
     for row in db.execute("""
@@ -134,9 +136,10 @@ def observations(db, sources, snapshots=None):
         JOIN channel_runs l ON e.last_run=l.id ORDER BY e.rowid
     """):
         item = Signal(**json.loads(row["item"]))
-        if is_changelog(item.title, item.url):
-            continue
         feed = row["feed"]
+        # Dropped on 2026-12-14; rows saved by older runs stay out of results.
+        if feed == "weekly" or (feed != "papers" and is_changelog(item.title, item.url)):
+            continue
         if feed == "skills" and (match := matched.get((item.uid, item.metrics["origin"].casefold()))):
             item.metrics["same_day_rank"] = dict(repo_id=match[0], day=match[1])
         if feed.startswith("github/"):
@@ -147,7 +150,8 @@ def observations(db, sources, snapshots=None):
         if feed == "papers" and (proof := proofs.get(item.uid)):
             if proof["repo"] == item.metrics["repo"] and paper_id(proof["href"]) == item.uid:
                 item.metrics["repo_check"] = {k: proof[k] for k in ("repo_id", "href", "observed")}
-        label = labels.get(feed, feed.replace("wechat/", "公众号 · ").replace("jike/", "即刻摘录 · "))
+        label = labels.get(feed, feed.replace("wechat/", "公众号 · ").replace("jike/", "即刻 · ")
+                           .replace("reddit/", "Reddit · r/"))
         prior = ""
         if snapshots:
             # A name can be reused. Only stable project or paper IDs count.
@@ -186,7 +190,7 @@ def _introduced_project(ref, checked):
 
 def _identity(ref, repo_ids, ranked, checked):
     item = ref.item
-    if ref.feed == "terminal-bench":
+    if ref.feed in ("terminal-bench", "arena"):
         return ("benchmark", item.uid)
     if ref.feed == "models":
         return ("model", item.metrics["group"])
@@ -230,7 +234,7 @@ def _order(ref):
     derivative = ref.feed == "models" and ref.item.metrics["group"] != ref.item.uid
     return (bool(ref.item.metrics.get("review")), order.get(ref.channel, 5),
             ref.feed == "official/openai-community", derivative,
-            ref.channel == "github" and not ref.item.metrics.get("homepage"),
+            ref.channel == "github" and ref.item.metrics.get("homepage") is not True,
             bool(ref.original and canonical(ref.original) != canonical(ref.item.url)),
             ref.feed, ref.item.uid)
 
@@ -245,7 +249,7 @@ def group(records, repo_ids=None):
         if ref.channel == "github" and (rid := ref.item.metrics.get("repo_id")):
             name = ref.item.metrics["repo"].casefold()
             ids[name].add(rid)
-            if ref.item.metrics.get("homepage"):
+            if ref.item.metrics.get("homepage") is True:
                 if not ref.item.metrics.get("review"):
                     checked.add((name, ref.day))
             elif ref.item.metrics.get("observed"):

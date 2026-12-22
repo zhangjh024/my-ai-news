@@ -61,6 +61,9 @@ class Paper:
     votes: int
     repo: str
     stars: int | None
+    abstract: str = ""
+    organization: str = ""
+    authors: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -111,8 +114,17 @@ def _paper(card, row, day):
         if not repo:
             raise CollectionError("论文有仓库星数但缺少仓库地址")
         stars = _count(stars)
+    # Keep original punctuation and whitespace for verbatim evidence. Never use ai_summary.
+    abstract = paper.get("summary") or row.get("summary")
+    abstract = abstract.strip() if isinstance(abstract, str) else ""
+    org = paper.get("organization") or row.get("organization") or {}
+    organization = (org.get("fullname") or org.get("name")) if isinstance(org, dict) else org
+    authors = tuple(clean(a["name"]) for a in paper.get("authors") or []
+                    if isinstance(a, dict) and not a.get("hidden")
+                    and isinstance(a.get("name"), str) and a["name"].strip())
     # The enclosing card's publishedAt can fall on a different calendar day.
-    return Paper(pid, title, _date(paper["publishedAt"]), votes, repo, stars)
+    return Paper(pid, title, _date(paper["publishedAt"]), votes, repo, stars, abstract,
+                 clean(organization) if isinstance(organization, str) else "", authors)
 
 
 def parse_listing(raw: bytes, requested: date | None = None) -> Listing:
@@ -156,6 +168,8 @@ def capture(db: sqlite3.Connection, client: Client, requested: date | None) -> d
     previous = listing.previous.isoformat() if listing.previous else None
     records = [(p.id, p.title, p.published.isoformat(), p.votes, p.repo, p.stars)
                for p in listing.papers]
+    metadata = {p.id: (p.abstract, p.organization, json.dumps(p.authors, ensure_ascii=False))
+                for p in listing.papers}
     last = db.execute("""
         SELECT id, previous_day FROM paper_editions WHERE day=? ORDER BY id DESC LIMIT 1
     """, (day,)).fetchone()
@@ -164,7 +178,14 @@ def capture(db: sqlite3.Connection, client: Client, requested: date | None) -> d
         missing = {r[0] for r in old} - {r[0] for r in records}
         if missing:
             raise CollectionError(f"{day} 论文榜缺少上次的 {len(missing)} 个编号，未保存，请核对原页")
-        if old == records and previous == last["previous_day"]:
+        saved = {r[0]: tuple(r[1:]) for r in db.execute(
+            "SELECT paper_id,abstract,organization,authors FROM paper_metadata WHERE edition=?", (last["id"],))}
+        # Missing optional data on a later observation must not erase a verified abstract.
+        titles = {p.id: p.title for p in listing.papers}
+        for pid, title, *_ in old:
+            if pid in saved and not metadata[pid][0] and saved[pid][0] and titles[pid] == title:
+                metadata[pid] = (saved[pid][0], *metadata[pid][1:])
+        if old == records and metadata == saved and previous == last["previous_day"]:
             return listing.day
     with db:
         observed = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -173,6 +194,8 @@ def capture(db: sqlite3.Connection, client: Client, requested: date | None) -> d
         """, (day, previous, observed, url)).lastrowid
         db.executemany("INSERT INTO daily_papers VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                        ((edition, n, *row) for n, row in enumerate(records, 1)))
+        db.executemany("INSERT INTO paper_metadata VALUES (?,?,?,?,?)",
+                       ((edition, pid, *fields) for pid, fields in metadata.items()))
     return listing.day
 
 

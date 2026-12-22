@@ -172,7 +172,7 @@ class TestState(TestCase):
             stored = {k: json.loads(v) for k, v in db.execute("SELECT key, item FROM entries")}
             self.assertEqual(stored["id:a"]["tags"], ["Science"])
             self.assertEqual(stored["id:c"]["summary"], baseline.preview[0].summary)
-            self.assertNotIn("x" * 310, str(stored))
+            self.assertEqual(stored["id:c"]["full_lead"], "x" * 310)
             third = page("g", "h")
             corrected = first.replace(b"x</p>", b"y</p>", 1)
             client.get.side_effect = [third, third + second + corrected]
@@ -284,9 +284,61 @@ class TestState(TestCase):
             change = run(db, edited, source)
             self.assertEqual((change.status, change.new, change.revised), ("ok", 0, 1))
             self.assertEqual(run(db, edited, source).revised, 0)
-            self.assertNotIn("another ending", db.execute("SELECT item FROM entries").fetchone()[0])
+            item = json.loads(db.execute("SELECT item FROM entries").fetchone()[0])
+            self.assertNotIn("another ending", item["summary"])
+            self.assertTrue(item["full_lead"].endswith("another ending"))
             self.assertEqual(run(db, feed("v1"), source).status, "error")
             self.assertEqual(run(db, edited, source).revised, 0)
+
+    def test_full_lead_fills_old_entries_without_a_revision(self):
+        def body(text):
+            return feed("a", "b").replace(b"</item>", f"<description>{text}</description></item>".encode())
+
+        def stored(db):
+            return json.loads(db.execute("SELECT item FROM entries WHERE key LIKE '%/a'").fetchone()[0])
+
+        with database(self.path) as db:
+            run(db, body("a" * 300 + " first"))
+            db.execute("UPDATE entries SET item=json_remove(item, '$.full_lead')")
+            self.assertEqual(run(db, body("a" * 300 + " first")).revised, 0)
+            self.assertTrue(stored(db)["full_lead"].endswith(" first"))
+            # The screening sees the new ending. The report has nothing visible to show for it.
+            self.assertEqual(run(db, body("a" * 300 + " second")).revised, 0)
+            self.assertTrue(stored(db)["full_lead"].endswith(" second"))
+            self.assertEqual(run(db, body("b" * 300)).revised, 2)
+
+    def test_relaxed_rules_do_not_report_old_articles(self):
+        strict = replace(SOURCE, exclude=("Customers",))
+
+        def page(*rows):
+            return ("<rss><channel>" + "".join(
+                f"<item><title>{s}</title><link>/{s}</link><pubDate>{day}</pubDate><category>{tag}</category></item>"
+                for s, day, tag in rows) + "</channel></rss>").encode()
+
+        old = [("c", "2026-01-31", "News"), ("story", "2026-01-30", "Customers"), ("b", "2026-01-29", "News"),
+               ("ancient", "2025-05-01", "Customers"), ("a", "2025-04-01", "News")]
+        recent = [("late", "2026-02-02", "Customers"), *old]
+        for upgraded in (True, False):
+            with self.subTest(upgraded=upgraded), TemporaryDirectory() as folder, database(Path(folder)) as db:
+                def check(rows, source, now):
+                    client = Mock()
+                    client.get.return_value = page(*rows)
+                    return update(db, source, client, now)
+
+                self.assertEqual(check(old, strict, NOW).count, 3)
+                self.assertEqual(check(recent, strict, "2026-02-03T00:00:00+00:00").new, 0)
+                if upgraded:  # Checks made by earlier versions did not record their rules.
+                    db.execute("UPDATE runs SET filters=NULL")
+                later = "2026-02-04T00:00:00+00:00"
+                result = check([("fresh", "2026-02-04", "Customers"), *recent], SOURCE, later)
+                self.assertEqual((result.status, result.count, result.new, result.revised), ("ok", 7, 1, 0))
+                seen = {k.rpartition("/")[2]: v for k, v in db.execute("SELECT key,first_seen FROM entries")}
+                # Articles older than the first import join it. The others were first accepted just now.
+                self.assertEqual({k for k, v in seen.items() if v == NOW}, {"a", "b", "c", "story", "ancient"})
+                self.assertEqual({k for k, v in seen.items() if v == later}, {"late", "fresh"})
+                # With unchanged rules, an article added further down the list is still news.
+                again = [("fresh", "2026-02-04", "Customers"), *recent[:-1], ("backdated", "2025-04-02", "News"), recent[-1]]
+                self.assertEqual(check(again, SOURCE, "2026-02-05T00:00:00+00:00").new, 1)
 
     def test_enabling_detail_tracking_does_not_hide_visible_edits(self):
         source = replace(SOURCE, track_details=True)

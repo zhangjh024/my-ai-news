@@ -1,6 +1,7 @@
 """One catalog drives the CLI and the human-readable source list."""
 
 from dataclasses import dataclass
+import json
 from pathlib import Path
 import re
 import tomllib
@@ -73,11 +74,18 @@ class Source:
     review_only: bool = False
     exclude: tuple[str, ...] = ()
     include: tuple[str, ...] = ()
+    include_words: tuple[str, ...] = ()  # Also keep entries without an included tag that mention these.
     selectors: Selectors | None = None
 
     @property
     def label(self) -> str:
         return f"{self.company} · {self.name}"
+
+    @property
+    def filters(self) -> str:
+        """Recorded with each check, so that relaxed rules do not turn old articles into news."""
+        return json.dumps([self.require_tags, *map(sorted, (self.include, self.include_words, self.exclude))],
+                          ensure_ascii=False)
 
     def reader_url(self, url: str) -> str:
         """Only upgrade links on a verified site, leaving stored IDs untouched."""
@@ -97,7 +105,7 @@ def load(path: Path = CONFIG) -> list[Source]:
     for row in data["source"]:
         if not isinstance(row, dict):
             raise ValueError("信源条目必须是表")
-        for key in ("include", "exclude"):
+        for key in ("include", "exclude", "include_words"):
             if key in row:
                 if not isinstance(row[key], list) or not all(isinstance(x, str) and x.strip() for x in row[key]):
                     raise ValueError(f"{key} 需要标签列表")
@@ -114,12 +122,14 @@ def load(path: Path = CONFIG) -> list[Source]:
             raise ValueError(f"信源配置字段错误：{exc}") from exc
         flags = {"require_tags", "review_only", "prefer_https", "track_details"}
         if not all(isinstance(v, str) and v.strip() for k, v in row.items()
-                   if k not in flags | {"include", "exclude", "selectors"}):
+                   if k not in flags | {"include", "exclude", "include_words", "selectors"}):
             raise ValueError(f"字段值无效：{source.id}")
         if not all(isinstance(getattr(source, name), bool) for name in flags):
             raise ValueError(f"布尔配置无效：{source.id}")
         if source.rule and source.deferred:
             raise ValueError(f"不能同时启用和暂缓：{source.id}")
+        if source.include_words and not source.include:
+            raise ValueError(f"关键词只能补充指定分类：{source.id}")
         if source.track_details and source.rule != "feed":
             raise ValueError(f"正文比对需要订阅：{source.id}")
         if source.lead_feed and (source.rule != "html" or source.feed or

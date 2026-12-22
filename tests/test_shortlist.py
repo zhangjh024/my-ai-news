@@ -100,7 +100,8 @@ class TestShortlist(TestCase):
 
     def test_project_history_matches_by_id_across_rename_and_ignores_reused_names(self):
         with database(self.root) as db:
-            db.executemany("INSERT INTO github_trending VALUES ('2026-02-01', ?, ?, ?, 5, 1, ?, '')", [
+            db.executemany("INSERT INTO github_trending(day, observed, rank, repo, stars, today, repo_id, description) "
+                           "VALUES ('2026-02-01', ?, ?, ?, 5, 1, ?, '')", [
                 ("2026-02-01T00:00:00Z", 1, "lab/old", 42),
                 ("2026-02-01T00:00:00Z", 2, "lab/other", 43),
                 ("2026-02-01T00:00:00Z", 3, "lab/unknown", None)])

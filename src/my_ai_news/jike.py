@@ -34,6 +34,7 @@ class Post:
     published: str
     likes: int
     comments: int
+    body: str
 
 
 def _visible(card, keyword):
@@ -57,7 +58,10 @@ def _post(card, row, topic):
             raise CollectionError("即刻可见互动计数与帖子数据不符")
     if row.get("audio") or row.get("video"):
         return uid, None
-    content = row["content"]
+    # Compare the rendered link labels with the page, but keep the author's
+    # original URLs and paragraph breaks in the archived text.
+    body = row["content"]
+    content = body
     for link in row["urlsInText"]:
         content = content.replace(link["originalUrl"], link["title"])
     if not content.strip():
@@ -68,11 +72,11 @@ def _post(card, row, topic):
     linked = row.get("linkInfo") or {}
     if linked and is_changelog(linked.get("title", ""), linked.get("linkUrl", "")):
         return uid, None
-    # Topic cards have no title. Keep only an explicit excerpt for triage.
+    # Topic cards have no title. Only the heading used in lists is shortened.
     excerpt = clean(content)
     if len(excerpt) > 100:
         excerpt = excerpt[:100] + "…"
-    return uid, Post(uid, excerpt, stamp.astimezone(timezone.utc).isoformat(), likes, comments)
+    return uid, Post(uid, excerpt, stamp.astimezone(timezone.utc).isoformat(), likes, comments, body)
 
 
 def listing(data, name, url):

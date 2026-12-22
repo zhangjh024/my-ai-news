@@ -46,7 +46,8 @@ class ForumTests(TestCase):
         root = Path(self.enterContext(TemporaryDirectory()))
         names = ["[Showcase] App for Antigravity", "Account appeal", "Release notes"]
         responses = [page(*names, "Translated", "Older"), feed(*names, "Original")]
-        with patch("sys.argv", ["news", "gather", "--channel", "forum", "--data-dir", str(root)]), \
+        with patch("sys.argv", ["news", "gather", "--channel", "forum", "--forum", "google",
+                                "--data-dir", str(root)]), \
                 patch("my_ai_news.http.Client") as client, redirect_stdout(StringIO()):
             client.return_value.get.side_effect = responses * 2
             self.assertEqual(main(), 0)
@@ -117,3 +118,91 @@ class ForumTests(TestCase):
                 client.get.side_effect = [page("A"), bad]
                 with self.assertRaises(CollectionError):
                     forum.latest(client)
+
+
+def grok_feed(path, *rows, link=None):
+    """rows: (id, title, category, pubDate, posts, description)"""
+    page = f"{forum.GROK}/c/{path}"
+    items = ""
+    for tid, title, category, stamp, posts, body in rows:
+        url = f"{forum.GROK}/t/topic-{tid}/{tid}"
+        items += f"""<item><title>{title}</title><category>{category}</category>
+          <link>{url}</link><source url="{url}.rss">{title}</source>
+          <guid>forum.cursor.com-topic-{tid}</guid><pubDate>{stamp}</pubDate>
+          <description><![CDATA[{body}<p><small>{posts} post{"s" if posts > 1 else ""} - 1 participant</small></p>
+          <p><a href="{url}">Read full topic</a></p>]]></description></item>"""
+    return f"<rss><channel><link>{link or page}</link>{items}</channel></rss>".encode()
+
+
+GROK_FEEDS = [
+    grok_feed("announcements/11",
+              (1, "Grok 5 is now Live!", "Announcements", "Tue, 03 Feb 2026 18:00:00 +0000", 9, "New model."),
+              (2, "Share your thoughts on Grok 5", "Release Discussions", "Tue, 03 Feb 2026 17:00:00 +0000", 40, "")),
+    grok_feed("general/4", (3, "How do you review agent diffs?", "Discussions", "Tue, 03 Feb 2026 12:00:00 +0000", 3, "")),
+    grok_feed("guides/20"),
+    grok_feed("showcase/9",
+              (4, "Extension Verification Request: someone.tool", "Extension Verification",
+               "Tue, 03 Feb 2026 11:00:00 +0000", 1, ""),
+              (5, "Errata: an MCP server that remembers fixes", "Built for Grok", "Tue, 03 Feb 2026 10:00:00 +0000", 2,
+               '<a href="https://github.com/lab/errata">Repo</a><blockquote><a href="https://github.com/x/y">Q</a></blockquote>'),
+              (6, "Agent Notes 2.0 release notes", "Built for Grok", "Tue, 03 Feb 2026 09:00:00 +0000", 1, "")),
+]
+
+
+class GrokForumTests(TestCase):
+    def test_read_four_category_feeds_skip_verification_and_logs(self):
+        client = Mock()
+        client.get.side_effect = list(GROK_FEEDS)
+        topics, counts = forum.grok(client)
+        self.assertEqual([c.args[0] for c in client.get.call_args_list],
+                         [f"{forum.GROK}/c/{p}.rss" for p in forum.GROK_CATEGORIES])
+        self.assertEqual({t.id: t.node for t in topics},
+                         {1: "Announcements", 2: "Announcements / Release Discussions", 3: "Discussions",
+                          5: "Showcase / Built for Grok"})
+        self.assertEqual(counts["Showcase"], (3, 1))
+        self.assertEqual(counts["Guides"], (0, 0))
+        found = {t.id: t for t in topics}
+        self.assertEqual((found[1].replies, found[2].replies), (8, 39))
+        self.assertEqual(found[5].references, [dict(repo="lab/errata", kind="项目", url="https://github.com/lab/errata")])
+        self.assertEqual(found[1].created.isoformat(), "2026-02-03T18:00:00+00:00")
+
+    def test_refuse_a_feed_that_is_not_the_category_or_lost_its_counts(self):
+        good = (7, "Tip", "Discussions", "Tue, 03 Feb 2026 12:00:00 +0000", 3, "")
+        bad = [grok_feed("general/4", good, link=f"{forum.GROK}/c/support/21"),
+               grok_feed("general/4", good).replace(b"<small>3 posts", b"<small>3 replies"),
+               grok_feed("general/4", good).replace(b"forum.cursor.com-topic-7", b"forum.cursor.com-topic-8"),
+               grok_feed("general/4", (1, "Old", "Discussions", "Tue, 03 Feb 2026 10:00:00 +0000", 1, ""),
+                         (2, "New", "Discussions", "Tue, 03 Feb 2026 11:00:00 +0000", 1, "")),
+               grok_feed("general/4", good).replace(b"+0000", b""), b"<html>blocked</html>"]
+        for raw in bad:
+            with self.subTest(raw=raw[:60]):
+                client = Mock()
+                client.get.side_effect = [GROK_FEEDS[0], raw]
+                with self.assertRaises(CollectionError):
+                    forum.grok(client)
+        client = Mock()
+        client.get.side_effect = [GROK_FEEDS[0], GROK_FEEDS[0].replace(b"/c/announcements/11<", b"/c/general/4<")]
+        with self.assertRaisesRegex(CollectionError, "两个栏目"):
+            forum.grok(client)
+
+    def test_gather_both_forums_by_default_and_mark_official_announcements(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        with patch("sys.argv", ["news", "gather", "--channel", "forum", "--data-dir", str(root)]), \
+                patch("my_ai_news.http.Client") as client, redirect_stdout(StringIO()) as out:
+            client.return_value.get.side_effect = [page("[Showcase] App for AI"), feed("[Showcase] App for AI"),
+                                                   *GROK_FEEDS]
+            self.assertEqual(main(), 0)
+        self.assertIn("forum/grok 保留 4", out.getvalue())
+        self.assertIn("Showcase 1/3", out.getvalue())
+        with patch("sys.argv", ["news", "gather", "--channel", "hn", "--forum", "grok", "--data-dir", str(root)]), \
+                redirect_stdout(StringIO()), patch("sys.stderr", StringIO()):
+            self.assertEqual(main(), 1)
+        with read_database(root) as db:
+            result = select(db, [], date(2026, 2, 5), channels=["forum"], level="all")
+        found = {i["title"]: i for i in result["items"]}
+        self.assertEqual(found["Grok 5 is now Live!"]["level"], "keep")
+        self.assertEqual(found["Grok 5 is now Live!"]["sources"][0]["label"], "Grok 社区论坛")
+        self.assertEqual(found["Errata: an MCP server that remembers fixes"]["level"], "keep")
+        self.assertEqual(found["Share your thoughts on Grok 5"]["level"], "review")
+        self.assertEqual(found["Grok 5 is now Live!"]["day"], "2026-02-03")
+

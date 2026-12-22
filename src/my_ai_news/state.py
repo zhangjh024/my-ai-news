@@ -31,7 +31,8 @@ CREATE TABLE IF NOT EXISTS runs (
     scanned INTEGER DEFAULT 0,
     filtered INTEGER DEFAULT 0,
     duplicates INTEGER DEFAULT 0,
-    accepted INTEGER DEFAULT 0
+    accepted INTEGER DEFAULT 0,
+    filters TEXT
 );
 CREATE INDEX IF NOT EXISTS by_source ON runs(source, id);
 CREATE TABLE IF NOT EXISTS access_stops (
@@ -91,6 +92,8 @@ CREATE TABLE IF NOT EXISTS github_trending (
     today INTEGER NOT NULL,
     repo_id INTEGER,
     description TEXT NOT NULL DEFAULT '',
+    language TEXT NOT NULL DEFAULT '',
+    forks INTEGER,
     PRIMARY KEY(day, rank),
     UNIQUE(repo, day)
 );
@@ -105,6 +108,19 @@ CREATE TABLE IF NOT EXISTS github_search (
     repo TEXT NOT NULL COLLATE NOCASE,
     stars INTEGER NOT NULL,
     description TEXT NOT NULL DEFAULT '',
+    created TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT 'page',
+    forks INTEGER,
+    query TEXT NOT NULL DEFAULT '',
+    query_total INTEGER,
+    language TEXT NOT NULL DEFAULT '',
+    topics TEXT NOT NULL DEFAULT '[]',
+    license TEXT NOT NULL DEFAULT '',
+    owner_type TEXT NOT NULL DEFAULT '',
+    homepage TEXT NOT NULL DEFAULT '',
+    pushed TEXT NOT NULL DEFAULT '',
+    size INTEGER,
+    open_issues INTEGER,
     PRIMARY KEY(day, position),
     UNIQUE(day, repo_id),
     UNIQUE(day, repo)
@@ -128,6 +144,16 @@ CREATE TABLE IF NOT EXISTS daily_papers (
     stars INTEGER,
     PRIMARY KEY(edition, paper_id),
     UNIQUE(edition, position)
+);
+-- Old editions remain readable without manufacturing abstracts for them.
+CREATE TABLE IF NOT EXISTS paper_metadata (
+    edition INTEGER NOT NULL,
+    paper_id TEXT NOT NULL,
+    abstract TEXT NOT NULL,
+    organization TEXT NOT NULL,
+    authors TEXT NOT NULL,
+    PRIMARY KEY(edition, paper_id),
+    FOREIGN KEY(edition, paper_id) REFERENCES daily_papers(edition, paper_id)
 );
 """
 
@@ -159,7 +185,7 @@ def read_database(directory: Path):
 
 
 @contextmanager
-def database(directory: Path):
+def database(directory: Path, *, supplement=False):
     """Hold a process lock across fetching, checkpointing and report creation."""
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (directory / ".lock").open("a") as lock:
@@ -170,17 +196,47 @@ def database(directory: Path):
         with closing(sqlite3.connect(directory / "news.sqlite3")) as db:
             _configure(db)
             db.execute("PRAGMA foreign_keys=ON")
+            if supplement:
+                # Attach evidence to an existing collection without starting a run,
+                # migrating other feeds or marking interrupted runs.
+                yield db
+                return
             proofs = {row[0] for row in db.execute(
                 "SELECT name FROM sqlite_master WHERE name IN ('verified_articles','verified_google_articles')")}
             if proofs == {"verified_google_articles"}:
                 db.execute("ALTER TABLE verified_google_articles RENAME TO verified_articles")
             db.executescript(_SCHEMA)
             with db:
+                if "filters" not in {row[1] for row in db.execute("PRAGMA table_info(runs)")}:
+                    db.execute("ALTER TABLE runs ADD COLUMN filters TEXT")
                 if "repo_id" not in {row[1] for row in db.execute("PRAGMA table_info(github_trending)")}:
                     db.execute("ALTER TABLE github_trending ADD COLUMN repo_id INTEGER")
                 for table in ("github_trending", "github_search"):
                     if "description" not in {row[1] for row in db.execute(f"PRAGMA table_info({table})")}:
                         db.execute(f"ALTER TABLE {table} ADD COLUMN description TEXT NOT NULL DEFAULT ''")
+                search_columns = {row[1] for row in db.execute("PRAGMA table_info(github_search)")}
+                if "created" not in search_columns:
+                    db.execute("ALTER TABLE github_search ADD COLUMN created TEXT NOT NULL DEFAULT ''")
+                if "source" not in search_columns:
+                    db.execute("ALTER TABLE github_search ADD COLUMN source TEXT NOT NULL DEFAULT 'page'")
+                if "forks" not in search_columns:
+                    db.execute("ALTER TABLE github_search ADD COLUMN forks INTEGER")
+                # Fields kept since 2026-12-20. Older rows stay empty rather than guessed.
+                for table, column, kind in (
+                        ("github_search", "query", "TEXT NOT NULL DEFAULT ''"),
+                        ("github_search", "query_total", "INTEGER"),
+                        ("github_search", "language", "TEXT NOT NULL DEFAULT ''"),
+                        ("github_search", "topics", "TEXT NOT NULL DEFAULT '[]'"),
+                        ("github_search", "license", "TEXT NOT NULL DEFAULT ''"),
+                        ("github_search", "owner_type", "TEXT NOT NULL DEFAULT ''"),
+                        ("github_search", "homepage", "TEXT NOT NULL DEFAULT ''"),
+                        ("github_search", "pushed", "TEXT NOT NULL DEFAULT ''"),
+                        ("github_search", "size", "INTEGER"),
+                        ("github_search", "open_issues", "INTEGER"),
+                        ("github_trending", "language", "TEXT NOT NULL DEFAULT ''"),
+                        ("github_trending", "forks", "INTEGER")):
+                    if column not in {row[1] for row in db.execute(f"PRAGMA table_info({table})")}:
+                        db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
                 db.execute("UPDATE runs SET status='error', note='上次采集中断' WHERE status='running'")
             yield db
 
@@ -262,9 +318,12 @@ def _already_known(db, source, item, last, now, partner=None):
 
 
 def _save(db: sqlite3.Connection, run: int, config: Source, now: str,
-          snapshot: Snapshot, last: sqlite3.Row | None, partners: dict[str, str]) -> Result:
+          snapshot: Snapshot, last: sqlite3.Row | None, partners: dict[str, str],
+          relaxed: frozenset[str] = frozenset()) -> Result:
     source = config.id
     baseline = last is None
+    started = db.execute("SELECT min(observed) FROM runs WHERE source=? AND status='baseline'",
+                         (source,)).fetchone()[0] if relaxed else None
     counts = {"new": 0, "revised": 0, "review": 0}
     batch = snapshot.batch
     status = "partial" if snapshot.partial else "baseline" if baseline else "ok"
@@ -286,6 +345,10 @@ def _save(db: sqlite3.Connection, run: int, config: Source, now: str,
             if {t.casefold() for t in item.tags} <= {t.casefold() for t in tags}:
                 item = replace(item, tags=tags)
         payload = json.dumps(asdict(item), ensure_ascii=False)
+        seen = now
+        if (started and not old and item.key in relaxed and re.match(r"\d{4}-\d{2}-\d{2}", item.published)
+                and item.published[:10] < started[:10]):
+            seen = started  # Would have been part of the first import but for the former rules.
         if (not baseline and (old or item.key not in snapshot.baseline_keys)
                 and (not old or not item.matches(fingerprint, old["item"]))):
             kind = "revised" if old else "new"
@@ -305,12 +368,12 @@ def _save(db: sqlite3.Connection, run: int, config: Source, now: str,
             ON CONFLICT(source, key) DO UPDATE SET
               link=excluded.link, fingerprint=excluded.fingerprint,
               last_seen=excluded.last_seen, item=excluded.item
-        """, (source, item.key, item.link, item.fingerprint, payload, now, now))
+        """, (source, item.key, item.link, item.fingerprint, payload, seen, now))
     db.execute("""
-        UPDATE runs SET status=?, note=?, anchors=?, scanned=?, filtered=?, duplicates=?, accepted=?
+        UPDATE runs SET status=?, note=?, anchors=?, scanned=?, filtered=?, duplicates=?, accepted=?, filters=?
         WHERE id=?
     """, (status, batch.note, json.dumps(snapshot.anchors), batch.scanned,
-          batch.filtered, batch.duplicates, len(batch.items), run))
+          batch.filtered, batch.duplicates, len(batch.items), config.filters, run))
     preview = tuple(batch.items[:3]) if baseline else ()
     return Result(status, batch.note, len(batch.items), **counts, preview=preview)
 
@@ -490,8 +553,8 @@ def _article_checks(db, source, client, snapshot):
 
 def update(db: sqlite3.Connection, source: Source, client: Client, now: str) -> Result:
     last = db.execute("""
-        SELECT id, observed, anchors FROM runs WHERE source=? AND status IN ('baseline', 'ok', 'partial')
-        ORDER BY id DESC LIMIT 1
+        SELECT id, observed, anchors, filtered, filters FROM runs
+        WHERE source=? AND status IN ('baseline', 'ok', 'partial') ORDER BY id DESC LIMIT 1
     """, (source.id,)).fetchone()
     previous = tuple(json.loads(last["anchors"])) if last else ()
     with db:
@@ -499,6 +562,11 @@ def update(db: sqlite3.Connection, source: Source, client: Client, now: str) -> 
                          (source.id, now)).lastrowid
     try:
         snapshot = collect(source, client, previous)
+        relaxed = frozenset()
+        if last and last["filtered"] and last["filters"] != source.filters:
+            # The former rules dropped these from a list we already read. They are not news now.
+            relaxed = snapshot.listed_before
+            snapshot = replace(snapshot, baseline_keys=snapshot.baseline_keys | relaxed)
         stopped = ""
         if (source.article_lead or source.lead_feed) and last:
             snapshot, stopped = _article_leads(db, source, client, snapshot)
@@ -518,7 +586,7 @@ def update(db: sqlite3.Connection, source: Source, client: Client, now: str) -> 
                 db.execute("INSERT OR REPLACE INTO verified_articles VALUES (?,?,?,?,?)",
                            (origin, target, title, day, now))
                 partners[origin], partners[target] = target, origin
-            return _save(db, run, source, now, snapshot, last, partners)
+            return _save(db, run, source, now, snapshot, last, partners, relaxed)
     except (CollectionError, ValueError, OverflowError) as exc:
         with db:
             db.execute("UPDATE runs SET status='error', note=? WHERE id=?", (str(exc), run))

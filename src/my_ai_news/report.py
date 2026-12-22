@@ -143,9 +143,15 @@ def _lead(item):
     return item.get("article_lead", "")
 
 
+def _full_lead(item):
+    """For screening. Existing judgments identify their material by _lead, which must not change."""
+    return item.get("full_lead") or _lead(item)
+
+
 def _only_tags(item, previous):
+    # Records from before 2026-12-22 have no full lead, and it is not compared for revisions.
     return (previous is not None and set(previous["tags"]) != set(item["tags"])
-            and dict(previous, tags=item["tags"]) == item)
+            and dict(previous, tags=item["tags"], full_lead="") == dict(item, full_lead=""))
 
 
 def _story(item: dict, labels: list[str], source: Source | None, previous: dict | None = None) -> list[str]:

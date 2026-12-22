@@ -64,6 +64,8 @@ class Item:
     article_lead: str = ""
     legacy_caption_hash: str = ""
     reference_hash: str = ""
+    # The whole lead when the summary dropped part of it. Never compared for revisions.
+    full_lead: str = ""
 
     @classmethod
     def from_record(cls, record: dict) -> "Item":
@@ -94,7 +96,8 @@ class Item:
         tags = self.tags
         if len(tags) == 1 and len(other.tags) > 1 and tags[0] in other.tags:
             tags = tuple(other.tags)
-        return replace(self, tags=tags, published=published, summary=self.summary or other.summary)
+        lead = self if self.summary else other
+        return replace(self, tags=tags, published=published, summary=lead.summary, full_lead=lead.full_lead)
 
     @property
     def fingerprint(self) -> str:
@@ -144,6 +147,12 @@ class Batch:
     note: str = ""
 
 
+def _mentions(words: tuple[str, ...], text: str) -> bool:
+    """Whole English words, which may directly adjoin Chinese text."""
+    terms = "|".join(map(re.escape, words))
+    return bool(words and re.search(rf"(?<!\w)(?:{terms})(?!\w)", text, re.I | re.ASCII))
+
+
 def exclusion_reason(source: Source, item: Item) -> str:
     if is_changelog(item.title, item.url, item.tags):
         return "更新日志或版本说明"
@@ -153,7 +162,9 @@ def exclusion_reason(source: Source, item: Item) -> str:
     if any(tag.casefold() in tags for tag in source.exclude):
         return "命中排除分类"
     if source.include and not any(tag.casefold() in tags for tag in source.include):
-        return "未命中指定分类"
+        # Search the excerpt only. Full posts mention products in availability notes and recaps.
+        if not _mentions(source.include_words, f"{item.title}\n{item.summary}"):
+            return "未命中指定分类或关键词" if source.include_words else "未命中指定分类"
     return ""
 
 

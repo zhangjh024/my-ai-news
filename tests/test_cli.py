@@ -350,8 +350,11 @@ class TestCLI(TestCase):
             self.assertEqual(self.call(*args)[0], 1)
             self.client.get.assert_not_called()
             with db:
-                db.execute("INSERT INTO github_search VALUES ('2026-02-03',1,1,'test',1,1,10,'Lab/Tool',50,'')")
-                db.execute("INSERT INTO github_trending VALUES ('2026-01-31','test',1,'lab/tool',10,2,10,'')")
+                db.execute("INSERT INTO github_search(day, position, page, observed, total, pages, repo_id, repo, stars, "
+                           "description, created, source, forks) "
+                           "VALUES ('2026-02-03',1,1,'test',1,1,10,'Lab/Tool',50,'','','page',NULL)")
+                db.execute("INSERT INTO github_trending(day, observed, rank, repo, stars, today, repo_id, description) "
+                           "VALUES ('2026-01-31','test',1,'lab/tool',10,2,10,'')")
                 db.execute("INSERT INTO paper_editions VALUES (1,'2026-02-02',NULL,'test','test')")
                 db.execute("INSERT INTO daily_papers VALUES (1,1,'2601.12345','Paper','2026-01-30',1,"
                            "'lab/tool',NULL)")
@@ -493,32 +496,39 @@ class TestCLI(TestCase):
 
     @patch("my_ai_news.github_search.datetime")
     def test_search_snapshots_compare_only_matching_ids_on_adjacent_days(self, clock):
-        from test_github_search import DAY, search
+        from test_github_search import DAY, api
 
         clock.now.return_value = datetime.combine(DAY, datetime.min.time(), timezone.utc)
+        clock.fromisoformat = datetime.fromisoformat
         next_day = DAY + timedelta(days=1)
         self.client.get.side_effect = [
-            search((1, "team/a", 501), pages=2, total=2),
-            search((2, "org/b", 400), number=2, pages=2, total=2),
-            search((3, "team/a", 602), (1, "team/renamed", 520), (2, "org/b", 398), day=next_day),
-            search((2, "org/b", 412), day=DAY + timedelta(days=3)),
+            api((1, "team/a", 501), (2, "org/b", 400)),
+            api((3, "team/a", 602), (1, "team/renamed", 520), (2, "org/b", 398), day=next_day),
+            api((2, "org/b", 412), day=DAY + timedelta(days=3)),
         ]
-        code, first, _ = self.call("github-search", "--pages", "2")
+        code, first, _ = self.call("github-search")
         self.assertEqual(code, 0)
-        self.assertIn("已核对末页合计", first)
-        self.assertIn("501 |  | 1", first)
+        self.assertIn("来源：搜索接口。已取全，收录候选 2 / 2。", first)
+        self.assertIn("第一份快照", first)
+        self.assertIn("| 501 |  |", first)
         self.assertEqual(self.call("github-search")[1], first)
         clock.now.return_value += timedelta(days=1)
         code, second, _ = self.call("github-search")
         self.assertEqual(code, 0)
-        self.assertIn("602 |  | 1", second)
-        self.assertIn("520 | +19 | 1", second)
-        self.assertIn("398 | -2 | 1", second)
+        # A reused name with a new ID is a first sighting. The renamed one keeps its history.
+        self.assertIn("今天第一次出现（1 个）", second)
+        self.assertIn("| 602 |  |", second)
+        self.assertIn("| 520 | +19 |", second)
+        self.assertNotIn("398", second)
+        self.assertIn("| 398 | -2 |", self.call("github-search", "--all")[1])
         clock.now.return_value += timedelta(days=2)
-        self.assertIn("412 |  | 1", self.call("github-search")[1])
+        later = self.call("github-search")[1]
+        self.assertIn("不是前一天", later)
+        self.assertIn("今天第一次出现（0 个）", later)
+        self.assertIn("| 412 |  |", self.call("github-search", "--all")[1])
         self.assertEqual(self.call("github-search", "--on", str(DAY))[1], first)
         self.assertEqual(self.call("github-search", "--on", str(next_day))[1], second)
-        self.assertEqual(self.client.get.call_count, 4)
+        self.assertEqual(self.client.get.call_count, 3)
         self.assertNotIn("team/renamed", self.call("report")[1])
         self.assertEqual(self.call("report", "--save")[0], 2)
 
@@ -528,16 +538,17 @@ class TestCLI(TestCase):
 
         self.enterContext(patch("my_ai_news.catalog.load", side_effect=ValueError("官网清单不可用")))
         clock.now.return_value = datetime.combine(DAY, datetime.min.time(), timezone.utc)
-        self.client.get.return_value = search((1, "team/a", 501), pages=3, total=3)
+        # The API is refused, so the first page of the public search is read instead.
+        self.client.get.side_effect = [Restricted("HTTP 403"), search((1, "team/a", 501), pages=3, total=3)]
         self.assertEqual(self.call("github-search", "--pages", "0")[0], 2)
         self.assertEqual(self.call("github-search", "--on", str(DAY), "--pages", "2")[0], 2)
         self.assertFalse(list(Path(self.directory).iterdir()))
-        code, report, _ = self.call("github-search")
+        code, report, _ = self.call("github-search", "--pages", "1")
         self.assertEqual(code, 0)
-        self.assertIn("只读了部分结果", report)
+        self.assertIn("来源：网页搜索。只读了部分结果", report)
         self.assertIn("候选 1 / 3", report)
         self.assertEqual(self.call("github-search", "--pages", "2")[1], report)
-        self.assertEqual(self.client.get.call_count, 1)
+        self.assertEqual(self.client.get.call_count, 2)
 
     def test_status_does_not_initialize_an_empty_or_mistyped_directory(self):
         path = Path(self.directory) / "unknown"

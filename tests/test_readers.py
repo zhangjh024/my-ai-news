@@ -3,7 +3,7 @@ from unittest import TestCase
 
 from my_ai_news.catalog import Source
 from my_ai_news.http import CollectionError
-from my_ai_news.items import canonical, select
+from my_ai_news.items import canonical, exclusion_reason, select
 from my_ai_news.readers import deepmind_cards, google_article_matches, read_page, spacexsi_article_matches
 
 SOURCE = Source("demo", "Lab", "News", "https://example.org/news/",
@@ -206,9 +206,42 @@ class TestPublicLists(TestCase):
         with self.assertRaises(CollectionError):
             read_page(source, data.replace(b'id="may-1-2026"', b''))
 
+    def test_full_lead_is_kept_beside_the_excerpt(self):
+        def item(text):
+            body = f"""<rss><channel><item><title>T</title><link>/t</link>
+                <description><![CDATA[<p>{text}</p>]]></description></item></channel></rss>"""
+            return read_page(SOURCE, body.encode()).items[0]
+
+        short, long, article = item("Short."), item("a" * 300 + " ending"), item("b" * 5000)
+        self.assertEqual((short.summary, short.full_lead), ("Short.", ""))
+        self.assertEqual((long.summary, long.full_lead), ("a" * 280 + "…", "a" * 300 + " ending"))
+        self.assertEqual(article.full_lead, "b" * 2000 + "…")
+        # Old entries have no full lead. Only the excerpt can count as a revision.
+        self.assertEqual(long.fingerprint, replace(long, full_lead="").fingerprint)
+        # A reply must not look like a changed announcement.
+        first, later = (item("c" * 300 + f"</p><p><small>{n}</small></p><p><a href='/t'>Read full topic</a>")
+                        for n in ("1 post - 1 participant", "23 posts - 20 participants"))
+        self.assertEqual({first.full_lead, later.full_lead}, {"c" * 300})
+
+    def test_keywords_only_add_to_an_included_tag(self):
+        source = replace(SOURCE, include=("Gemini",), include_words=("MCP", "agents"))
+
+        def kept(title, tag="Sheets", body=""):
+            data = f"""<rss><channel><item><title>{title}</title><link>/t</link><category>{tag}</category>
+                <description>{body}</description></item></channel></rss>"""
+            return not exclusion_reason(source, read_page(source, data.encode()).items[0])
+
+        self.assertTrue(kept("Plain", tag="Gemini"))
+        self.assertTrue(kept("新增MCP支持"))
+        self.assertTrue(kept("Plain", body="Now with Agents."))
+        self.assertFalse(kept("Reagents and mcpx"))
+        # Availability notes at the end of a long post do not make it relevant.
+        self.assertFalse(kept("Plain", body="x" * 300 + " agents"))
+
     def test_inline_word_break_does_not_split_version(self):
-        from my_ai_news.readers import snippet
-        self.assertEqual(snippet("<p>demo-<b>1.<wbr>2</b></p><p>Test</p>"), "demo-1.2 Test")
+        from my_ai_news.readers import _lead_fields
+        self.assertEqual(_lead_fields("<p>demo-<b>1.<wbr>2</b></p><p>Test</p>"),
+                         dict(summary="demo-1.2 Test", full_lead=""))
 
     def test_html_rules_and_month_precision(self):
         from my_ai_news.catalog import Selectors

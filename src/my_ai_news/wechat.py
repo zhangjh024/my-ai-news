@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 import re
+from typing import NamedTuple
 from urllib.parse import parse_qs, quote, urlsplit
 
 from lxml import etree
@@ -12,11 +13,18 @@ from lxml import etree
 from .catalog import ROOT
 from .http import Client, CollectionError
 from .items import clean
+from .readers import paragraphs
 from .report import _safe
 
 LIST = ROOT / "docs/sources/wechat/wechat.md"
+TIERS = ("一级", "二级", "按篇过滤")
+# Accounts that are mostly off-topic wait until articles can be judged one by one.
+DEFAULT_TIERS = ("一级", "二级")
 _FEED = re.compile(r"https://wechat2rss\.(?:bestblogs\.dev|xlab\.app)/feed/[a-f0-9]{40}\.xml")
 _BEIJING = timezone(timedelta(hours=8))
+_CONTENT = "{http://purl.org/rss/1.0/modules/content/}encoded"
+# Both services end every copied article with their own link back to WeChat.
+_TRAILER = "跳转微信打开"
 
 
 def subscription(name: str, catalog: str) -> str:
@@ -39,11 +47,38 @@ def subscriptions(names) -> dict[str, str]:
     return selected
 
 
+def default_subscriptions() -> dict[str, str]:
+    """Accounts the list marks for regular collection, in list order."""
+    selected, names, problems = {}, {}, []
+    for number, line in enumerate(LIST.read_text(encoding="utf-8").splitlines(), 1):
+        row = [cell.strip() for cell in line.split("|")]
+        if not line.startswith("|") or len(row) < 4 or not row[2].startswith("http"):
+            continue
+        name, url, tier = row[1:4]
+        if (not name or not _FEED.fullmatch(url) or tier not in TIERS
+                or names.setdefault(name, url) != url):
+            problems.append(f"第 {number} 行")
+        elif tier in DEFAULT_TIERS:
+            selected.setdefault(url, name)
+    if problems:
+        raise CollectionError("公众号清单这几行的名称、订阅地址或分级有误，请核对：" + "、".join(problems))
+    if not selected:
+        raise CollectionError("公众号清单里没有分级为一级或二级的号")
+    return selected
+
+
+class Post(NamedTuple):
+    title: str
+    url: str
+    description: str
+    body: str  # as copied by the feed service, not checked against WeChat
+
+
 @dataclass(frozen=True)
 class Index:
     heading: str
     account: str
-    batches: dict[str, dict[int, tuple[str, str, str]]]
+    batches: dict[str, dict[int, Post]]
     times: dict[str, datetime]
     tail: str = ""  # push of the last listed article
 
@@ -73,6 +108,13 @@ def _article(url: str) -> tuple[str, str, int]:
     return params["__biz"][0], params["mid"][0], int(params["idx"][0])
 
 
+def _body(entry) -> str:
+    lines = paragraphs(entry.findtext(_CONTENT) or "").split("\n")
+    if lines[-1] == _TRAILER:
+        lines.pop()
+    return "\n".join(lines)
+
+
 def parse_index(data: bytes) -> Index:
     parser = etree.XMLParser(resolve_entities=False, load_dtd=False, no_network=True)
     try:
@@ -87,7 +129,7 @@ def parse_index(data: bytes) -> Index:
         raise CollectionError("公开订阅缺少名称或文章")
 
     account = tail = ""
-    batches: dict[str, dict[int, tuple[str, str, str]]] = {}
+    batches: dict[str, dict[int, Post]] = {}
     times: dict[str, datetime] = {}
     for entry in entries:
         url = clean(entry.findtext("link"))
@@ -107,7 +149,7 @@ def parse_index(data: bytes) -> Index:
         if idx in batch or times.setdefault(mid, published) != published:
             raise CollectionError("同一推送中序号重复或时间不一致")
         description = clean(entry.findtext("description"))
-        batch[idx] = title, url, description
+        batch[idx] = Post(title, url, description, _body(entry))
         tail = mid
     return Index(heading, account, batches, times, tail)
 
@@ -116,8 +158,8 @@ def inspect(name: str, data: bytes) -> str:
     index = parse_index(data)
     heading, batches, times = index.heading, index.batches, index.times
     entries = [post for batch in batches.values() for post in batch.values()]
-    titles = Counter(title for title, _, _ in entries)
-    pairs = Counter((title, desc) for title, _, desc in entries if desc and desc != title)
+    titles = Counter(post.title for post in entries)
+    pairs = Counter((p.title, p.description) for p in entries if p.description and p.description != p.title)
 
     lines = [f"# 公众号公开订阅 · {_safe(heading)}", "",
              f"清单名称为「{_safe(name)}」。订阅列出 {len(batches)} 批，共 {len(entries)} 篇。",
@@ -133,14 +175,14 @@ def inspect(name: str, data: bytes) -> str:
         elif cut:
             kept = "、".join(map(str, sorted(articles)))
             lines.extend([f"**订阅里最早的一批，只剩第 {kept} 篇，前面的已超出订阅保留的篇数。**", ""])
-        for idx, (title, url, description) in sorted(articles.items()):
-            link = quote(url, safe=":/#?&=%+,;@~-._")
+        for idx, post in sorted(articles.items()):
+            link = quote(post.url, safe=":/#?&=%+,;@~-._")
             note = ""
-            if pairs[title, description] > 1:
-                note = f" · {pairs[title, description]} 篇的标题和订阅说明相同"
-            elif titles[title] > 1:
-                note = f" · {titles[title]} 篇同标题"
-            lines.append(f"- 第 {idx} 篇 · [{_safe(title)}]({link}){note}")
+            if pairs[post.title, post.description] > 1:
+                note = f" · {pairs[post.title, post.description]} 篇的标题和订阅说明相同"
+            elif titles[post.title] > 1:
+                note = f" · {titles[post.title]} 篇同标题"
+            lines.append(f"- 第 {idx} 篇 · [{_safe(post.title)}]({link}){note}")
     return "\n".join(lines) + "\n"
 
 

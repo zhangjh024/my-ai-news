@@ -27,6 +27,15 @@ class GatherTest(TestCase):
             code = main()
         return code, out.getvalue(), err.getvalue()
 
+    def test_default_collection_skips_boards_but_keeps_github_and_papers(self):
+        self.catalog.return_value = []
+        with patch("my_ai_news.wechat.default_subscriptions", return_value={}), \
+                patch("my_ai_news.reddit.subreddits", return_value=["example"]), \
+                patch("my_ai_news.gather.collect_feed", return_value=True) as collect:
+            self.assertEqual(self.call()[0], 0)
+        self.assertEqual({call.args[1] for call in collect.call_args_list},
+                         {"trending", "github-search", "hn", "reddit/example", "v2ex", "papers", "hf-blog"})
+
     def test_collect_together_one_failure_does_not_skip_next_source_or_publish(self):
         self.client.get.side_effect = [feed("new"), CollectionError("未连通"), page(paper())]
         code, out, err = self.call("--channel", "official", "--channel", "papers")
@@ -82,14 +91,14 @@ class GatherTest(TestCase):
     def test_one_call_collects_across_five_channels_and_reuses_snapshots(self):
         from datetime import datetime, timezone
         from test_discussions import DAY, result, story
-        from test_github_search import search
+        from test_github_search import api
         from test_trending import with_id
         from test_wechat import entry, xml, SOURCE as CATALOG
 
         now = datetime.now(timezone.utc)
         site = feed("News")
         repo = with_id("Org/Project", 12)
-        hits = search((13, "Org/Tool", 120), day=now.date())
+        hits = api((13, "Org/Tool", 120), day=now.date())
         message = xml(entry(7, 1))
         thread = result(dict(story(7, "https://example.org/News"), title="AI"))
         board = page(paper())
@@ -113,14 +122,12 @@ class GatherTest(TestCase):
 
     def test_github_same_repository_two_observations_and_no_fake_publish_date(self):
         from datetime import datetime, timezone
-        from test_github_search import search
+        from test_github_search import api
         from test_trending import with_id
 
         now = datetime.now(timezone.utc)
         home = with_id("Org/Tool", 14).replace(b"</h2>", b"</h2><p>AI tool</p>")
-        hits = search((14, "Org/Tool", 121), (21, "Other/App", 102), day=now.date(), pages=2, total=4)
-        hits = hits.replace(b'<a href="/Org/Tool">Org/Tool</a>',
-                            b'<h3><a href="/Org/Tool">Org/Tool</a></h3><div class="Content__demo">For AI</div>')
+        hits = api((14, "Org/Tool", 121, "For AI"), (21, "Other/App", 102), day=now.date(), total=4)
         self.client.get.side_effect = [home, hits]
         args = ("--channel", "github")
         self.assertIn("搜索 2 / 4", self.call(*args)[1])
@@ -133,6 +140,8 @@ class GatherTest(TestCase):
             self.assertEqual(rows["github-search"]["summary"], "For AI")
             self.assertEqual(rows["trending"]["metrics"]["today"], 35)
             self.assertIsNone(rows["github-search"]["metrics"]["growth"])
+            self.assertTrue(rows["github-search"]["metrics"]["fresh"])
+            self.assertNotIn("batch", rows["github-search"]["metrics"])
             self.assertTrue(all(not r["published"] for r in rows.values()))
             self.assertEqual(json.loads(db.execute(
                 "SELECT item FROM channel_entries WHERE uid='id:21'").fetchone()[0])["summary"], "")
@@ -182,6 +191,46 @@ class GatherTest(TestCase):
             self.assertEqual(json.loads(rows[0]["item"])["published"], "2026-01-03T03:30:00+08:00")
             self.assertTrue(json.loads(rows[2]["item"])["metrics"]["window_edge"])
             self.assertNotIn("window_edge", json.loads(rows[0]["item"])["metrics"])
+
+    def test_wechat_defaults_to_listed_tiers_and_keeps_full_text(self):
+        from test_wechat import entry, feed_url, xml
+
+        catalog = "".join(f"| {name} | {feed_url(name.lower())} | {tier} | | |\n"
+                          for name, tier in (("A", "一级"), ("B", "按篇过滤"), ("C", "二级")))
+        text = "<p>正文第一段</p><p>跳转微信打开</p>"
+        first = xml(entry(5, 1, body=text), entry(5, 2))
+        self.client.get.side_effect = [first, xml(entry(6, 1, account="c", body=text)), first,
+                                       xml(entry(5, 1, body=text.replace("</p>", "</p><p>补充</p>", 1)), entry(5, 2)),
+                                       xml(entry(7, 1, account="b"))]
+
+        def bodies():
+            with read_database(self.directory) as db:
+                return {(r["feed"], r["uid"]): (r["body"], r["run"])
+                        for r in db.execute("SELECT * FROM channel_bodies")}
+
+        with patch("my_ai_news.wechat.LIST") as sources:
+            sources.read_text.return_value = catalog
+            code, out, err = self.call("--channel", "wechat")
+            self.assertEqual((code, err), (0, ""))
+            self.assertEqual([c.args[0] for c in self.client.get.call_args_list], [feed_url("a"), feed_url("c")])
+            self.assertNotIn("wechat/B", out)
+            self.assertIn("正文取自订阅", out)
+            self.assertEqual(out.count("1 篇订阅里没有正文"), 1)
+            saved = bodies()
+            self.assertEqual(saved.keys(), {("wechat/A", "abc:5:1"), ("wechat/C", "c:6:1")})
+            self.assertEqual(saved["wechat/A", "abc:5:1"][0], "正文第一段")
+            with read_database(self.directory) as db:
+                self.assertNotIn("正文第一段", "".join(r[0] for r in db.execute("SELECT item FROM channel_entries")))
+            # The same text keeps the run that first saw it. A revised text replaces it.
+            self.call("--channel", "wechat", "--account", "A")
+            self.assertEqual(bodies(), saved)
+            self.call("--channel", "wechat", "--account", "A")
+            body, run = bodies()["wechat/A", "abc:5:1"]
+            self.assertEqual(body, "正文第一段\n补充")
+            self.assertGreater(run, saved["wechat/A", "abc:5:1"][1])
+            # Named explicitly, an account that waits for per-article judging can still be checked.
+            self.assertEqual(self.call("--channel", "wechat", "--account", "B")[0], 0)
+        self.assertEqual(self.client.get.call_args_list[-1].args[0], feed_url("b"))
 
     def test_wechat_hole_is_a_gap_but_the_feed_limit_is_not(self):
         from datetime import date

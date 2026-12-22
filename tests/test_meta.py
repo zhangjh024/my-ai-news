@@ -215,6 +215,43 @@ class TestMeta(TestCase):
             with self.subTest(bad=bad), self.assertRaises(CollectionError):
                 read_page(source, cards(bad, [article]))
 
+    def test_blog_reads_the_pinned_post_and_the_list_that_refers_to_it(self):
+        source = Source("b", "Lab", "Blog", "https://example.org/", rule="meta-blog")
+
+        def post(name, day, **more):
+            return {"collection": "blog", "cms_id": name, "title": name.title(), "categories": [],
+                    "portal_href": f"/resources/blog/{name}", "creation_time": day * 86400, **more}
+
+        def element(**props):
+            return ["$", "div", None, props]
+
+        def page(listed, pinned=post("pinned", 3)):
+            rows = {"1f": [element(children=[None, element(posts=[pinned])])],
+                    "a0": element(posts=listed), "b1": element(posts=["unrelated"])}
+            data = "".join(f"{row}:{json.dumps(value)}\n" for row, value in rows.items())
+            return (visible + "<script>self.__next_f.push(" + json.dumps([1, data]) + ")</script>").encode()
+
+        visible = ('<main><a href="/resources/blog/pinned">Read more</a>'
+                   '<a data-post-card-slot href="/resources/blog/pinned"><span>Pinned</span></a>'
+                   '<a data-post-card-slot href="/resources/blog/older"><span>Older</span></a></main>')
+        reference = "$1f:0:props:children:1:props:posts:0"
+        older, unlinked = post("older", 1), post("gone", 1, portal_href="")
+        for listed in ([reference, older, unlinked], [post("pinned", 3), older, unlinked], [older, unlinked]):
+            with self.subTest(listed=listed):
+                result = read_page(source, page(listed))
+                self.assertEqual([(i.title, i.published) for i in result.items],
+                                 [("Pinned", "1970-01-04"), ("Older", "1970-01-02")])
+                self.assertIn("另有 1 条", result.note)
+        # A visible card missing from every list still stops the source.
+        with self.assertRaisesRegex(CollectionError, "页面卡片与文章列表链接不一致"):
+            read_page(source, page([reference, unlinked]))
+        for broken in (reference[:-1] + "1", reference.replace("1f", "2f"), "$1f:0:key", "$1f", "pinned"):
+            with self.subTest(broken=broken), self.assertRaisesRegex(CollectionError, "无法核对的文章引用"):
+                read_page(source, page([broken, older]))
+        moved = read_page(source, page([post("pinned", 3, portal_href="/resources/blog/moved"), older]))
+        with self.assertRaisesRegex(CollectionError, "多个原文地址"):
+            select(source, moved.items)
+
     def test_pins_and_topics_can_be_reused_in_expanded_listing(self):
         source = Source("a", "Lab", "News", "https://example.org/", rule="meta-research")
         first = {"id": "one", "title": "Pinned", "cardHref": "/one", "publishedAt": "2026-01-01",

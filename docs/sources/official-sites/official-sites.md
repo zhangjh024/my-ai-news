@@ -4,7 +4,7 @@
 
 | 名称 | 地址 | 获取方式 | 备注 |
 |---|---|---|---|
-| 新闻总页（主发布渠道） | https://openai.com/news/ | 直接请求；RSS：https://openai.com/news/rss.xml | 只收带分类标签的条目，并去掉 Startup 标签。没有标签的条目基本是客户案例 |
+| 新闻总页（主发布渠道） | https://openai.com/news/ | 直接请求；RSS：https://openai.com/news/rss.xml | 全部收，不按分类筛。没有标签或带 Startup 标签的多是客户案例，由 AI 初筛判断 |
 | 安全与对齐 | https://openai.com/safety-alignment/ | 直接请求 | 有只在这里发的对齐研究 |
 | 部署安全中心 | https://deploymentsafety.openai.com/ | 直接请求；RSS：https://deploymentsafety.openai.com/rss.xml | 各模型的 System Card |
 | 开发者社区公告 | https://community.openai.com/c/announcements/6 | 直接请求；RSS：https://community.openai.com/c/announcements/6.rss | |
@@ -40,9 +40,9 @@
 | Google Research Conferences & Events | https://research.google/conferences-and-events/ | 直接请求 | 会议和活动 |
 | Google for Developers Blog | https://developers.googleblog.com/ | 直接请求；RSS：https://developers.googleblog.com/rss/ | |
 | Gemma releases | https://gemma.ai/models/releases/ | 直接请求 | 旧地址 ai.google.dev/gemma/docs/releases |
-| Google Cloud Blog · AI & Machine Learning | https://cloud.google.com/blog/products/ai-machine-learning | 直接请求；RSS：https://cloudblog.withgoogle.com/products/ai-machine-learning/rss/ | 去掉 Customers、Developers & Practitioners 等标签的客户案例和教程 |
+| Google Cloud Blog · AI & Machine Learning | https://cloud.google.com/blog/products/ai-machine-learning | 直接请求；RSS：https://cloudblog.withgoogle.com/products/ai-machine-learning/rss/ | 全部收，不按分类筛。客户案例和教程由 AI 初筛判断 |
 | Google Antigravity Blog | https://antigravity.google/blog | 直接请求；RSS：https://antigravity.google/blog/rss.xml | |
-| Google Workspace Updates | https://workspaceupdates.googleblog.com/ | 直接请求；RSS：https://feeds.feedburner.com/GoogleAppsUpdates | 只收带 Gemini、Gemini App、Gemini Notebook 标签的条目 |
+| Google Workspace Updates | https://workspaceupdates.googleblog.com/ | 直接请求；RSS：https://feeds.feedburner.com/GoogleAppsUpdates | 收带 Gemini、Gemini App、Gemini Notebook 标签的条目，以及标题或摘录提到 MCP、agent、Gemini 的条目 |
 
 ## DeepSeek
 

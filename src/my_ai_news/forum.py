@@ -1,4 +1,4 @@
-"""Check public Google AI forum topics against their original posting dates."""
+"""Public topics of the Google AI and Grok developer forums, dated by their original posts."""
 
 from datetime import timezone
 from email.utils import parsedate_to_datetime
@@ -15,10 +15,22 @@ from .readers import text
 
 ORIGIN = FORUMS["google"][0]
 LATEST = ORIGIN + "/latest"
+GROK = FORUMS["grok"][0]
+# Category feeds kept on the Grok forum, with the parent name the forum shows.
+# Support, Ideas, Account & Billing and Meta are left out: mostly personal bug
+# reports, feature wishes and account issues.
+GROK_CATEGORIES = {
+    "announcements/11": "Announcements",
+    "general/4": "Discussions",
+    "guides/20": "Guides",
+    "showcase/9": "Showcase",
+}
+_GROK_SKIP = {"Extension Verification"}  # publishers asking to verify an extension, not projects
+_FOOTER = re.compile(r"<small>([1-9][0-9]*) posts? - ([1-9][0-9]*) participants?</small>")
 
 
-def _number(url):
-    match = re.fullmatch(re.escape(ORIGIN) + r"/t/[a-zA-Z0-9_%~-]+/([1-9][0-9]*)", url)
+def _number(url, origin=ORIGIN):
+    match = re.fullmatch(re.escape(origin) + r"/t/[a-zA-Z0-9_%~-]+/([1-9][0-9]*)", url)
     if not match:
         raise CollectionError("论坛主题地址或编号异常")
     return int(match[1])
@@ -87,3 +99,52 @@ def latest(client):
         return topics, len(cards), len(seen)
     except (ValueError, TypeError, OverflowError, etree.LxmlError) as exc:
         raise CollectionError("没能核实论坛主题列表、订阅结构或时间") from exc
+
+
+def _grok_category(client, path, parent, parser):
+    page = f"{GROK}/c/{path}"
+    root = etree.fromstring(client.get(page + ".rss", follow=False), parser)
+    if (root.getroottree().docinfo.doctype or root.tag != "rss" or len(root.findall("channel")) != 1
+            or root.findtext("channel/link") != page):
+        raise CollectionError("论坛栏目订阅不属于预期的栏目")
+    topics, seen, previous = [], 0, None
+    for node in root.findall("channel/item"):
+        url, title = clean(node.findtext("link")), clean(node.findtext("title"))
+        tid = _number(url, GROK)
+        category = clean(node.findtext("category"))
+        source, = node.findall("source")
+        stamp = parsedate_to_datetime(clean(node.findtext("pubDate")))
+        description = node.findtext("description") or ""
+        footer = _FOOTER.findall(description)
+        if (not stamp.tzinfo or not title or not category or len(footer) != 1
+                or node.findtext("guid") != f"{urlsplit(GROK).hostname}-topic-{tid}"
+                or source.get("url") != url + ".rss" or clean(source.text) != title):
+            raise CollectionError("论坛订阅的编号、原帖、标题、帖数或时间无法核实")
+        if previous and stamp > previous:
+            raise CollectionError("栏目订阅没有按发帖时间倒序")
+        previous, seen = stamp, seen + 1
+        if category in _GROK_SKIP or is_changelog(title, url, (category,)):
+            continue
+        name = parent if category == parent else f"{parent} / {category}"
+        topics.append(Topic(tid, title, url, stamp.astimezone(timezone.utc), int(footer[0][0]) - 1, name,
+                            _references(description)))
+    return topics, seen
+
+
+def grok(client):
+    """New topics in the categories worth reading. Each category feed lists its newest topics."""
+    parser = etree.XMLParser(resolve_entities=False, load_dtd=False, no_network=True)
+    try:
+        topics, counts = {}, {}
+        for path, parent in GROK_CATEGORIES.items():
+            found, seen = _grok_category(client, path, parent, parser)
+            for topic in found:
+                if topic.id in topics:
+                    raise CollectionError("同一主题出现在两个栏目")
+                topics[topic.id] = topic
+            counts[parent] = (seen, len(found))
+        if not topics:
+            raise CollectionError("四个栏目订阅里没有可核实的主题")
+        return list(topics.values()), counts
+    except (ValueError, TypeError, OverflowError, etree.LxmlError) as exc:
+        raise CollectionError("没能核实 Grok 论坛的栏目订阅、结构或时间") from exc

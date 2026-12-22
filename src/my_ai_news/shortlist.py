@@ -10,11 +10,11 @@ from .priority import LEVELS, assess
 
 
 def _basis(ref):
-    if ref.feed == "papers":
+    if ref.feed in ("papers", "producthunt"):
         return "上榜"
-    if ref.channel in ("github", "skills", "terminal-bench", "models"):
+    if ref.channel in ("github", "skills", "terminal-bench", "arena", "models"):
         return "观察"
-    if ref.channel in ("hn", "v2ex", "jike", "forum"):
+    if ref.channel in ("hn", "v2ex", "reddit", "linuxdo", "jike", "forum", "x"):
         return "发帖"
     return "发表" if _utc_day(ref.item.published) else "首次发现"
 
@@ -53,11 +53,11 @@ def _rank(choice):
     """Compare votes or replies only among peers, after relevance and date."""
     ref = choice.event.primary
     metrics = ref.item.metrics
-    measure = {"hn": "points", "v2ex": "comments", "jike": "comments", "forum": "comments",
+    measure = {"hn": "points", "reddit": "points", "linuxdo": "likes", "producthunt": "votes", "v2ex": "comments", "jike": "comments", "forum": "comments",
                "papers": "votes"}.get(ref.channel)
     rank = -metrics[measure] if measure else metrics.get("rank", 0)
     background = choice.level == "review" and (
-        _basis(ref) == "首次发现" or ref.channel in ("skills", "terminal-bench", "models"))
+        _basis(ref) == "首次发现" or ref.channel in ("skills", "terminal-bench", "arena", "models"))
     return (tuple(LEVELS).index(choice.level), -len({s.channel for s in choice.event.sources}),
             background, -date.fromisoformat(ref.day).toordinal(), ref.feed, rank, choice.event.key)
 
@@ -198,11 +198,8 @@ def render(result, *, as_json=False):
             lines.append(f"  {source['label']}{title}  {source['url']}")
             if source["description"]:
                 lines.append(f"    仓库简介  {source['description']}")
-            if source["via"] and source["via"] != source["url"] and source["channel"] == "hn":
+            if source["via"] and source["via"] != source["url"] and source["channel"] in ("hn", "reddit"):
                 lines.append(f"    讨论帖  {source['via']}")
-            if source["channel"] == "weekly":
-                metrics = source["metrics"]
-                lines.append(f"    第 {metrics['issue']} 期工具栏第 {metrics['position']} 项  {source['via']}")
             if proof := source["metrics"].get("repo_check"):
                 lines.append(f"    仓库 README 所列论文  {proof['href']}")
     # Titles and URLs are untrusted terminal input.

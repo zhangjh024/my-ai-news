@@ -69,7 +69,7 @@ def run_collection(entries, args, parser):
         connection = read_database if args.on else database
         with connection(directory) as db:
             day = args.on or capture(db, Client(), args.pages)
-            body = render_search(db, day)
+            body = render_search(db, day, everything=args.all)
         print(body, end="")
         return 0
     if args.command == "trending":
@@ -232,23 +232,61 @@ def main() -> int:
     search = commands.add_parser("github-search", help="独立试查近期新建、超过 100 星的公开仓库")
     search.add_argument("--data-dir", type=Path, help="本地状态目录")
     search_mode = search.add_mutually_exclusive_group()
-    search_mode.add_argument("--pages", type=int, default=1, help="首次保存的页数上限，默认只查首页")
+    search_mode.add_argument("--pages", type=int, default=2,
+                             help="搜索接口用不了、改读网页时的页数上限，默认 2 页")
     search_mode.add_argument("--on", type=date.fromisoformat, metavar="YYYY-MM-DD",
                              help="只读查看指定 UTC 观察日的已有搜索快照")
+    search.add_argument("--all", action="store_true", help="列出全部仓库，默认只列今天第一次出现的和涨得快的")
+    x_task = commands.add_parser("x-task", help="从 X 清单生成独立的只读任务，不联网")
+    x_task.add_argument("--handle", action="append", required=True, help="清单中的 X 账号，可重复")
+    x_task.add_argument("--date", type=date.fromisoformat, help="已结束的 UTC 发帖日，默认昨天")
+    x_task.add_argument("--output", type=Path, required=True, help="新建的任务目录")
+    probe = commands.add_parser("x-build-probe", help="单独实测 Grok Build Auto 和 XSearch，不写库")
+    probe.add_argument("--task", type=Path, required=True, help="x-task 创建的目录")
+    probe.add_argument("--timeout", type=int, default=180, help="等待秒数，默认 180")
+    discover = commands.add_parser("x-discover", allow_abbrev=False,
+                                   help="用 Grok Bot 和 Build 独立搜索近 48 小时英文 X 帖，合并去重，不写库")
+    action = discover.add_mutually_exclusive_group(required=True)
+    action.add_argument("--check", action="store_true", help="离线检查 Webhook、已核对的例程版本和 Build 路径")
+    action.add_argument("--preview", action="store_true", help="仅显示两个入口共用的搜索提示词")
+    action.add_argument("--record-bot-rule", type=Path, metavar="FILE", help="离线核对从 Bot 读回的例程并登记版本")
+    action.add_argument("--once", metavar="NAME", help="新任务，Bot 和 Build 各提交一次，消耗 Grok 额度")
+    action.add_argument("--verify", metavar="NAME", help="离线核对已有任务并合并结果，不重发")
+    discover.add_argument("--timeout", type=int, metavar="秒", help="两端共用的超时秒数，提交默认 1500 且需大于 0，复核默认 0")
     gather = commands.add_parser("gather", help="统一采集多个渠道，分开保存原始出处，不出报")
-    channels = ("official", "github", "wechat", "hn", "v2ex", "papers", "hf-blog", "skills")
-    available = (*channels, "terminal-bench", "models", "jike", "news", "forum", "weekly")
+    channels = ("official", "github", "wechat", "hn", "v2ex", "reddit", "papers", "hf-blog")
+    available = (*channels, "skills", "terminal-bench", "models", "jike", "news", "forum", "x", "linuxdo",
+                 "producthunt", "arena")
     gather.add_argument("--channel", action="append", choices=available,
                         help="只采指定渠道，可重复，默认采 " + "、".join(channels))
     gather.add_argument("--source", action="append", help="限制官网采集到指定来源 ID，可重复")
-    gather.add_argument("--github-pages", type=int, choices=(1, 2), default=1,
-                        help="GitHub 新建仓库首次采样的页数上限，默认只查首页")
+    gather.add_argument("--github-pages", type=int, choices=(1, 2), default=2,
+                        help="GitHub 搜索接口用不了、改读网页时的页数上限，默认 2 页")
     gather.add_argument("--check-repo", metavar="OWNER/NAME",
                         help="在 github 渠道另核对一个已由社区主帖直接链接的公开项目首页")
-    gather.add_argument("--account", action="append", help="公众号清单中的完整名称，可重复，默认小样本")
+    gather.add_argument("--account", action="append", help="公众号清单中的完整名称，可重复，默认采清单里一级和二级的号")
+    gather.add_argument("--forum", action="append", choices=("google", "grok"),
+                        help="forum 渠道只采指定论坛，可重复，默认 Google AI 开发者论坛和 Grok 社区论坛")
     gather.add_argument("--circle", action="append", help="社区清单中的即刻圈子全名，可重复，默认 AI探索站")
+    x_mode = gather.add_mutually_exclusive_group()
+    x_mode.add_argument("--x-build", action="store_true", help="通过已登录的 Grok Build CLI 在 Auto 模式收集 X")
+    x_mode.add_argument("--x-bot", action="store_true", help="通过 macOS 的 Grok Bot 专用对话收集 X")
+    gather.add_argument("--x-handle", action="append", help="要查的 X 清单账号，可重复")
+    gather.add_argument("--x-date", type=date.fromisoformat, help="X 发帖日，默认上个完整 UTC 日")
+    gather.add_argument("--x-task", type=Path, help="已有任务目录，仅读回复，不重新提交")
+    gather.add_argument("--x-timeout", type=int, metavar="秒", help="最长等待时间，Grok 默认 180 秒，文件默认立即读取")
     gather.add_argument("--hn-date", type=date.fromisoformat, metavar="YYYY-MM-DD",
                         help="仅查该 UTC 发帖日的 Hacker News，默认查最近两个完整 UTC 日")
+    gather.add_argument("--linuxdo-file", type=Path, metavar="FILE",
+                        help="agent 在浏览器里读 Linux.do 当天热门后写出的 JSON 文件，只做校验和入库")
+    gather.add_argument("--producthunt-file", type=Path, metavar="FILE",
+                        help="agent 在浏览器里读 Product Hunt 某天全部发布榜后写出的 JSON 文件")
+    gather.add_argument("--arena-file", type=Path, metavar="FILE",
+                        help="agent 在浏览器里读 Arena 各子榜后写出的 JSON 文件")
+    gather.add_argument("--subreddit", action="append", metavar="NAME",
+                        help="要采的 subreddit，不带 r/，可重复，默认采社区清单里列出的")
+    gather.add_argument("--reddit-date", type=date.fromisoformat, metavar="YYYY-MM-DD",
+                        help="Reddit 的 UTC 发帖日，默认回看前三个完整日")
     gather.add_argument("--papers-date", type=date.fromisoformat, metavar="YYYY-MM-DD",
                         help="只查这一个上榜日的每日论文，默认查首页显示的榜单")
     gather.add_argument("--check-paper-repo", metavar="ID",
@@ -294,10 +332,23 @@ def main() -> int:
                       help="按标注的发布日期回看本地记录，不登记出报")
     args = parser.parse_args()
     try:
+        if args.command == "x-task":
+            from .x_posts import create
+            task = create(args.output, args.handle, args.date)
+            print(task.prompt(), end="")
+            return 0
+        if args.command == "x-build-probe":
+            from .grok_build import probe as probe_build
+            probe_build(args.task, args.timeout)
+            return 0
+        if args.command == "x-discover":
+            from .x_discover import execute
+            return execute(args)
         if args.command == "gather":
             from .gather import gather as collect_channels
             sources = catalog.load() if not args.channel or "official" in args.channel else []
-            return collect_channels(args, sources, channels)
+            result = collect_channels(args, sources, channels)
+            return result
         if args.command == "shortlist":
             from .shortlist import render, select
             from .state import DEFAULT_DIR, read_database

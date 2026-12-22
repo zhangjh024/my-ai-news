@@ -8,6 +8,7 @@ import sqlite3
 
 from lxml import etree, html
 
+from . import raw_files
 from .http import Client, CollectionError
 from .readers import text
 
@@ -21,6 +22,8 @@ class Repository:
     today: int
     repo_id: int | None = None
     description: str = ""
+    language: str = ""
+    forks: int | None = None
 
 
 def public_readme(data, repo):
@@ -112,7 +115,18 @@ def parse_daily(data: bytes) -> list[Repository]:
             raise CollectionError("无法核对当天新增的 star 数")
         paragraphs = row.xpath("./p[not(.//script or .//style)]")
         description = text(paragraphs[0]) if len(paragraphs) == 1 else ""
-        repos.append(Repository(name, _count(text(total[0])), _count(change[1]), repo_id, description))
+        # Descriptive only. A missing or rounded value stays empty.
+        languages = row.xpath('.//span[@itemprop="programmingLanguage"]')
+        language = text(languages[0]) if len(languages) == 1 else ""
+        forks = None
+        fork_links = row.xpath(".//a[@href=$url]", url=href + "/forks")
+        if len(fork_links) == 1:
+            try:
+                forks = _count(text(fork_links[0]))
+            except CollectionError:
+                forks = None
+        repos.append(Repository(name, _count(text(total[0])), _count(change[1]), repo_id, description,
+                                language, forks))
     return repos
 
 
@@ -121,13 +135,19 @@ def capture(db: sqlite3.Connection, client: Client, now: datetime) -> date:
     observed = now.astimezone(timezone.utc)
     day = observed.date()
     if not db.execute("SELECT 1 FROM github_trending WHERE day=?", (day.isoformat(),)).fetchone():
-        repos = parse_daily(client.get(URL))
+        stamp = observed.isoformat(timespec="seconds")
+        data = client.get(URL)
+        root = raw_files.root_of(db, "github")
+        raw_files.Keep(root, day, "trending").save(data, stamp, url=URL)
+        repos = parse_daily(data)
         with db:
             db.executemany("""
-                INSERT INTO github_trending(day, observed, rank, repo, stars, today, repo_id, description)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """, [(day.isoformat(), observed.isoformat(timespec="seconds"), rank,
-                   r.name, r.stars, r.today, r.repo_id, r.description) for rank, r in enumerate(repos, 1)])
+                INSERT INTO github_trending(day, observed, rank, repo, stars, today, repo_id, description,
+                                            language, forks)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, [(day.isoformat(), stamp, rank, r.name, r.stars, r.today, r.repo_id, r.description,
+                   r.language, r.forks) for rank, r in enumerate(repos, 1)])
+        raw_files.prune(root, day)
     return day
 
 

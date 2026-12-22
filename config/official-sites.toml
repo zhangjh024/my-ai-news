@@ -3,13 +3,11 @@
 [[source]]
 id = "openai-news"
 rule = "feed"
-require_tags = true
-exclude = ["Startup"]
 company = "OpenAI"
 name = "新闻总页（主发布渠道）"
 url = "https://openai.com/news/"
 feed = "https://openai.com/news/rss.xml"
-notes = "只收带分类标签的条目，并去掉 Startup 标签。没有标签的条目基本是客户案例"
+notes = "全部收，不按分类筛。没有标签或带 Startup 标签的多是客户案例，由 AI 初筛判断"
 
 [[source]]
 id = "openai-safety"
@@ -299,12 +297,11 @@ summary = "following-sibling::*[1][self::ul]"
 [[source]]
 id = "google-cloud-ai"
 rule = "feed"
-exclude = ["Customers","Developers & Practitioners"]
 company = "Google"
 name = "Google Cloud Blog · AI & Machine Learning"
 url = "https://cloud.google.com/blog/products/ai-machine-learning"
 feed = "https://cloudblog.withgoogle.com/products/ai-machine-learning/rss/"
-notes = "去掉 Customers、Developers & Practitioners 等标签的客户案例和教程"
+notes = "全部收，不按分类筛。客户案例和教程由 AI 初筛判断"
 
 [[source]]
 id = "antigravity-blog"
@@ -319,11 +316,12 @@ id = "google-workspace"
 rule = "feed"
 prefer_https = true
 include = ["Gemini","Gemini App","Gemini Notebook"]
+include_words = ["MCP","agent","agents","agentic","Gemini"]
 company = "Google"
 name = "Google Workspace Updates"
 url = "https://workspaceupdates.googleblog.com/"
 feed = "https://feeds.feedburner.com/GoogleAppsUpdates"
-notes = "只收带 Gemini、Gemini App、Gemini Notebook 标签的条目"
+notes = "收带 Gemini、Gemini App、Gemini Notebook 标签的条目，以及标题或摘录提到 MCP、agent、Gemini 的条目"
 
 [[source]]
 id = "deepseek-news"

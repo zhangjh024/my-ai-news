@@ -20,6 +20,7 @@ class Snapshot:
     partial: bool = False
     partial_tag_keys: frozenset[str] = frozenset()
     discovery_only_keys: frozenset[str] = frozenset()
+    listed_before: frozenset[str] = frozenset()  # On the list at the last check, even if a rule dropped it.
 
 
 def _older_keys(items, previous) -> frozenset[str]:
@@ -89,6 +90,9 @@ def collect(source: Source, client: Client, previous: tuple[str, ...] = (),
             overlap.update({item.key for item in extra}.intersection(previous))
         # One pinned item alone is not evidence of overlap for a multi-item list.
         if not previous or len(overlap) >= min(2, len(previous)):
+            listed = frozenset()
+            if seen.intersection(previous):
+                listed = frozenset(previous) | _older_keys(items, previous)
             initial = frozenset()
             if number > 1 and not source.review_only:
                 initial = _older_keys(items, previous)
@@ -108,7 +112,7 @@ def collect(source: Source, client: Client, previous: tuple[str, ...] = (),
                 extra_prior = current[:12]
                 items.extend(extra)
             batch = select(source, items, "；".join(dict.fromkeys(notes)))
-            return Snapshot(batch, anchors + extra_prior, number, initial)
+            return Snapshot(batch, anchors + extra_prior, number, initial, listed_before=listed)
         if not page.next_url:
             if source.id in ("meta-engineering", "meta-news") and number == 1 and max_pages > 1:
                 return _meta_gap(source, client, previous, page.items, anchors, max_pages)

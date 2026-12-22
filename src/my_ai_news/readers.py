@@ -33,8 +33,58 @@ def _excerpt(value: str) -> str:
     return value[:280] + ("…" if len(value) > 280 else "")
 
 
-def snippet(value: str) -> str:
-    return _excerpt(_plain_text(value))
+# Discourse ends each topic with a live reply count, which is not part of the lead.
+_REPLIES = re.compile(r"\s*\d+ posts? - \d+ participants?\s*Read full topic\s*$")
+LEAD_LIMIT = 2000  # Some feeds carry entire articles.
+
+
+def _full_lead(value: str, summary: str) -> str:
+    """What the excerpt dropped. The excerpt itself must stay as is, or old entries look revised."""
+    value = _REPLIES.sub("", value)
+    if value == summary:
+        return ""
+    return value[:LEAD_LIMIT] + ("…" if len(value) > LEAD_LIMIT else "")
+
+
+def _lead_fields(value: str) -> dict:
+    value = _plain_text(value)
+    summary = _excerpt(value)
+    return dict(summary=summary, full_lead=_full_lead(value, summary))
+
+
+_BLOCKS = frozenset({"address", "article", "blockquote", "br", "dd", "div", "dl", "dt", "figcaption",
+                     "figure", "footer", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "li",
+                     "ol", "p", "pre", "section", "table", "td", "th", "tr", "ul"})
+
+
+def paragraphs(value: str) -> str:
+    """Readable text of an HTML fragment, one block per line, without scripts or styles."""
+    if not value or not value.strip():
+        return ""
+    try:
+        fragment = html.fragment_fromstring(value, create_parent=True)
+    except (etree.ParserError, ValueError):
+        return ""
+    return block_text(fragment)
+
+
+def block_text(fragment) -> str:
+    """Extract paragraphs from an already parsed element, discarding non-text content."""
+    for node in fragment.xpath(".//script | .//style"):
+        node.drop_tree()
+    chunks = []
+    for event, element in etree.iterwalk(fragment, events=("start", "end", "comment", "pi")):
+        block = element.tag in _BLOCKS
+        if event == "start":
+            chunks.append("\n" if block else "")
+            chunks.append(element.text or "")
+            continue
+        if block:
+            chunks.append("\n")
+        if element is not fragment:
+            chunks.append(element.tail or "")
+    lines = (clean(line) for line in "".join(chunks).split("\n"))
+    return "\n".join(line for line in lines if line)
 
 
 def feed_page(source: Source, data: bytes, *,
@@ -72,7 +122,7 @@ def feed_page(source: Source, data: bytes, *,
             uid = ""  # Normalize tracking parameters on permalink IDs.
         tags = tuple(filter(None, (clean(e.get("term") or e.text) for e in entry.findall("{*}category"))))
         published = date_text(field("pubDate") or field("published") or field("date"))
-        description = _plain_text(field("description") or field("summary"))
+        lead = description = _plain_text(field("description") or field("summary"))
         summary = _excerpt(description)
         short = body = ""
         if inspect_entry or source.track_details or not summary or summary in title:
@@ -85,9 +135,9 @@ def feed_page(source: Source, data: bytes, *,
             body = _plain_text(body)
             fuller = _excerpt(body)
             if (not summary or summary in title) and fuller and fuller not in title:
-                short, summary = summary, fuller
+                short, summary, lead = summary, fuller, body
         item = Item(title, url, published, summary, tags, uid, updated=date_text(field("updated")),
-                    short_summary=short)
+                    short_summary=short, full_lead=_full_lead(lead, summary))
         if caption and caption != summary:
             item = replace(item, legacy_caption_hash=replace(item, summary=caption).fingerprint)
         if source.track_details:
@@ -284,7 +334,7 @@ def _anthropic(source: Source, data: bytes) -> Page:
         teams = [team["title"] for team in (post.get("cardTeams") or [])]
         tags = post.get("newsCategories") or teams or post.get("topics") or []
         items.append(Item(clean(post["title"]), url, date_text(post.get("publishedOn")),
-                          snippet(post.get("summary")), tuple(tags), post["_id"]))
+                          tags=tuple(tags), uid=post["_id"], **_lead_fields(post.get("summary"))))
     # Navigation and featured cards can still contain links absent from the
     # listing. Check the article rows themselves, in both directions.
     visible = _article_rows(source, document)
@@ -323,7 +373,9 @@ def _article_rows(source: Source, document) -> list[Item]:
         card = Item(text(link[0]), urljoin(source.url, link[0].get("href")),
                     listing_date(text(dates[0])), text(summary[0]) if summary else "",
                     tags, row.get("data-listing-row"))
-        items.append(replace(card, summary=_excerpt(card.summary), content_hash=card.fingerprint))
+        summary = _excerpt(card.summary)
+        items.append(replace(card, summary=summary, full_lead=_full_lead(card.summary, summary),
+                             content_hash=card.fingerprint))
     return items
 
 
@@ -340,8 +392,9 @@ def _openai_library(source: Source, data: bytes) -> Page:
             continue
         visible, more = [], []
         for row in rows:
+            lead = clean(row.get("description"))
             item = Item(clean(row["title"]), urljoin(source.url, row["href"]),
-                        date_text(row["date"]), clean(row.get("description"))[:280])
+                        date_text(row["date"]), lead[:280], full_lead=_full_lead(lead, lead[:280]))
             tags = tuple(topics[tag] for tag in row["filters"]["topic"])
             # Adding a filter label does not change the article itself.
             target = visible if item.link in cards else more
@@ -366,8 +419,9 @@ def _signal_reports(source, document, items):
             month, sep, summary = clean(row["description"]).partition("|")
             if not sep:
                 raise CollectionError("Signals 报告缺少日期分隔符")
-            reports.append(Item(clean(row["title"]), urljoin(source.url, row["url"]),
-                                listing_date(month.strip()), summary.strip()[:280]))
+            summary = summary.strip()
+            reports.append(Item(clean(row["title"]), urljoin(source.url, row["url"]), listing_date(month.strip()),
+                                summary[:280], full_lead=_full_lead(summary, summary[:280])))
         if cards and cards <= {r.link for r in reports}:
             return tuple(r for r in reports if r.link not in seen)
     raise CollectionError("Signals 首屏与报告列表不一致")
@@ -401,7 +455,7 @@ def _meta_research(source: Source, data: bytes) -> Page:
             link = urljoin(source.url, post["cardHref"])
             tags = tuple(resolve(tag)["label"] for tag in post["topics"])
             items.append(Item(clean(post["title"]), link, date_text(post["publishedAt"]),
-                              snippet(post.get("description")), tags, post["id"]))
+                              tags=tags, uid=post["id"], **_lead_fields(post.get("description"))))
     _check_cards(source, document, items, "//article//a[.//time]/@href")
     items.sort(key=lambda i: i.published, reverse=True)
     return Page(items)
@@ -417,10 +471,42 @@ def _meta_created(post: dict) -> str:
         return ""
 
 
+def _page_reference(payload: str, value: str):
+    """Follow a reference such as $1f:0:props:posts:0, or return None if it leads nowhere."""
+    match = re.fullmatch(r"\$([0-9a-f]+)((?::\w+)+)", value)
+    row = match and re.search(rf"^{match[1]}:(.+)$", payload, re.MULTILINE)
+    try:
+        node = json.loads(row[1])
+        for key in match[2][1:].split(":"):
+            # React elements are serialized as ["$", type, key, props].
+            if isinstance(node, list):
+                key = 3 if key == "props" else int(key)
+            node = node[key]
+    except (TypeError, ValueError, LookupError):
+        return None
+    return node
+
+
+def _blog_posts(document) -> list[dict]:
+    """The pinned post has its own list, and the full list only refers back to it."""
+    payload = next_payload(document)
+    posts = []
+    for group in next_data(document, "posts"):
+        if not isinstance(group, list):
+            continue
+        group = [_page_reference(payload, post) if isinstance(post, str) else post for post in group]
+        if not any(isinstance(post, dict) and post.get("collection") == "blog" for post in group):
+            continue
+        if not all(isinstance(post, dict) for post in group):
+            raise CollectionError("开发者博客列表中有无法核对的文章引用")
+        known = {post["cms_id"]: post for post in posts if "cms_id" in post}
+        posts += [post for post in group if known.get(post.get("cms_id")) != post]
+    return posts
+
+
 def _meta_blog(source: Source, data: bytes) -> Page:
     document = html.fromstring(data.decode("utf-8"))
-    posts = next((group for group in next_data(document, "posts")
-                  if isinstance(group, list) and group and group[0].get("collection") == "blog"), [])
+    posts = _blog_posts(document)
     # Some archive cards point to the older blog. A slug by itself is not a URL.
     archive = {}
     for card in document.xpath('//main//a[@data-post-card-slot]'):
@@ -453,8 +539,8 @@ def _meta_blog(source: Source, data: bytes) -> Page:
             else:
                 undated += 1
             continue
-        items.append(Item(clean(post["title"]), url, when, snippet(post.get("description")),
-                          tuple(post["categories"]), str(post["cms_id"]), review=not when))
+        items.append(Item(clean(post["title"]), url, when, tags=tuple(post["categories"]),
+                          uid=str(post["cms_id"]), review=not when, **_lead_fields(post.get("description"))))
     _check_cards(source, document, items,
                  '//main//a[@data-post-card-slot or starts-with(@href,"/resources/blog/")]/@href')
     items.sort(key=lambda i: i.published, reverse=True)
@@ -661,7 +747,8 @@ def _listing(source: Source, data: bytes) -> Page:
         target = extra if in_section else items
         target.append(Item(selectors.prefix + title, urljoin(source.listing_url or source.url, link),
                            published, summary[:280], tags, uid, review=source.review_only,
-                           content_hash=digest, reference_hash=reference_hash))
+                           content_hash=digest, reference_hash=reference_hash,
+                           full_lead=_full_lead(summary, summary[:280])))
     next_url = first(document, selectors.next)
     number = None
     if selectors.current_page:

@@ -109,3 +109,23 @@ class TestDaily(TestCase):
                     daily(row, ("x/name", "12,20", "11")), daily(row, ("x/..", "25", "5"))):
             with self.subTest(input=bad[:32]), self.assertRaises(CollectionError):
                 parse_daily(bad)
+
+
+class TestDailyDetails(TestCase):
+    def test_language_and_forks_are_kept_with_the_page_as_it_was(self):
+        from my_ai_news import raw_files
+        page = daily(("team/demo", "2,101", "81")).replace(
+            b"<span><svg></svg>81", b'<span itemprop="programmingLanguage">Rust</span><span><svg></svg>81')
+        item, = parse_daily(page)
+        self.assertEqual((item.language, item.forks), ("Rust", 27))
+        self.assertEqual(parse_daily(page.replace(b">27<", b">1.2k<"))[0].forks, None)
+        client = Mock()
+        client.get.return_value = page
+        now = datetime(2026, 1, 1, 6, 30, tzinfo=timezone.utc)
+        with TemporaryDirectory() as tmp, database(Path(tmp)) as db:
+            capture(db, client, now)
+            row = db.execute("SELECT language, forks FROM github_trending").fetchone()
+            self.assertEqual(tuple(row), ("Rust", 27))
+            run = Path(tmp) / "raw" / "github" / "2026-01-01" / "trending-063000"
+            (entry, data), = raw_files.read(run)
+            self.assertEqual((entry["url"], data), ("https://github.com/trending", page))
