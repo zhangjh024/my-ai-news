@@ -1,0 +1,175 @@
+# 新闻清单（docs/sources/news/news.md）里每家怎么找文章、正文从哪里来。
+# 2026-12-14 逐家实测后填写，原因和数据见 docs/decisions/news.md。
+#
+# listing：找文章的入口地址。listing_kind 是 feed（订阅）、page（AI 栏目页）或 techmeme（Techmeme 首页）。
+#   没有 listing 的网站只靠 Techmeme。
+# links：栏目页上哪些链接算文章，按路径匹配的正则。
+# ai_listing：入口本身就是 AI 栏目。为 false 时，入口是科技栏目或全站，先按标题和摘要里的 AI 关键词粗筛。
+# text：正文从哪里来。page 读文章页；feed 订阅里自带全文；none 不读正文，只存标题和导语。
+# extract：读文章页时按顺序试的提取方式。jsonld 是网站在页面里标注的正文，其余是 XPath，generic 是通用兜底。
+# withheld：网站不给匿名访客看、只给订阅者看的部分（XPath）。程序不读，存档时也删掉，只记字数。
+#   页面上标成隐藏的元素不用写，程序一律按这条处理。
+# teaser：没订阅只显示开头。标了收费的文章，读到的一律记为"只有开头"；标了免费的照常判断。
+# access：文章页对程序的开放情况，只用来提示人，程序不据此放宽任何限制。
+#
+# 2026-12-20 精简 T2 后，6 家日常另用本机 Mac 上用户的 Chrome 读，各家的 note 里写了。
+# 那部分不在这个程序里，这个文件里的入口和提取规则只管程序。
+
+[[site]]
+id = "bloomberg"
+name = "Bloomberg"
+hosts = ["www.bloomberg.com"]
+text = "none"
+access = "程序被挡"
+note = "AI 栏目页和文章页都返回 403，程序只靠 Techmeme 的标题和摘录。2026-12-19 起日常改用本机 Mac 的 Chrome 读 AI 栏目页，不在这个程序里，见 docs/sources/news/how-to-collect-news.md"
+
+[[site]]
+id = "reuters"
+name = "Reuters"
+hosts = ["www.reuters.com"]
+text = "none"
+access = "程序被挡"
+note = "AI 栏目页返回 401，程序只靠 Techmeme 的标题和摘录。2026-12-19 起日常另用本机 Mac 的 Chrome 读 AI 栏目页的列表，文章页在 Chrome 里显示访问暂时受限，不开，不在这个程序里，见 docs/sources/news/how-to-collect-news.md"
+
+[[site]]
+id = "wsj"
+name = "The Wall Street Journal"
+hosts = ["www.wsj.com"]
+listing = "https://feeds.content.dowjones.io/public/rss/RSSWSJD"
+listing_kind = "feed"
+ai_listing = false
+text = "none"
+access = "硬付费墙"
+note = "robots.txt 对不具名的程序写的是 Disallow: /，文章页也返回 401。订阅只有一句摘要。2026-12-19 起日常另用本机 Mac 的 Chrome 读全文，不在这个程序里，见 docs/sources/news/how-to-collect-news.md"
+
+[[site]]
+id = "ft"
+name = "Financial Times"
+hosts = ["www.ft.com"]
+listing = "https://www.ft.com/artificial-intelligence?format=rss"
+listing_kind = "feed"
+text = "none"
+access = "程序被挡"
+note = "文章页返回 403。订阅只有一句导语。2026-12-19 起日常另用本机 Mac 的 Chrome 读全文，不在这个程序里，见 docs/sources/news/how-to-collect-news.md"
+
+[[site]]
+id = "nyt"
+name = "The New York Times"
+hosts = ["www.nytimes.com"]
+listing = "https://rss.nytimes.com/services/xml/rss/nyt/Technology.xml"
+listing_kind = "feed"
+ai_listing = false
+text = "none"
+access = "程序被挡"
+note = "文章页返回 403。订阅有一两句摘要。2026-12-19 起日常另用本机 Mac 的 Chrome 读 AI 栏目页的列表，文章页在 Chrome 里被当成机器人，不开，不在这个程序里，见 docs/sources/news/how-to-collect-news.md"
+
+[[site]]
+id = "cnbc"
+name = "CNBC"
+hosts = ["www.cnbc.com"]
+listing = "https://www.cnbc.com/ai-artificial-intelligence/"
+listing_kind = "page"
+links = '^/\d{4}/\d{2}/\d{2}/[a-z0-9-]+\.html$'
+text = "page"
+extract = ["//div[contains(@class,'ArticleBody-articleBody')]"]
+access = "免费"
+note = "视频页的地址带 /video/，不在 links 里"
+
+[[site]]
+id = "axios"
+name = "Axios"
+hosts = ["www.axios.com"]
+listing = "https://api.axios.com/feed/"
+listing_kind = "feed"
+ai_listing = false
+text = "feed"
+access = "程序被挡"
+note = "文章页返回 403，订阅里自带全文"
+
+[[site]]
+id = "verge"
+name = "The Verge"
+hosts = ["www.theverge.com"]
+listing = "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml"
+listing_kind = "feed"
+text = "page"
+extract = ["//div[contains(@class,'article-body-component')]", "jsonld"]
+access = "计量收费"
+note = "订阅只有开头约 115 词，文章页有全文"
+
+[[site]]
+id = "wired"
+name = "Wired"
+hosts = ["www.wired.com"]
+listing = "https://www.wired.com/feed/tag/ai/latest/rss"
+listing_kind = "feed"
+text = "page"
+extract = ["//div[contains(@class,'body__inner-container')]", "jsonld"]
+access = "免费"
+
+[[site]]
+id = "bi"
+name = "Business Insider"
+hosts = ["www.businessinsider.com"]
+listing = "https://www.businessinsider.com/artificial-intelligence"
+listing_kind = "page"
+links = '^/[a-z0-9-]+-20\d\d-\d{1,2}$'
+text = "page"
+extract = ["//section[contains(@class,'post-body-content')]", "jsonld"]
+access = "计量收费"
+
+[[site]]
+id = "fortune"
+name = "Fortune"
+hosts = ["fortune.com"]
+listing = "https://fortune.com/section/artificial-intelligence/"
+listing_kind = "page"
+links = '^/\d{4}/\d{2}/\d{2}/'
+text = "page"
+extract = ["//*[@data-cy='article-content']"]
+access = "计量收费"
+
+[[site]]
+id = "mittr"
+name = "MIT Technology Review"
+hosts = ["www.technologyreview.com"]
+listing = "https://www.technologyreview.com/topic/artificial-intelligence/feed"
+listing_kind = "feed"
+text = "feed"
+extract = ["//div[contains(@class,'gutenbergContent')]"]
+access = "计量收费"
+note = "订阅里自带全文，文章页也能读"
+
+[[site]]
+id = "nikkei"
+name = "Nikkei Asia"
+hosts = ["asia.nikkei.com"]
+listing = "https://asia.nikkei.com/business/technology/artificial-intelligence"
+listing_kind = "page"
+links = '^/[a-z-]+/(?:[a-z0-9-]+/)+[a-z0-9]+(?:-[a-z0-9]+){4,}$'
+text = "page"
+extract = ["//div[contains(@class,'ezrichtext-field')]"]
+teaser = true
+access = "硬付费墙"
+note = "没订阅只显示第一段。页面数据里另有给订阅者看的正文，程序不读"
+
+[[site]]
+id = "wapo"
+name = "The Washington Post"
+hosts = ["www.washingtonpost.com"]
+listing = "https://feeds.washingtonpost.com/rss/business/technology"
+listing_kind = "feed"
+ai_listing = false
+text = "none"
+access = "程序被挡"
+note = "文章页请求超时。程序只读科技订阅的标题和导语。另用本机 Chrome 补栏目、核对日期页和抽读少量正文，见 docs/sources/news/how-to-collect-news.md#the-washington-post-采集流程"
+
+[[site]]
+id = "techmeme"
+name = "Techmeme"
+hosts = ["www.techmeme.com"]
+listing = "https://www.techmeme.com/"
+listing_kind = "techmeme"
+text = "none"
+access = "免费"
+note = "首页每组有 Techmeme 写的标题、原文第一句摘录和其他媒体的链接。给读不到正文的媒体补摘录"

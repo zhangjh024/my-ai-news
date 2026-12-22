@@ -237,6 +237,17 @@ def main() -> int:
     search_mode.add_argument("--on", type=date.fromisoformat, metavar="YYYY-MM-DD",
                              help="只读查看指定 UTC 观察日的已有搜索快照")
     search.add_argument("--all", action="store_true", help="列出全部仓库，默认只列今天第一次出现的和涨得快的")
+    news_text = commands.add_parser("news-text", help="按新闻清单试读各家文章正文并存档，供后续判断，不出报")
+    news_text.add_argument("--data-dir", type=Path, help="本地状态目录，试跑请用临时目录")
+    news_text.add_argument("--site", action="append", help="只读指定网站 ID，可重复，默认全部")
+    news_text.add_argument("--limit", type=int, default=5, help="每家每次最多新读几篇文章页，默认 5")
+    news_text.add_argument("--keep-pages-days", type=int, default=14, help="原始网页保留天数，默认 14")
+    news_text.add_argument("--since", type=date.fromisoformat, metavar="YYYY-MM-DD",
+                           help="与 --export 一起用，只导出这天及以后首次存下的")
+    text_mode = news_text.add_mutually_exclusive_group()
+    text_mode.add_argument("--replay", action="store_true", help="不联网，用存下的原始网页按现有规则重新提取")
+    text_mode.add_argument("--summary", action="store_true", help="不联网，按网站看已存文章的完整度")
+    text_mode.add_argument("--export", action="store_true", help="不联网，每行输出一篇已存文章的 JSON")
     x_task = commands.add_parser("x-task", help="从 X 清单生成独立的只读任务，不联网")
     x_task.add_argument("--handle", action="append", required=True, help="清单中的 X 账号，可重复")
     x_task.add_argument("--date", type=date.fromisoformat, help="已结束的 UTC 发帖日，默认昨天")
@@ -305,6 +316,31 @@ def main() -> int:
                            default="selected", help="默认优先和保留，all 可查看全部判定")
     shortlist.add_argument("--limit", type=int, help="只显示排序后的前若干组")
     shortlist.add_argument("--json", action="store_true", help="输出含原始标题、地址、指标的 JSON")
+    judge = commands.add_parser("judge", help="第一遍判断：导出素材，导入判断结果")
+    judged = ("official", "wechat", "x", "news", "hn", "v2ex", "reddit", "linuxdo", "jike", "forum", "producthunt",
+              "github", "hf-blog", "models", "papers")
+    actions = judge.add_subparsers(dest="action", required=True)
+    given = actions.add_parser("export", help="把还没有判断的条目连同素材写成文件，命中规则预筛的直接记进筛选库")
+    given.add_argument("--output", type=Path, required=True, metavar="FILE",
+                       help="导出文件，含公众号和新闻正文，请放在仓库以外")
+    given.add_argument("--per-channel", type=int, metavar="N", help="每个渠道最多抽 N 条，用来小批量试跑")
+    given.add_argument("--limit", type=int, metavar="N", help="本次最多导出 N 条")
+    given.add_argument("--again", action="store_true", help="已有判断的条目也导出，用来重判或对比")
+    taken = actions.add_parser("import", help="校验判断结果并写进筛选库，通不过的行拒收并说明原因")
+    taken.add_argument("file", type=Path, help="按 docs/processing.md 写的 JSONL 结果文件")
+    taken.add_argument("--export-file", type=Path, metavar="FILE", help="导出文件换了位置时指定，默认用导出时的路径")
+    state = actions.add_parser("status", help="按渠道看已判断、待判断和素材已变的条数")
+    listed = actions.add_parser("show", help="列出生效的判断，含被略过的条目和理由")
+    listed.add_argument("--label", action="append", choices=("V", "L", "E", "M", "A", "O", "?"),
+                        help="只看指定标签，可重复")
+    listed.add_argument("--limit", type=int, help="只显示前若干条")
+    listed.add_argument("--json", action="store_true", help="输出 JSON")
+    for action in (given, state, listed):
+        action.add_argument("--since", type=date.fromisoformat, metavar="YYYY-MM-DD",
+                            help="起始日，默认最近七个 UTC 日，含当天")
+        action.add_argument("--channel", action="append", choices=judged, help="只处理指定渠道，可重复")
+    for action in (given, taken, state, listed):
+        action.add_argument("--data-dir", type=Path, help="与 gather 使用同一目录")
     collect = commands.add_parser("collect", help="采集并保存增量，首次只建基线")
     collect.add_argument("--source", action="append", default=[], help="限制到指定信源 ID，可重复")
     collect.add_argument("--data-dir", type=Path, help="本地状态目录，试跑请用临时目录")
@@ -358,6 +394,9 @@ def main() -> int:
                                 new_since=args.new_since, cross_platform=args.cross_platform)
             print(render(result, as_json=args.json))
             return 0
+        if args.command == "judge":
+            from .judge import main as judge_items
+            return judge_items(args)
         if args.command == "skills":
             from .http import Client
             from .skills import check
@@ -399,6 +438,9 @@ def main() -> int:
             from .wechat import check
             print(check(Client(), args.account), end="")
             return 0
+        if args.command == "news-text":
+            from .news_text import main as read_news_text
+            return read_news_text(args, parser)
         independent = (args.command in ("trending", "github-search", "papers")
                        or (args.command == "report" and (args.restore or args.saved))
                        or (args.command == "discussions" and

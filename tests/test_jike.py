@@ -6,13 +6,14 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+from my_ai_news import gather, judge
 from my_ai_news.__main__ import main
 from my_ai_news.http import CollectionError
 from my_ai_news.jike import listing
 from my_ai_news.shortlist import select
-from my_ai_news.state import read_database
+from my_ai_news.state import database, read_database
 
 ID = "a" * 24
 NAME = "AI探索站"
@@ -55,6 +56,36 @@ class JikeTests(TestCase):
         self.assertEqual(posts[0].excerpt, "AI example.org")
         self.assertEqual(posts[0].published, "2026-03-08T19:00:00+00:00")
         self.assertEqual(posts[1].excerpt, "X" * 100 + "…")
+        self.assertEqual(posts[0].body, "AI " + link["originalUrl"])
+        self.assertEqual(posts[1].body, "X" * 200)
+
+    def test_full_post_round_trip_and_edit_after_the_excerpt(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        client = Mock()
+        feed = "jike/" + NAME
+        lead = "即刻" * 50
+        first = lead + "\n\n后半段也要保留"
+        edited = first + "\n" + "新增内容" * 600 + "最后几个字"
+        with database(root) as db:
+            db.executescript(gather._SCHEMA)
+            for turn, body in enumerate((first, first, edited), start=1):
+                client.get.return_value = page(post(1, content=body, likeCount=turn))
+                batch = gather._jike(client, NAME, URL)
+                gather._record(db, feed, f"2026-03-09T0{turn}:00:00Z", batch)
+                entry, = db.execute("SELECT * FROM channel_entries")
+                self.assertEqual(entry["first_run"], 1)
+                self.assertEqual(json.loads(entry["item"])["title"], lead + "…")
+                saved, = db.execute("SELECT body, run FROM channel_bodies")
+                self.assertEqual(saved["body"], body)
+                self.assertEqual(saved["run"], 1 if turn < 3 else 3)
+                material, = judge.materials(db, [], "2026-03-08", "2026-03-09", ["jike"])
+                self.assertEqual(material.level, "全文")
+                self.assertEqual(material.text, body[:judge.LIMIT])
+                self.assertEqual(material.truncated, len(body) > judge.LIMIT)
+                if turn == 1:
+                    digest = material.digest
+                self.assertEqual(material.digest == digest, turn < 3)
+        self.assertEqual([c.args for c in client.get.call_args_list], [(URL,)] * 3)
 
     def test_no_mixed_topics_hidden_rows_duplicates_or_silent_partial_parse(self):
         one = page(post(1))

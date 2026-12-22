@@ -1,0 +1,738 @@
+"""First pass: hand each collected item to a reader and keep its judgment.
+
+The collection database is only read here. Judgments go to screened.sqlite3 in
+the same directory, so a changed standard can be re-run without touching what
+was collected. Every item keeps a row, including those left out of a brief.
+"""
+
+from collections import Counter, defaultdict
+from contextlib import closing, contextmanager
+from dataclasses import dataclass, field, replace
+from datetime import timedelta
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+import sqlite3
+import unicodedata
+
+from .agent_files import _unique, utc
+from .events import _utc_day, observations
+from .http import CollectionError
+from .items import clean
+from .priority import _PROMOTION
+from .shortlist import _basis, _in_window
+
+DOC = Path(__file__).resolve().parents[2] / "docs" / "processing.md"
+LIMIT = 2000  # Characters of lead or body handed to the reader.
+MAX_BYTES = 20_000_000
+LABELS = {"V": "有价值", "L": "信息量低", "E": "活动招聘", "M": "营销教程", "A": "节目", "O": "无关", "?": "看不出"}
+ROLES = ("一手", "转述", "讨论")
+# Paused leaderboard snapshots stay in the archive, outside judging and the reader.
+BOARDS = {"skills", "terminal-bench", "arena"}
+COMMUNITY = {"hn", "v2ex", "reddit", "linuxdo", "jike", "forum"}
+COMMUNITY_REVIEW = COMMUNITY | {"producthunt"}
+# These have a first pass of their own, so judge run leaves them alone.
+DEDICATED = {"official": "official-review", "github": "github-review", "papers": "paper-review"}
+_HEAT = ("points", "likes", "votes", "comments", "replies", "reposts", "views", "stars", "today", "growth", "rank")
+_FIELDS = ("publisher", "tags", "node", "category", "subreddit", "repo", "byline", "relation", "group", "listed",
+           "created", "name")
+_NEWS_LEVELS = {"全文": "全文", "只有开头": "开头", "只有导语": "导语", "只有标题": "标题"}
+_URL = re.compile(r"https?://[^\s<>\"'）)】」]+")
+_HIRING = re.compile(r"招聘|直招|hiring", re.I)
+_PLAIN = str.maketrans("‐‑‒–—−‘’“”", "------''\"\"")
+_HEADER = {"type", "export", "judge", "source", "judged_at", "standard"}
+_ROW = {"id", "label", "role", "subjects", "what", "facts", "points_to", "need_more", "reason"}
+_EXTRA = {"title_zh", "quote"}  # judge run always asks for these. Older result files do not have them.
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS exports (
+    id INTEGER PRIMARY KEY,
+    created TEXT NOT NULL,
+    standard TEXT NOT NULL,
+    path TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    filters TEXT NOT NULL,
+    items INTEGER NOT NULL
+);
+-- id is what the reader copies back. It never carries the feed name or text.
+CREATE TABLE IF NOT EXISTS export_items (
+    export_id INTEGER NOT NULL REFERENCES exports(id),
+    id TEXT NOT NULL,
+    feed TEXT NOT NULL,
+    uid TEXT NOT NULL,
+    material TEXT NOT NULL,
+    level TEXT NOT NULL,
+    PRIMARY KEY (export_id, id)
+);
+CREATE TABLE IF NOT EXISTS imports (
+    id INTEGER PRIMARY KEY,
+    at TEXT NOT NULL,
+    export_id INTEGER NOT NULL REFERENCES exports(id),
+    file TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    judge TEXT NOT NULL,
+    source TEXT NOT NULL,
+    judged_at TEXT NOT NULL,
+    standard TEXT NOT NULL,
+    accepted INTEGER NOT NULL,
+    refused INTEGER NOT NULL
+);
+-- feed and uid point into the collection database. material is the digest of
+-- what was read, so a later change to the item shows the judgment is out of date.
+-- Title and link are copied so this file can be read without the collection.
+CREATE TABLE IF NOT EXISTS judgments (
+    id INTEGER PRIMARY KEY,
+    feed TEXT NOT NULL,
+    uid TEXT NOT NULL,
+    material TEXT NOT NULL,
+    level TEXT NOT NULL,
+    standard TEXT NOT NULL,
+    source TEXT NOT NULL,
+    judge TEXT NOT NULL,
+    judged_at TEXT NOT NULL,
+    import_id INTEGER REFERENCES imports(id),
+    label TEXT NOT NULL,
+    role TEXT NOT NULL,
+    subjects TEXT NOT NULL,
+    what TEXT NOT NULL,
+    facts TEXT NOT NULL,
+    points_to TEXT NOT NULL,
+    need_more INTEGER NOT NULL,
+    reason TEXT NOT NULL,
+    channel TEXT NOT NULL,
+    origin TEXT NOT NULL,
+    title TEXT NOT NULL,
+    url TEXT NOT NULL,
+    day TEXT NOT NULL,
+    UNIQUE (feed, uid, material, standard, source, judge)
+);
+CREATE INDEX IF NOT EXISTS judged_item ON judgments(feed, uid);
+CREATE TABLE IF NOT EXISTS judgment_titles (
+    judgment_id INTEGER PRIMARY KEY REFERENCES judgments(id),
+    title_zh TEXT NOT NULL
+);
+"""
+
+
+def standard(doc: Path | None = None) -> str:
+    """Bumped by hand when the criteria change. A typo fix must not re-run everything."""
+    match = re.search(r"^> 标准版本：(\S+)\s*$", (doc or DOC).read_text(encoding="utf-8"), re.M)
+    if not match:
+        raise CollectionError("方法文档里没有找到“标准版本”一行")
+    return match[1]
+
+
+def title_rules(doc: str) -> str:
+    match = re.search(r"^### 中文标题提示词\s+```text\n(.+?)\n```", doc, re.M | re.S)
+    if not match or "{{文章内容}}" not in match[1]:
+        raise ValueError("找不到 docs/processing.md 的中文标题提示词")
+    return match[1].split("{{文章内容}}")[0].removesuffix("文章内容\n").strip()
+
+
+@dataclass(frozen=True)
+class Material:
+    feed: str
+    uid: str
+    channel: str
+    origin: str
+    title: str
+    url: str
+    published: str
+    day: str
+    basis: str
+    level: str
+    text: str = ""
+    truncated: bool = False
+    discussion: str = ""
+    heat: dict = field(default_factory=dict)
+    fields: dict = field(default_factory=dict)
+    links: tuple[str, ...] = ()
+    note: str = ""
+    initial: "Material | None" = None
+    readme_at: str = ""
+    body_source: str = ""
+    body_kind: str = ""
+    body_at: str = ""
+
+    @property
+    def id(self) -> str:
+        return sha256(f"{self.feed}\0{self.uid}".encode()).hexdigest()[:12]
+
+    @property
+    def digest(self) -> str:
+        """Heat is left out. A post gaining points is not new material."""
+        fields = [self.title, self.text, self.level, self.url]
+        if self.initial:
+            fields.append(self.initial.digest)
+            if self.body_source:
+                fields.extend((self.body_source, self.body_kind))
+        seen = json.dumps(fields, ensure_ascii=False)
+        return sha256(seen.encode()).hexdigest()[:16]
+
+    def record(self) -> dict:
+        row = {"id": self.id, "channel": self.channel, "source": self.origin, "title": self.title, "url": self.url,
+               "published": self.published, "day": self.day, "date_basis": self.basis, "level": self.level,
+               "material": self.text}
+        for key in ("truncated", "discussion", "heat", "fields", "note"):
+            if value := getattr(self, key):
+                row[key] = value
+        if self.links:
+            row["links"] = list(self.links)
+        return row
+
+
+def _links(*groups) -> tuple[str, ...]:
+    found = dict.fromkeys(u.rstrip(".,;:，。；：") for g in groups for u in g
+                          if isinstance(u, str) and u.startswith(("http://", "https://")))
+    return tuple(found)[:20]
+
+
+def readmes(db):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='github_readmes'").fetchone():
+        return {}
+    return {(feed, uid, digest): (body, observed) for feed, uid, digest, body, observed in db.execute(
+        "SELECT feed,uid,base_digest,body,observed FROM github_readmes")}
+
+
+def supplements(db, channels=None):
+    result = readmes(db) if not channels or "github" in channels else {}
+    if (not channels or COMMUNITY_REVIEW.intersection(channels)) and db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='community_bodies'").fetchone():
+        # A Jike edit beyond the first-pass excerpt changes the full text only.
+        has_posts = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='channel_bodies'").fetchone()
+        condition = ("OR EXISTS (SELECT 1 FROM channel_bodies p WHERE p.feed=c.feed AND p.uid=c.uid "
+                     "AND trim(p.body)=c.body)") if has_posts else ""
+        for feed, uid, digest, text, at, kind, url in db.execute(
+                "SELECT feed,uid,base_digest,body,observed,kind,url FROM community_bodies c "
+                "WHERE kind!='即刻原文' " + condition):
+            result[feed, uid, digest] = (text, at, kind, url)
+    return result
+
+
+def _from_evidence(ref, bodies, supplements=None) -> Material:
+    item, metrics = ref.item, ref.item.metrics
+    text, level, cut = "", "标题", False
+    if body := bodies.get((ref.feed, item.uid)):
+        text, level, cut = body[0], "全文", body[1]
+    elif ref.channel == "models":
+        level = "结构化"
+    elif metrics.get("excerpt"):
+        level = "开头"  # The title of a Jike post is the excerpt itself.
+    elif lead := clean(item.summary):
+        text, level, cut = lead[:LIMIT], "导语", len(lead) > LIMIT
+    batch = metrics.get("batch")
+    refs = [r.get("url") for r in metrics.get("references", ()) if isinstance(r, dict)]
+    # Only these two keep the thread apart from the page a post links to.
+    thread = ref.channel in ("hn", "reddit") and item.via and item.via != item.url
+    material = Material(
+        ref.feed, item.uid, ref.channel, ref.label, clean(item.title), item.url, item.published, ref.day, _basis(ref),
+        level, text, cut, item.via if thread else "",
+        {k: metrics[k] for k in _HEAT if type(metrics.get(k)) in (int, float)},
+        {k: metrics[k] for k in _FIELDS if metrics.get(k) not in (None, "", [], ())},
+        tuple(u for u in _links(refs, _URL.findall(text)) if u != item.url),
+        f"疑似成批刷量，同批 {batch['size']} 个" if batch else "")
+    if supplements and material.channel == "github" and not material.note:
+        cached = supplements.get((material.feed, material.uid, material.digest))
+        if cached:
+            body, observed = cached
+            return replace(material, initial=material, text=body, level="全文", truncated=False, readme_at=observed)
+    if supplements and material.channel in COMMUNITY_REVIEW:
+        cached = supplements.get((material.feed, material.uid, material.digest))
+        if cached:
+            body, observed, kind, url = cached
+            level = {"摘要": "导语", "开头": "开头", "产品介绍": "导语"}.get(kind, "全文")
+            return replace(material, initial=material, text=body, level=level, truncated=False,
+                           body_kind=kind, body_source=url, body_at=observed)
+    return material
+
+
+def _news(db, start, end):
+    """news-text keeps its articles outside the gathered channels."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='news_articles'").fetchone():
+        return
+    from .news_text import load
+    names = {s.id: s.name for s in load()}
+    for row in db.execute("SELECT * FROM news_articles ORDER BY rowid"):
+        day = _utc_day(row["published"]) or _utc_day(row["first_seen"])
+        if not start <= day <= end:
+            continue
+        level = _NEWS_LEVELS.get(row["level"], "标题")
+        text = "" if level == "标题" else (row["body"] or row["dek"]).strip()
+        yield Material(
+            "news/" + row["site"], row["key"], "news", "新闻 · " + names.get(row["site"], row["site"]),
+            clean(row["title"]), row["url"], row["published"], day,
+            "发表" if _utc_day(row["published"]) else "首次发现", level, text[:LIMIT], len(text) > LIMIT,
+            links=tuple(u for u in _links(json.loads(row["links"])) if u != row["url"]))
+
+
+def materials(db, sources, start: str, end: str, channels=None):
+    """Every collected item in the window, with what a reader may see of it."""
+    bodies = {}
+    extra = supplements(db, channels)
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='channel_bodies'").fetchone():
+        for row in db.execute("SELECT feed, uid, substr(body, 1, ?) AS head, length(body) AS size FROM channel_bodies",
+                              (LIMIT,)):
+            if head := row["head"].strip():
+                bodies[row["feed"], row["uid"]] = (head, row["size"] > LIMIT)
+    # A first collection also brings in the back catalogue. Without a publication
+    # date those pages cannot be told from this week's, so they are left unread.
+    baseline = {"official/" + source: seen for source, seen in db.execute(
+        "SELECT source, min(observed) FROM runs WHERE status='baseline' GROUP BY source")}
+    for ref in observations(db, sources):
+        if ref.channel == "papers":
+            continue  # paper-review reads complete abstracts with a separate rubric.
+        if ref.channel in BOARDS or (channels and ref.channel not in channels) or not _in_window(ref, start, end):
+            continue
+        if not _utc_day(ref.item.published) and ref.first_seen <= baseline.get(ref.feed, ""):
+            continue
+        # A quantized or uncensored copy belongs to its base model, which has its own row.
+        group = ref.item.metrics.get("group") if ref.channel == "models" else None
+        if group and group.casefold() != ref.item.uid.casefold():
+            continue
+        yield _from_evidence(ref, bodies, extra)
+    if not channels or "news" in channels:
+        yield from _news(db, start, end)
+
+
+def _rule(item: Material):
+    """Only the obvious. A matched post is recorded without being read."""
+    if item.channel == "github" and item.note:
+        return "?", item.note + "，只按数字规律标出，没有逐个核实"
+    if item.channel in COMMUNITY and (hit := _PROMOTION.search(item.title)):
+        return ("E" if _HIRING.search(hit[0]) else "M"), f"标题命中预筛词“{hit[0]}”"
+    return None
+
+
+def store_rule(sdb, item, version, stamp, rule):
+    label, reason = rule
+    _store(sdb, _snapshot(item), version, "rule", "规则预筛", stamp, None,
+           dict(label=label, role="", subjects=[], what="", facts=[], points_to=[],
+                need_more=False, reason=reason))
+
+
+@contextmanager
+def screened(directory: Path, *, create=True):
+    path = directory / "screened.sqlite3"
+    if not create and path.is_file():
+        with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            yield db
+        return
+    # Looking at results must not leave an empty file behind.
+    with closing(sqlite3.connect(path if create or path.is_file() else ":memory:")) as db:
+        db.row_factory = sqlite3.Row
+        db.executescript(SCHEMA)
+        yield db
+
+
+def _known(sdb):
+    rows = defaultdict(list)
+    tables = {r[0] for r in sdb.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "judgments" not in tables:
+        return rows
+    fields, joins = ["j.*"], []
+    if "github_analysis" in tables:
+        fields.extend(("a.title_zh", "a.category"))
+        joins.append("LEFT JOIN github_analysis a ON j.id=a.judgment_id AND j.import_id IS NULL")
+    if "community_analysis" in tables:
+        fields.append("c.title_zh AS community_title")
+        joins.append("LEFT JOIN community_analysis c ON j.id=c.judgment_id AND j.import_id IS NULL")
+    if "judgment_titles" in tables:
+        fields.append("t.title_zh AS general_title")
+        joins.append("LEFT JOIN judgment_titles t ON j.id=t.judgment_id")
+    query = f"SELECT {', '.join(fields)} FROM judgments j {' '.join(joins)} ORDER BY j.judged_at, j.id"
+    for row in sdb.execute(query):
+        rows[row["feed"], row["uid"]].append(row)
+    return rows
+
+
+def verdict(rows, digest: str, version: str):
+    """The judgment in force and whether its material has since changed.
+
+    A person's correction outranks a reader and survives changed material.
+    """
+    human = [r for r in rows if r["source"] == "human"]
+    if human:
+        return human[-1], human[-1]["material"] != digest
+    same = [r for r in rows if r["standard"] == version]
+    # Only news changed in v3. Prefer a v3 judgment if one has since been made.
+    if version == "3" and not same:
+        same = [r for r in rows if r["standard"] == "2" and r["channel"] != "news"]
+    fresh = [r for r in same if r["material"] == digest]
+    if fresh:
+        return fresh[-1], False
+    return (same[-1], True) if same else (None, False)
+
+
+def _settled(row, stale) -> bool:
+    return bool(row) and (row["source"] == "human" or not stale)
+
+
+def current(known, item, version):
+    rows = known.get((item.feed, item.uid), ())
+    if item.channel == "github":
+        # A batch flag can appear or disappear without changing the description.
+        rows = [r for r in rows if r["source"] == "human" or (r["source"] == "rule") == bool(item.note)]
+    if item.initial:
+        row, stale = verdict(rows, item.digest, version)
+        if _settled(row, stale):
+            return row, stale
+        # A cached supplement by itself must not displace a valid first pass.
+        item = item.initial
+    if item.channel in COMMUNITY_REVIEW:
+        # A v3 body review must not hide a valid v2 first pass, including after an edit.
+        rows = [r for r in rows if "community_title" not in r.keys() or not r["community_title"]]
+    return verdict(rows, item.digest, version)
+
+
+def _title(row, *more):
+    return next((row[key] for key in ("community_title", "general_title", *more) if key in row.keys() and row[key]), "")
+
+
+def titled(rows, item):
+    """The latest reading that wrote a Chinese title for this exact material, or None.
+
+    A title describes the material and not the verdict, so a corrected label or a newer standard keeps it.
+    """
+    for digest in dict.fromkeys((item.digest, (item.initial or item).digest)):
+        for row in reversed(rows):
+            if row["material"] == digest and _title(row):
+                return dict(title_zh=_title(row), summary_zh=row["what"] or row["reason"], model=row["judge"])
+    return None
+
+
+def _store(sdb, snap: dict, version, source, judge, at, import_id, result: dict):
+    number = sdb.execute("""
+        INSERT INTO judgments (feed, uid, material, level, standard, source, judge, judged_at, import_id,
+                               label, role, subjects, what, facts, points_to, need_more, reason,
+                               channel, origin, title, url, day)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(feed, uid, material, standard, source, judge) DO UPDATE SET
+            judged_at=excluded.judged_at, import_id=excluded.import_id, label=excluded.label, role=excluded.role,
+            subjects=excluded.subjects, what=excluded.what, facts=excluded.facts, points_to=excluded.points_to,
+            need_more=excluded.need_more, reason=excluded.reason
+        RETURNING id
+    """, (snap["feed"], snap["uid"], snap["material"], snap["level"], version, source, judge, at, import_id,
+          result["label"], result["role"], json.dumps(result["subjects"], ensure_ascii=False), result["what"],
+          json.dumps(result["facts"], ensure_ascii=False), json.dumps(result["points_to"], ensure_ascii=False),
+          int(result["need_more"]), result["reason"],
+          snap["channel"], snap["origin"], snap["title"], snap["url"], snap["day"])).fetchone()[0]
+    if result.get("title_zh"):
+        sdb.execute("INSERT INTO judgment_titles VALUES (?, ?) "
+                    "ON CONFLICT(judgment_id) DO UPDATE SET title_zh=excluded.title_zh", (number, result["title_zh"]))
+    return number
+
+
+def _window(now, since):
+    today = now.date()
+    start = since or today - timedelta(days=6)
+    if start > today:
+        raise ValueError("不能从未来开始")
+    return start.isoformat(), today.isoformat()
+
+
+def waiting(items, known, version, again=False):
+    """Split items into those for a reader and those a rule settles, and count the ones already judged."""
+    pending, ruled, settled = [], [], 0
+    for item in items:
+        if _settled(*current(known, item, version)) and not again:
+            settled += 1
+        elif rule := _rule(item):
+            ruled.append((item, rule))
+        else:
+            pending.append(item)
+    return pending, ruled, settled
+
+
+def export(raw, sdb, sources, output: Path, *, now, since=None, channels=None, per_channel=None, limit=None,
+           again=False) -> str:
+    version = standard()
+    start, end = _window(now, since)
+    if any(n is not None and n < 1 for n in (per_channel, limit)):
+        raise ValueError("条数必须为正整数")
+    if output.exists():
+        raise ValueError(f"{output} 已存在，请换一个文件名")
+    pending, ruled, settled = waiting(materials(raw, sources, start, end, channels), _known(sdb), version, again)
+    total = len(pending)
+    # A stable shuffle, so a small batch is a sample and not the top of one feed.
+    pending.sort(key=lambda m: sha256(m.id.encode()).hexdigest())
+    if per_channel:
+        taken = Counter()
+        pending = [m for m in pending if taken.update([m.channel]) or taken[m.channel] <= per_channel]
+    pending = sorted(pending[:limit], key=lambda m: (m.channel, m.feed, m.day, m.id))
+    stamp = now.isoformat(timespec="seconds")
+    lines = [f"标准版本 {version}，范围 {start} 至 {end} UTC。",
+             f"已有判断 {settled} 条，规则预筛 {len(ruled)} 条，待判断 {total} 条，本次导出 {len(pending)} 条。"]
+    with sdb:
+        for item, rule in ruled:
+            store_rule(sdb, item, version, stamp, rule)
+        if pending:
+            number = sdb.execute(
+                "INSERT INTO exports (created, standard, path, sha256, filters, items) VALUES (?, ?, ?, '', ?, ?)",
+                (stamp, version, str(output.resolve()), json.dumps(dict(
+                    since=start, through=end, channels=sorted(channels or ()), per_channel=per_channel, limit=limit,
+                    again=again), ensure_ascii=False), len(pending))).lastrowid
+            head = {"type": "export", "export": number, "standard": version, "created": stamp, "items": len(pending),
+                    "instructions": "docs/processing.md"}
+            data = "".join(json.dumps(row, ensure_ascii=False) + "\n"
+                           for row in (head, *(m.record() for m in pending))).encode()
+            sdb.executemany("INSERT INTO export_items VALUES (?, ?, ?, ?, ?, ?)",
+                            ((number, m.id, m.feed, m.uid, m.digest, m.level) for m in pending))
+            sdb.execute("UPDATE exports SET sha256=? WHERE id=?", (sha256(data).hexdigest(), number))
+            with output.open("xb") as file:
+                file.write(data)
+            lines.append(f"导出编号 {number}，文件 {output}")
+            groups = defaultdict(Counter)
+            for item in pending:
+                groups[item.channel][item.level] += 1
+            lines.extend(f"  {channel} {sum(levels.values())}（" + "，".join(
+                f"{k} {v}" for k, v in levels.most_common()) + "）" for channel, levels in sorted(groups.items()))
+            lines.append("按 docs/processing.md 的“第一遍”逐条填写。结果文件第一行写："
+                         + json.dumps({"type": "judgments", "export": number, "judge": "谁判的", "source": "model",
+                                       "judged_at": "带时区的时间", "standard": version}, ensure_ascii=False))
+        else:
+            lines.append("没有要导出的条目。")
+    return "\n".join(lines)
+
+
+def _snapshot(item: Material) -> dict:
+    return dict(feed=item.feed, uid=item.uid, material=item.digest, level=item.level, channel=item.channel,
+                origin=item.origin, title=item.title, url=item.url, day=item.day)
+
+
+def _fold(text: str) -> str:
+    """Typography must not decide whether a quote was really in the material."""
+    return " ".join(unicodedata.normalize("NFKC", text).translate(_PLAIN).split()).casefold()
+
+
+def _words(value, most, longest, name):
+    if not isinstance(value, list) or len(value) > most:
+        raise ValueError(f"{name} 不是列表或太长")
+    if not all(isinstance(v, str) and clean(v) and len(v) <= longest for v in value):
+        raise ValueError(f"{name} 里有空项、非文字或过长的项")
+    return [clean(v) for v in value]
+
+
+def _check(row, exported: dict) -> dict:
+    if not isinstance(row, dict) or set(row) - _EXTRA != _ROW:
+        raise ValueError("字段和约定不符")
+    record = exported.get(row["id"])
+    if not record:
+        raise ValueError("编号不是这次导出的")
+    label, role, need = row["label"], row["role"], row["need_more"]
+    if label not in LABELS:
+        raise ValueError("标签不在七类里")
+    if role not in ROLES and (role != "" or label in ("V", "L")):
+        raise ValueError("角色不在约定范围内，有价值和信息量低的条目必须填")
+    if type(need) is not bool or (label == "?" and not need):
+        raise ValueError("need_more 不是真假值，或者看不出的条目没有标 need_more")
+    what, reason = row["what"], row["reason"]
+    if not isinstance(what, str) or len(what) > 200 or (label in ("V", "L") and not clean(what)):
+        raise ValueError("what 过长，或者有价值和信息量低的条目没有写")
+    if not isinstance(reason, str) or not clean(reason) or len(reason) > 300:
+        raise ValueError("理由为空或过长")
+    title, text = record["title"], record.get("material", "")
+    around = _fold(" ".join((title, text, record["url"], *record.get("links", ()), record.get("source", ""),
+                             json.dumps(record.get("fields", {}), ensure_ascii=False))))
+    subjects = _words(row["subjects"], 12, 80, "subjects")
+    for name in subjects:
+        if _fold(name) not in around:
+            raise ValueError(f"主体“{name}”不在素材里")
+    read, facts = _fold(title + "\n" + text), []
+    if not isinstance(row["facts"], list) or len(row["facts"]) > 8:
+        raise ValueError("facts 不是列表或太长")
+    for fact in row["facts"]:
+        if not isinstance(fact, dict) or set(fact) != {"fact", "quote"}:
+            raise ValueError("facts 的每一项要有 fact 和 quote")
+        said, quote = _words([fact["fact"], fact["quote"]], 2, 300, "facts")
+        if _fold(quote) not in read:
+            raise ValueError(f"原句在素材里找不到：{quote[:40]}")
+        facts.append({"fact": said, "quote": quote})
+    # Only checked, never stored, so a whole paragraph is as good as a sentence.
+    if "quote" in row and _fold(_words([row["quote"]], 1, LIMIT, "quote")[0]) not in read:
+        raise ValueError(f"依据在素材里找不到：{row['quote'][:40]}")
+    heading = row.get("title_zh")
+    if heading is not None and (not isinstance(heading, str) or len(heading) > 100 or len(heading.splitlines()) != 1
+                                or not re.search(r"[\u4e00-\u9fff]", heading)):
+        raise ValueError("title_zh 应为一行中文，100 字以内")
+    allowed = {u.rstrip("/") for u in (record["url"], *record.get("links", ()))}
+    points = _words(row["points_to"], 5, 500, "points_to")
+    for link in points:
+        if link.rstrip("/") not in allowed:
+            raise ValueError(f"链接不在素材里：{link[:60]}")
+    return dict(label=label, role=role, subjects=subjects, what=clean(what), facts=facts, points_to=points,
+                need_more=need, reason=clean(reason), title_zh=clean(heading or ""))
+
+
+def _objects(path: Path, label: str):
+    try:
+        if not path.is_file() or path.is_symlink() or path.stat().st_size > MAX_BYTES:
+            raise ValueError("不是普通文件，或超过 20 MB")
+        data = path.read_bytes()
+        return data, [line for line in data.decode("utf-8").splitlines() if line.strip()]
+    except (OSError, ValueError) as exc:
+        raise CollectionError(f"{label}没能通过校验：{exc}") from exc
+
+
+def import_file(sdb, path: Path, *, now, export_file: Path | None = None):
+    """Refuse a bad header outright. Refuse bad rows one by one and say why."""
+    data, lines = _objects(path, "判断文件")
+    try:
+        head = json.loads(lines[0], object_pairs_hook=_unique) if lines else None
+        if not isinstance(head, dict) or set(head) != _HEADER or head["type"] != "judgments":
+            raise ValueError("第一行不是约定的文件头")
+        made = sdb.execute("SELECT * FROM exports WHERE id=?", (head["export"],)).fetchone() \
+            if type(head["export"]) is int else None
+        if not made:
+            raise ValueError("文件头里的导出编号不存在")
+        if head["standard"] != made["standard"]:
+            raise ValueError(f"标准版本和导出时的 {made['standard']} 不一致")
+        if head["source"] not in ("model", "human"):
+            raise ValueError("source 只能是 model 或 human")
+        judge = head["judge"]
+        if not isinstance(judge, str) or not clean(judge) or len(judge) > 100:
+            raise ValueError("judge 为空或过长")
+        judged = utc(head["judged_at"])
+        if judged > now + timedelta(minutes=5):
+            raise ValueError("判断时间在未来")
+    except (ValueError, TypeError, KeyError, RecursionError) as exc:
+        raise CollectionError(f"判断文件没能通过校验：{exc}") from exc
+    source = Path(export_file or made["path"])
+    sent, sent_lines = _objects(source, "导出文件")
+    if sha256(sent).hexdigest() != made["sha256"]:
+        raise CollectionError(f"导出文件 {source} 和导出时不一样，无法核对原句和链接")
+    exported = {r["id"]: r for r in map(json.loads, sent_lines[1:])}
+    snaps = {r["id"]: r for r in sdb.execute("SELECT * FROM export_items WHERE export_id=?", (made["id"],))}
+    accepted, refused = {}, []
+    for number, line in enumerate(lines[1:], 2):
+        ident = "?"
+        try:
+            row = json.loads(line, object_pairs_hook=_unique)
+            ident = row["id"] if isinstance(row, dict) and isinstance(row.get("id"), str) else "?"
+            if ident in accepted:
+                raise ValueError("编号重复")
+            accepted[ident] = _check(row, exported)
+        except (ValueError, TypeError, KeyError, RecursionError) as exc:
+            refused.append(f"  第 {number} 行 {ident}：{exc}")
+    stamp = judged.isoformat(timespec="seconds")
+    with sdb:
+        number = sdb.execute("""
+            INSERT INTO imports (at, export_id, file, sha256, judge, source, judged_at, standard, accepted, refused)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (now.isoformat(timespec="seconds"), made["id"], str(path.resolve()), sha256(data).hexdigest(),
+              clean(judge), head["source"], stamp, made["standard"], len(accepted), len(refused))).lastrowid
+        for ident, result in accepted.items():
+            snap, record = snaps[ident], exported[ident]
+            _store(sdb, dict(feed=snap["feed"], uid=snap["uid"], material=snap["material"], level=snap["level"],
+                             channel=record["channel"], origin=record["source"], title=record["title"],
+                             url=record["url"], day=record["day"]),
+                   made["standard"], head["source"], clean(judge), stamp, number, result)
+    counts = Counter(r["label"] for r in accepted.values())
+    text = [f"导出编号 {made['id']} 共 {len(snaps)} 条。收下 {len(accepted)} 条，拒收 {len(refused)} 条，"
+            f"还有 {len(snaps) - len(accepted)} 条没有判断。",
+            "收下的：" + ("，".join(f"{k} {LABELS[k]} {counts[k]}" for k in LABELS if counts[k]) or "无")]
+    if refused:
+        text += ["拒收的：", *refused]
+    return "\n".join(text), bool(refused)
+
+
+def _current(raw, sdb, sources, now, since, channels):
+    version = standard()
+    known = _known(sdb)
+    for item in materials(raw, sources, *_window(now, since), channels):
+        yield item, *current(known, item, version)
+
+
+def status(raw, sdb, sources, *, now, since=None, channels=None) -> str:
+    table, open_items = defaultdict(Counter), 0
+    for item, row, stale in _current(raw, sdb, sources, now, since, channels):
+        open_items += item.channel not in DEDICATED and not _settled(row, stale)
+        count = table[item.channel]
+        count["条目"] += 1
+        if not row:
+            count["待判断"] += 1
+        elif not _settled(row, stale):
+            count["素材已变"] += 1
+        else:
+            count["已判断"] += 1
+            count[row["label"]] += 1
+            count["要补材料"] += row["need_more"]
+    start, end = _window(now, since)
+    heads = ["条目", "已判断", "素材已变", "待判断", *LABELS, "要补材料"]
+    total = sum(table.values(), Counter())
+    lines = [f"标准版本 {standard()}，范围 {start} 至 {end} UTC。", "",
+             "渠道 | " + " | ".join(heads), "---|" + "---:|" * len(heads)]
+    lines += [f"{name} | " + " | ".join(str(count[h]) for h in heads) for name, count in sorted(table.items())]
+    lines.append("合计 | " + " | ".join(str(total[h]) for h in heads))
+    lines.append("")
+    lines.append("标签：" + "，".join(f"{k} {v}" for k, v in LABELS.items()))
+    lines.append(f"judge run 可以处理其中 {open_items} 条。官网和 GitHub 有单独的初筛命令，"
+                 f"见 {DEDICATED['official']} 和 {DEDICATED['github']}。")
+    return "\n".join(lines)
+
+
+def show(raw, sdb, sources, *, now, since=None, channels=None, labels=None, limit=None, as_json=False) -> str:
+    """Every judgment in force, skipped items included, so a wrong call can be found."""
+    if limit is not None and limit < 1:
+        raise ValueError("--limit 必须为正整数")
+    order = list(LABELS)
+    hits = [(item, row, stale) for item, row, stale in _current(raw, sdb, sources, now, since, channels)
+            if row and (not labels or row["label"] in labels)]
+    hits.sort(key=lambda h: (order.index(h[1]["label"]), h[0].channel, h[0].day, h[0].id))
+    rows = [dict(channel=item.channel, source=item.origin, title=item.title, title_zh=_title(row, "title_zh"),
+                 url=item.url, day=item.day,
+                 level=row["level"], label=row["label"], role=row["role"], subjects=json.loads(row["subjects"]),
+                 what=row["what"], facts=json.loads(row["facts"]), points_to=json.loads(row["points_to"]),
+                 need_more=bool(row["need_more"]), reason=row["reason"], judged_by=row["judge"],
+                 judged_from=row["source"], judged_at=row["judged_at"], standard=row["standard"],
+                 material_changed=stale) for item, row, stale in hits[:limit]]
+    if as_json:
+        return json.dumps(dict(matched=len(hits), items=rows), ensure_ascii=False, indent=2)
+    lines = [f"共 {len(hits)} 条，显示 {len(rows)} 条。"]
+    for row in rows:
+        marks = [LABELS[row["label"]], row["role"], "素材：" + row["level"]]
+        marks += ["要补材料"] * row["need_more"] + ["判断后素材变了"] * row["material_changed"]
+        lines += ["", f"[{row['label']}] {row['title']}", "  " + " · ".join(m for m in marks if m)]
+        if row["title_zh"] not in ("", row["title"]):
+            lines.append("  标题：" + row["title_zh"])
+        if row["what"]:
+            lines.append("  " + row["what"])
+        lines.append(f"  理由：{row['reason']}（{row['judged_by']}）")
+        lines += [f"  事实：{f['fact']}" for f in row["facts"]]
+        lines += [f"  一手出处：{u}" for u in row["points_to"]]
+        lines.append(f"  {row['source']}  {row['url']}")
+    return "\n".join(lines)
+
+
+def main(args) -> int:
+    from datetime import datetime, timezone
+
+    from . import catalog
+    from .state import DEFAULT_DIR, read_database
+
+    directory = args.data_dir or DEFAULT_DIR
+    now = datetime.now(timezone.utc)
+    if args.action == "run":
+        from .judge_run import execute
+        print(execute(directory, since=args.since, channels=args.channel, client=args.client, limit=args.limit))
+        return 0
+    if getattr(args, "channel", None) == ["papers"]:
+        raise ValueError("论文使用独立的摘要初筛，请用 ./news paper-review --status 查看进度")
+    if args.action == "import":
+        with screened(directory) as sdb:
+            text, refused = import_file(sdb, args.file, now=now, export_file=args.export_file)
+        print(text)
+        return 1 if refused else 0
+    sources = catalog.load()
+    with read_database(directory) as raw, screened(directory, create=args.action == "export") as sdb:
+        if args.action == "export":
+            text = export(raw, sdb, sources, args.output, now=now, since=args.since, channels=args.channel,
+                          per_channel=args.per_channel, limit=args.limit, again=args.again)
+        elif args.action == "status":
+            text = status(raw, sdb, sources, now=now, since=args.since, channels=args.channel)
+        else:
+            text = show(raw, sdb, sources, now=now, since=args.since, channels=args.channel, labels=args.label,
+                        limit=args.limit, as_json=args.json)
+    print(text)
+    return 0
