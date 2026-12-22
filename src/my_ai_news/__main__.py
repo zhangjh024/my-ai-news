@@ -184,6 +184,8 @@ def run_collection(entries, args, parser):
 def main() -> int:
     parser = argparse.ArgumentParser(prog="./news", description="AI 信息采集")
     commands = parser.add_subparsers(dest="command", required=True)
+    doctor = commands.add_parser("doctor", help="检查本机环境、AI 客户端、可选工具和信源配置，不采集")
+    doctor.add_argument("--data-dir", type=Path, help="要检查的数据目录，默认检查日常使用的目录")
     web = commands.add_parser("web", help="在本机浏览原始数据和筛选结果，不联网采集")
     web.add_argument("--data-dir", type=Path, help="采集库和筛选库所在的目录")
     web.add_argument("--port", type=int, default=8765, help="本机端口，默认 8765")
@@ -430,6 +432,9 @@ def main() -> int:
                       help="按标注的发布日期回看本地记录，不登记出报")
     args = parser.parse_args()
     try:
+        if args.command == "doctor":
+            from .doctor import check
+            return check(args.data_dir)
         if args.command == "briefs":
             print(briefs.execute(args))
             return 0
