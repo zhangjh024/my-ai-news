@@ -373,7 +373,7 @@ curl -fL https://argos-net.com/v1/translate-en_zh-1_9.argosmodel -o "$model_dir/
 - `report --restore 2026-12-12` 从本机数据库补回丢失的日报，日期换成实际出报日。保存时会留一份原始 Markdown，恢复时不会覆盖已有文件或改变下一期进度。旧版已出报但没有副本时无法补回。当天文件缺失时，重复保存或在出报时间后调用 `run` 也会补回。
 - `report --published-on 2026-12-11` 回看库中标为该日期的内容。带时区的时间按 UTC 取日。这个查询不登记出报，也不能复原过去某一天实际收到的内容。
 
-默认目录为 `~/.local/share/my-ai-news/`，包含 `news.sqlite3` 和 `reports/`。指定 `--data-dir` 时，采集和出报要使用同一路径。数据留在仓库外。试跑时也可以先设环境变量 `MY_AI_NEWS_DATA_DIR`，之后不带 `--data-dir` 的命令都用这个目录，两个都写时以 `--data-dir` 为准。
+默认目录为 `~/.local/share/my-ai-news/`，包含 `news.sqlite3` 和 `reports/`。指定 `--data-dir` 时，采集和出报要使用同一路径。数据留在仓库外，设在项目文件夹里会被程序拒绝。试跑时也可以先设环境变量 `MY_AI_NEWS_DATA_DIR`，之后不带 `--data-dir` 的命令都用这个目录，两个都写时以 `--data-dir` 为准。
 
 ## 复核分类筛选
 
