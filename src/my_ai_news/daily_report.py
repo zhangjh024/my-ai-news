@@ -350,21 +350,58 @@ def last(directory, count=1) -> str:
     return "\n".join(lines)
 
 
-def plan(directory, config, now) -> str:
-    """What a call would start right now. Nothing is written."""
+PER = {"github": "每个观察日", "papers": "每一期"}  # What a limit of these two stages is counted by.
+
+
+def _steps(ctx, late) -> list[str]:
+    """Every step of a review pass in the order it runs, with the client it would use. A pass writes to
+    the libraries and spends a subscription, so whoever looks first should see which steps and whose."""
+    from . import reader_zh
+
+    config = ctx.config
+    since = (ctx.now.date() - timedelta(days=config.window_days - 1)).isoformat()
+    lines = []
+    for key, stage, client, _ in daily_process.stages(ctx, late, since):
+        most = f"，{PER.get(stage, '')}最多 {config.limits[stage]} 条" if stage in config.limits else ""
+        lines.append(f"  - {daily_process.TITLES[key]}：" + (client + most if client else "没有指定客户端，不运行"))
+    if config.translate:
+        lines.append("  - 阅读页译文：" + ("本机翻译模型" if reader_zh.MODEL.is_dir() else "没装翻译模型，跳过"))
+    return lines
+
+
+def plan(directory, config, now, *, only=None, tasks=(), force=False, client="") -> str:
+    """What a call with these options would start right now. Nothing is written."""
     lines = [f"现在运行会做这些 · 本机时间 {now.astimezone():%Y-%m-%d %H:%M}", ""]
+    ctx = daily.Context(directory, config, now, client=client)
     with book(directory, create=False) as db:
-        due = [task for task in sorted(config.tasks.values(), key=lambda task: task.every)
-               if daily.standing(db, task, now, config)[0] == "due"]
-        place, start, _ = daily_process.due(db, daily.Context(directory, config, now))
+        due = []
+        # The choice daily_collect.collect makes: work for a browser is looked at on every call until it is done.
+        for task in sorted((task for task in config.tasks.values() if not tasks or task.id in tasks),
+                           key=lambda task: task.every):
+            place = daily.standing(db, task, now, config)[0]
+            if place == "off" and not (tasks and force):
+                continue
+            if (place != "done" or force) if task.browser else (place == "due" or force):
+                due.append(task)
+        place, start, _ = daily_process.due(db, ctx)
+        late = daily_process.late_since(db, ctx)
         idle = daily.resting(db, now)
-    lines += [f"- {task.title}（每 {spoken(task.every)}）" + ("，要在浏览器里做，程序只记待办" if task.browser else "")
-              for task in due] or ["- 没有到期的采集任务"]
-    if idle:
-        lines.append("- 这些网站前不久挡住了程序，这次不请求：" + "、".join(
-            f"{host}（{local(until)} 前）" for host, until in idle.items()))
-    lines.append(f"- 集中处理：{local(stamp(start))} 这一轮" + {"due": "到期", "done": "已经做完",
-                 "waiting": "没做完，还在等待重试", "spent": "已经试够次数，等下一轮"}[place])
+    if only == "process":
+        lines.append("- 采集：这次不做，只做集中处理")
+    else:
+        lines += [f"- {task.title}（每 {spoken(task.every)}）" + ("，要在浏览器里做，程序只记待办" if task.browser else "")
+                  for task in due] or ["- 没有到期的采集任务"]
+        if idle:
+            lines.append("- 这些网站前不久挡住了程序，这次不请求：" + "、".join(
+                f"{host}（{local(until)} 前）" for host, until in idle.items()))
+    turn = f"- 集中处理：{local(stamp(start))} 这一轮"
+    if only == "collect" or (tasks and only != "process"):
+        lines.append("- 集中处理：这次不做，" + ("只做采集" if only == "collect" else "指定了采集任务时只做采集"))
+    elif place == "due" or (force and only == "process"):
+        lines.append(turn + ("到期" if place == "due" else "不管到没到期都做") + "。依次做这几步，冒号后面是这一步用的客户端：")
+        lines += _steps(ctx, late)
+    else:
+        lines.append(turn + {"done": "已经做完", "waiting": "没做完，还在等待重试", "spent": "已经试够次数，等下一轮"}[place])
     return "\n".join(lines)
 
 

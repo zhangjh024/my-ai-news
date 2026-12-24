@@ -95,6 +95,10 @@ class RoutineCase(TestCase):
     part = "collect"  # Which half a call does unless a test says otherwise.
 
     def setUp(self):
+        # Every time on the wall these tests expect is New York's, whatever zone they are run in.
+        self.addCleanup(time.tzset)
+        self.enterContext(patch.dict(os.environ, TZ="America/New_York"))
+        time.tzset()
         self.directory = Path(self.enterContext(TemporaryDirectory()))
         self.commands = Commands(self.directory)
         self.enterContext(patch.object(daily, "AGENT", self.directory / "no-agent"))
@@ -237,6 +241,30 @@ class Collecting(RoutineCase):
         self.run_once(setup, at=NOW + timedelta(minutes=30))
         self.assertEqual([call[2] for call in self.commands.calls], ["v2ex", "forum"])
         self.assertIn("确认无新增", self.status(setup, NOW + timedelta(minutes=30)))
+
+    def test_looking_first_lists_what_a_call_with_the_same_options_would_do(self):
+        setup = only("v2ex", "models", "linuxdo")
+
+        def listed(at=NOW, **options):
+            text = daily_report.plan(self.directory, setup, at, **options)
+            return [line[2:line.index("（每")] for line in text.splitlines() if "（每" in line]
+
+        self.assertEqual(listed(), ["V2EX", "Hugging Face 热门模型", "Linux.do"])
+        self.assertEqual(listed(tasks=("models",)), ["Hugging Face 热门模型"])
+        self.assertEqual(listed(only="process"), [])
+        # A task that is switched off is done only when it is both named and forced.
+        self.assertEqual((listed(tasks=("x-discover",)), listed(tasks=("x-discover",), force=True)),
+                         ([], ["X 名单外发现"]))
+        self.commands.on("--channel", "v2ex")(lambda argv, env: self.commands.read("v2ex", 1))
+        self.commands.on("--channel", "models")(lambda argv, env: self.commands.read("models"))
+        self.run_once(setup)
+        # Done for this slot. Work for a browser is looked at on every call until it is in.
+        later = NOW + timedelta(minutes=5)
+        self.assertEqual(listed(later), ["Linux.do"])
+        self.assertEqual(listed(later, force=True), ["V2EX", "Hugging Face 热门模型", "Linux.do"])
+        self.commands.calls.clear()
+        self.run_once(setup, at=later, force=True)
+        self.assertEqual([call[2] for call in self.commands.calls], ["v2ex", "models"])
 
     def test_tasks_of_one_source_due_together_share_one_request(self):
         setup = only("news", "techmeme", "wechat", "wechat-frequent", "hn", "hn-recheck", "papers", "papers-recheck")
@@ -1088,6 +1116,47 @@ class Reviewing(RoutineCase):
                                                           ["--channel", "x", "--channel", "hf-blog"]])
         self.assertEqual(code, 0)
 
+    def test_looking_first_names_each_step_of_a_pass_with_the_client_it_would_use(self):
+        setup = replace(self.setup, limits=dict(wechat=160, papers=5),
+                        ai=dict(official="claude", github="codex", papers="codex", wechat="claude", community="claude",
+                                general="claude", news="", events="codex"))
+
+        def steps(text):
+            return [line[4:] for line in text.splitlines() if line.startswith("  - ")]
+
+        text = daily_report.plan(self.directory, setup, NOW)
+        self.assertIn("- 集中处理：12-23 07:00 这一轮到期。依次做这几步", text)
+        self.assertEqual(steps(text), [
+            "官网初筛：claude", "GitHub 初筛和 README 复核：codex", "GitHub README 复核：codex",
+            "论文初筛和解读：codex，每一期最多 5 条", "公众号全文处理：claude，最多 160 条",
+            "社区帖初筛、补正文和读正文：claude", "通用筛选：claude", "事件合并：codex", "阅读页译文：没装翻译模型，跳过"])
+        # A step left without a client is said to stay off. A client named for the call does not bring it back.
+        held = replace(setup, ai={**setup.ai, "events": "", "news": "local"})
+        self.assertEqual(steps(daily_report.plan(self.directory, held, NOW))[-4:-1],
+                         ["新闻初筛：local", "通用筛选：claude", "事件合并：没有指定客户端，不运行"])
+        named = steps(daily_report.plan(self.directory, held, NOW, client="codex"))
+        self.assertEqual(named[-3:-1], ["通用筛选：codex", "事件合并：没有指定客户端，不运行"])
+        self.assertIn("公众号全文处理：codex，最多 160 条", named)
+        # What the options of the call leave out is not listed as if it would run.
+        for options in (dict(only="collect"), dict(tasks=("v2ex",))):
+            text = daily_report.plan(self.directory, setup, NOW, **options)
+            self.assertIn("- 集中处理：这次不做", text)
+            self.assertEqual(steps(text), [])
+        self.assertIn("- 采集：这次不做，只做集中处理", daily_report.plan(self.directory, setup, NOW, only="process"))
+        # The steps listed are the ones a call then starts, in that order.
+        self.run_once(held)
+        self.assertEqual([call[0] for call in self.commands.calls if "--collect-only" not in call],
+                         ["official-review", "github-review", "github-review", "paper-review", "wechat-review",
+                          "community-review", "judge", "judge"])
+        # A pass that is done is not listed again, unless one is asked for outright.
+        later = NOW + timedelta(minutes=5)
+        text = daily_report.plan(self.directory, held, later)
+        self.assertIn("- 集中处理：12-23 07:00 这一轮已经做完", text)
+        self.assertEqual(steps(text), [])
+        text = daily_report.plan(self.directory, held, later, only="process", force=True)
+        self.assertIn("- 集中处理：12-23 07:00 这一轮不管到没到期都做。依次做这几步", text)
+        self.assertEqual(steps(text)[-2], "事件合并：没有指定客户端，不运行")
+
     def test_reading_that_needs_a_browser_is_listed_before_events_are_merged(self):
         def bodies(argv, env):
             # One post only a browser can open, and one the program has simply not read yet.
@@ -1308,6 +1377,15 @@ class CommandLine(RoutineCase):
         self.assertIn("V2EX（每 30 分钟）", out)
         self.assertIn("要在浏览器里做，程序只记待办", out)
         self.assertNotIn("X 名单外发现", out)
+        # A pass writes to the libraries and spends a subscription: its steps are named before it is run.
+        self.assertIn("这一轮到期。依次做这几步，冒号后面是这一步用的客户端", out)
+        self.assertIn("\n  - 事件合并：", out)
+        out = self.call("run", "--dry-run", "--only", "collect")[1]
+        self.assertIn("- 集中处理：这次不做，只做采集", out)
+        self.assertNotIn("事件合并", out)
+        out = self.call("run", "--dry-run", "--only", "process", "--client", "codex")[1]
+        self.assertIn("- 采集：这次不做，只做集中处理", out)
+        self.assertNotIn("：claude", out)
         self.assertIn("还没有运行过", self.call("status")[1])
         self.assertEqual(self.call("todo")[1].strip(), "没有待办。")
         self.assertIn("没有运行记录", self.call("report", "--days", "3")[1])
