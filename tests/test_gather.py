@@ -102,8 +102,9 @@ class GatherTest(TestCase):
         message = xml(entry(7, 1))
         thread = result(dict(story(7, "https://example.org/News"), title="AI"))
         board = page(paper())
+        # The second call reads the trending board again. The search of the day is not repeated.
         self.client.get.side_effect = [site, repo, hits, message, thread, board,
-                                       site, message, thread, board]
+                                       site, repo, message, thread, board]
         args = ("--channel", "official", "--source", "a", "--channel", "github",
                 "--channel", "wechat", "--account", "Sample", "--channel", "hn", "--hn-date", str(DAY),
                 "--channel", "papers")
@@ -113,7 +114,8 @@ class GatherTest(TestCase):
             code, out, err = self.call(*args)
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(out.count("首次入库 0"), 5)
-        self.assertEqual(self.client.get.call_count, 10)
+        self.assertIn("当天第 2 次读取", out)
+        self.assertEqual(self.client.get.call_count, 11)
         with read_database(self.directory) as db:
             self.assertEqual({r[0] for r in db.execute("SELECT feed FROM channel_entries")},
                              {"trending", "github-search", "wechat/Sample", "hn", "papers"})
@@ -128,11 +130,11 @@ class GatherTest(TestCase):
         now = datetime.now(timezone.utc)
         home = with_id("Org/Tool", 14).replace(b"</h2>", b"</h2><p>AI tool</p>")
         hits = api((14, "Org/Tool", 121, "For AI"), (21, "Other/App", 102), day=now.date(), total=4)
-        self.client.get.side_effect = [home, hits]
+        self.client.get.side_effect = [home, hits, home]
         args = ("--channel", "github")
         self.assertIn("搜索 2 / 4", self.call(*args)[1])
         self.assertIn("首次入库 0", self.call(*args)[1])
-        self.assertEqual(self.client.get.call_count, 2)
+        self.assertEqual(self.client.get.call_count, 3)
         with read_database(self.directory) as db:
             rows = {r["feed"]: json.loads(r["item"]) for r in db.execute(
                 "SELECT * FROM channel_entries WHERE uid='id:14'")}
@@ -279,7 +281,7 @@ class GatherTest(TestCase):
 
         shared = "https://example.org/model/?utm_source=hn"
         a, b = [dict(story(n, shared), title="AI model") for n in [1, 2]]
-        no_link = dict(story(3, None), title="Ask HN: AI?")
+        no_link = dict(story(3, None), title="Ask HN: AI?", story_text="Which agent do you use?<p>I&#x27;m on <i>two</i>.")
         log = dict(story(4, "https://example.org/changelog/"), title="Model")
         self.client.get.side_effect = [result(a, b, no_link, log), result(dict(a, points=105), b, no_link)]
         args = ("--channel", "hn", "--hn-date", str(DAY))
@@ -292,6 +294,9 @@ class GatherTest(TestCase):
             self.assertEqual(a["metrics"]["points"], 105)
             self.assertNotEqual(a["via"], b["via"])
             self.assertEqual(c["url"], c["via"])
+            # Only what the author wrote under the title is kept, as text. A bare link has nothing to keep.
+            self.assertEqual([tuple(r) for r in db.execute("SELECT uid,body,run FROM channel_bodies")],
+                             [("3", "Which agent do you use?\nI'm on two.", 1)])
 
     def test_hn_overlapping_recheck_keeps_the_good_day_if_the_other_failed(self):
         from datetime import datetime, timezone
@@ -318,6 +323,23 @@ class GatherTest(TestCase):
         self.assertEqual(self.call("--channel", "hn", "--hn-date", "2999-01-01")[0], 1)
         self.assertEqual(self.call("--channel", "papers", "--hn-date", str(first))[0], 1)
 
+    def test_hn_days_missed_since_the_last_runs_are_read_too_but_a_new_library_starts_with_two(self):
+        from datetime import datetime, timedelta, timezone
+        from my_ai_news.discussions import Discussion
+
+        today = datetime.now(timezone.utc).date()
+        post = Discussion(11, datetime.now(timezone.utc), 60, 5, "", "Ask HN")
+
+        def days(*args):
+            with patch("my_ai_news.discussions.lookup", return_value=[post]) as fetch:
+                self.assertEqual(self.call("--channel", "hn", *args)[0], 0)
+            return [(today - c.args[1]).days for c in fetch.call_args_list]
+
+        self.assertEqual(days(), [1, 2])
+        self.assertEqual(days("--hn-date", str(today - timedelta(days=6))), [6])
+        self.assertEqual(days(), [1, 2, 3, 4, 5])
+        self.assertEqual(days(), [1, 2])
+
     def test_interruption_is_visible_until_a_success_and_does_not_erase_last_entry(self):
         self.client.get.side_effect = [page(paper()), KeyboardInterrupt(), page(paper())]
         args = ("--channel", "papers")
@@ -337,7 +359,7 @@ class GatherTest(TestCase):
     def test_public_v2ex_topics_preserve_only_explicit_repository_links_and_post_time(self):
         thread = "https://www.v2ex.com/t/8"
         repo = "https://github.com/Team/Demo"
-        body = "".join(f'<a href="{url}">link</a>' for url in (
+        body = "<p>做了个 Agent 工具<img src='a.png'></p>" + "".join(f'<a href="{url}">link</a>' for url in (
             repo, repo, repo + "/issues/9", repo + "/blob/main/CHANGELOG.md", "https://other.org"))
         post = dict(id=8, title="AI Agent", url=thread, created=1769904000, last_touched=1,
                     replies=0, deleted=0, node=dict(name="share"), content_rendered=body,
@@ -360,6 +382,9 @@ class GatherTest(TestCase):
             self.assertEqual(item["published"], "2026-02-01T00:00:00+00:00")
             self.assertEqual(item["metrics"]["comments"], 5)
             self.assertEqual([r["kind"] for r in item["metrics"]["references"]], ["项目", "issue"])
+            # The first post comes with the list. It is saved once and replies never are.
+            self.assertEqual([tuple(r) for r in db.execute("SELECT uid,body,run FROM channel_bodies")],
+                             [("8", "做了个 Agent 工具 [图片]\nlinklinklinklinklink", 1)])
 
     def test_invalid_batch_not_partially_recorded_and_changelogs_not_selected(self):
         self.client.get.return_value = page(paper())

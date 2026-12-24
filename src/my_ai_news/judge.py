@@ -16,8 +16,10 @@ import re
 import sqlite3
 import unicodedata
 
+from . import x_timeline
 from .agent_files import _unique, utc
-from .events import _utc_day, observations
+from .events import Evidence, _utc_day, observations
+from .gather import Signal
 from .http import CollectionError
 from .items import clean
 from .priority import _PROMOTION
@@ -28,13 +30,16 @@ LIMIT = 2000  # Characters of lead or body handed to the reader.
 MAX_BYTES = 20_000_000
 LABELS = {"V": "有价值", "L": "信息量低", "E": "活动招聘", "M": "营销教程", "A": "节目", "O": "无关", "?": "看不出"}
 ROLES = ("一手", "转述", "讨论")
+NEWS_STANDARD = "news-v2"
 # Paused leaderboard snapshots stay in the archive, outside judging and the reader.
 BOARDS = {"skills", "terminal-bench", "arena"}
 COMMUNITY = {"hn", "v2ex", "reddit", "linuxdo", "jike", "forum"}
 COMMUNITY_REVIEW = COMMUNITY | {"producthunt"}
 # These have a first pass of their own, so judge run leaves them alone.
-DEDICATED = {"official": "official-review", "github": "github-review", "papers": "paper-review"}
-_HEAT = ("points", "likes", "votes", "comments", "replies", "reposts", "views", "stars", "today", "growth", "rank")
+DEDICATED = {"official": "official-review", "github": "github-review", "papers": "paper-review",
+             "wechat": "wechat-review", **dict.fromkeys(sorted(COMMUNITY_REVIEW), "community-review")}
+_HEAT = ("points", "likes", "votes", "comments", "replies", "reposts", "quotes", "views", "bookmarks", "stars",
+         "today", "growth", "rank")
 _FIELDS = ("publisher", "tags", "node", "category", "subreddit", "repo", "byline", "relation", "group", "listed",
            "created", "name")
 _NEWS_LEVELS = {"全文": "全文", "只有开头": "开头", "只有导语": "导语", "只有标题": "标题"}
@@ -130,6 +135,29 @@ def title_rules(doc: str) -> str:
     return match[1].split("{{文章内容}}")[0].removesuffix("文章内容\n").strip()
 
 
+def item_id(feed: str, uid: str) -> str:
+    return sha256(f"{feed}\0{uid}".encode()).hexdigest()[:12]
+
+
+def excerpt(feed: str, body: str) -> tuple[str, bool]:
+    """What a reader is handed of a saved body, and whether it was cut. A WeChat article is read whole."""
+    if feed.startswith("wechat/"):
+        return body.strip(), False
+    return body[:LIMIT].strip(), len(body) > LIMIT
+
+
+def surround(db, heads):
+    """Many X posts mean little without the one they quote or answer. It follows the author's own words."""
+    for key, (own, cut) in heads.items():
+        if key[0].startswith("x/"):
+            heads[key] = x_timeline.plain(own), cut
+    for key, context in x_timeline.contexts(db, lambda key: LIMIT - len(heads.get(key, ("",))[0])).items():
+        own, cut = heads.get(key, ("", False))
+        room = LIMIT - len(context) - 2
+        heads[key] = ("\n\n".join(filter(None, (own[:room].strip(), context))), cut or len(own) > room)
+    return heads
+
+
 @dataclass(frozen=True)
 class Material:
     feed: str
@@ -157,12 +185,14 @@ class Material:
 
     @property
     def id(self) -> str:
-        return sha256(f"{self.feed}\0{self.uid}".encode()).hexdigest()[:12]
+        return item_id(self.feed, self.uid)
 
     @property
     def digest(self) -> str:
         """Heat is left out. A post gaining points is not new material."""
         fields = [self.title, self.text, self.level, self.url]
+        if self.channel == "news" and (self.links or self.truncated):
+            fields.extend((self.links, self.truncated))
         if self.initial:
             fields.append(self.initial.digest)
             if self.body_source:
@@ -207,14 +237,26 @@ def supplements(db, channels=None):
                 "SELECT feed,uid,base_digest,body,observed,kind,url FROM community_bodies c "
                 "WHERE kind!='即刻原文' " + condition):
             result[feed, uid, digest] = (text, at, kind, url)
+    if (not channels or COMMUNITY_REVIEW.intersection(channels)) and db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='channel_bodies'").fetchone():
+        # A post saved at collection needs no fetching to be read whole. It is handed out apart from the first
+        # reading when it is longer than that takes, or when it only came after the post was first collected:
+        # whatever was judged from the title alone must stay as it was.
+        for feed, uid, text, at, late in db.execute(
+                "SELECT b.feed,b.uid,b.body,r.observed,b.run>e.first_run FROM channel_bodies b "
+                "JOIN channel_entries e ON e.feed=b.feed AND e.uid=b.uid JOIN channel_runs r ON r.id=b.run "
+                "WHERE (length(b.body)>? OR b.run>e.first_run) AND b.feed NOT LIKE 'wechat/%'", (LIMIT,)):
+            if feed.partition("/")[0] in COMMUNITY_REVIEW:
+                result[feed, uid] = (text.strip(), at, bool(late))
     return result
 
 
 def _from_evidence(ref, bodies, supplements=None) -> Material:
     item, metrics = ref.item, ref.item.metrics
     text, level, cut = "", "标题", False
-    if body := bodies.get((ref.feed, item.uid)):
-        text, level, cut = body[0], "全文", body[1]
+    saved = supplements.get((ref.feed, item.uid)) if supplements and ref.channel in COMMUNITY_REVIEW else None
+    if (body := bodies.get((ref.feed, item.uid))) and not (saved and saved[2]):
+        text, level, cut = body[0], "开头" if metrics.get("opening") else "全文", body[1]
     elif ref.channel == "models":
         level = "结构化"
     elif metrics.get("excerpt"):
@@ -229,9 +271,11 @@ def _from_evidence(ref, bodies, supplements=None) -> Material:
         ref.feed, item.uid, ref.channel, ref.label, clean(item.title), item.url, item.published, ref.day, _basis(ref),
         level, text, cut, item.via if thread else "",
         {k: metrics[k] for k in _HEAT if type(metrics.get(k)) in (int, float)},
-        {k: metrics[k] for k in _FIELDS if metrics.get(k) not in (None, "", [], ())},
-        tuple(u for u in _links(refs, _URL.findall(text)) if u != item.url),
-        f"疑似成批刷量，同批 {batch['size']} 个" if batch else "")
+        {k: metrics[k] for k in _FIELDS if metrics.get(k) not in (None, "", [], ())}
+        | (x_timeline.about(ref.feed, metrics) if ref.channel == "x" else {}),
+        tuple(u for u in _links(refs, metrics.get("links", ()), [metrics.get("quoted_url")], _URL.findall(text))
+              if u != item.url),
+        f"疑似成批刷量，同批 {batch['size']} 个" if batch else "原帖后来读不到，可能已被删除" if metrics.get("gone") else "")
     if supplements and material.channel == "github" and not material.note:
         cached = supplements.get((material.feed, material.uid, material.digest))
         if cached:
@@ -239,23 +283,38 @@ def _from_evidence(ref, bodies, supplements=None) -> Material:
             return replace(material, initial=material, text=body, level="全文", truncated=False, readme_at=observed)
     if supplements and material.channel in COMMUNITY_REVIEW:
         cached = supplements.get((material.feed, material.uid, material.digest))
+        if not cached and saved:
+            material = _supplemented(material, *saved[:2], "即刻原文" if material.channel == "jike" else "主帖",
+                                     material.discussion or material.url)
+            # The page it links to, when the author's own words turned out not to be enough.
+            cached = supplements.get((material.feed, material.uid, material.digest))
         if cached:
-            body, observed, kind, url = cached
-            level = {"摘要": "导语", "开头": "开头", "产品介绍": "导语"}.get(kind, "全文")
-            return replace(material, initial=material, text=body, level=level, truncated=False,
-                           body_kind=kind, body_source=url, body_at=observed)
+            return _supplemented(material, *cached)
     return material
 
 
-def _news(db, start, end):
-    """news-text keeps its articles outside the gathered channels."""
+def _supplemented(material, body, observed, kind, url):
+    level = {"摘要": "导语", "开头": "开头", "产品介绍": "导语"}.get(kind, "全文")
+    return replace(material, initial=material, text=body, level=level, truncated=False,
+                   body_kind=kind, body_source=url, body_at=observed)
+
+
+def _news(db, start, end, *, also=(), ready=False):
+    """news-text keeps its articles outside the gathered channels.
+
+    ready leaves out an article whose page is still to be read: what is judged from a listing now
+    would only be judged again once the page is in.
+    """
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='news_articles'").fetchone():
         return
-    from .news_text import load
+    from .news_text import load, unread
     names = {s.id: s.name for s in load()}
+    waiting = unread(db) if ready else ()
     for row in db.execute("SELECT * FROM news_articles ORDER BY rowid"):
         day = _utc_day(row["published"]) or _utc_day(row["first_seen"])
-        if not start <= day <= end:
+        if not start <= day <= end and not (also and item_id("news/" + row["site"], row["key"]) in also):
+            continue
+        if row["key"] in waiting:
             continue
         level = _NEWS_LEVELS.get(row["level"], "标题")
         text = "" if level == "标题" else (row["body"] or row["dek"]).strip()
@@ -263,18 +322,71 @@ def _news(db, start, end):
             "news/" + row["site"], row["key"], "news", "新闻 · " + names.get(row["site"], row["site"]),
             clean(row["title"]), row["url"], row["published"], day,
             "发表" if _utc_day(row["published"]) else "首次发现", level, text[:LIMIT], len(text) > LIMIT,
-            links=tuple(u for u in _links(json.loads(row["links"])) if u != row["url"]))
+            # These are parsed hrefs. Keep punctuation in the exact collected addresses.
+            links=tuple(dict.fromkeys(u for u in json.loads(row["links"]) if isinstance(u, str)
+                                      and u.startswith(("http://", "https://")) and u != row["url"]))[:20])
 
 
-def materials(db, sources, start: str, end: str, channels=None):
-    """Every collected item in the window, with what a reader may see of it."""
+def late(db, since: str, before: str) -> set[str]:
+    """Items that only came in since that moment although their own day lies before the given one.
+
+    A range of days passes these over: a post that reached the line a week after it was written, what a
+    collection caught up on after a stop, an older report a listing names only now, a text that arrived
+    after its title. What the very first reading of a source brought along is its back catalogue, and stays out.
+    """
+    tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    found = set()
+    if "channel_entries" in tables:
+        # A text that arrived after its entry counts whenever the entry itself was first stored.
+        bodies = ("OR EXISTS (SELECT 1 FROM channel_bodies b JOIN channel_runs r ON r.id=b.run "
+                  "WHERE b.feed=e.feed AND b.uid=e.uid AND b.run>e.first_run AND r.observed>=:since)"
+                  if "channel_bodies" in tables else "")
+        for feed, raw, seen in db.execute(f"""
+                SELECT e.feed, e.item, f.observed FROM channel_entries e JOIN channel_runs f ON f.id=e.first_run
+                WHERE (f.observed>=:since AND e.first_run>(
+                    SELECT min(b.id) FROM channel_runs b WHERE b.feed=e.feed AND b.status IN ('ok','partial')))
+                {bodies}
+                """, dict(since=since)):
+            ref = Evidence(feed, "", Signal(**json.loads(raw)), seen, seen)
+            if ref.channel not in BOARDS and (ref.day or seen[:10]) < before:
+                found.add(item_id(feed, ref.item.uid))
+    if "news_articles" in tables:
+        for site, key, published, seen in db.execute("""
+                SELECT site, key, published, first_seen FROM news_articles a
+                WHERE (first_seen>=:since OR (read_at>=:since AND read_at>first_seen AND via='文章页'))
+                AND first_seen>(SELECT min(first_seen) FROM news_articles b WHERE b.site=a.site)
+                """, dict(since=since)):
+            if (_utc_day(published) or _utc_day(seen)) < before:
+                found.add(item_id("news/" + site, key))
+    if "entries" in tables:
+        for source, key, published, seen in db.execute("""
+                SELECT source, key, json_extract(item,'$.published'), first_seen FROM entries e
+                WHERE first_seen>=:since AND first_seen>(
+                    SELECT min(observed) FROM runs r WHERE r.source=e.source AND r.status='baseline')
+                """, dict(since=since)):
+            if (_utc_day(published) or _utc_day(seen)) < before:
+                found.add(item_id("official/" + source, key))
+    return found
+
+
+def materials(db, sources, start: str, end: str, channels=None, *, skip=(), also=(), ready=False):
+    """Every collected item in the window, with what a reader may see of it.
+
+    skip leaves whole channels out. also names item ids that are wanted whatever their day.
+    ready leaves out news articles whose page is still to be read.
+    """
     bodies = {}
     extra = supplements(db, channels)
-    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='channel_bodies'").fetchone():
-        for row in db.execute("SELECT feed, uid, substr(body, 1, ?) AS head, length(body) AS size FROM channel_bodies",
-                              (LIMIT,)):
+    saved = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='channel_bodies'").fetchone()
+    if saved:
+        # WeChat articles are read whole. Only the wanted ones are loaded, further down,
+        # so a growing archive costs neither memory nor a scan of every article.
+        for row in db.execute("SELECT feed, uid, substr(body, 1, ?) AS head, length(body) AS size FROM channel_bodies "
+                              "WHERE feed NOT LIKE 'wechat/%'", (LIMIT,)):
             if head := row["head"].strip():
                 bodies[row["feed"], row["uid"]] = (head, row["size"] > LIMIT)
+        if not channels or "x" in channels:
+            surround(db, bodies)
     # A first collection also brings in the back catalogue. Without a publication
     # date those pages cannot be told from this week's, so they are left unread.
     baseline = {"official/" + source: seen for source, seen in db.execute(
@@ -282,7 +394,9 @@ def materials(db, sources, start: str, end: str, channels=None):
     for ref in observations(db, sources):
         if ref.channel == "papers":
             continue  # paper-review reads complete abstracts with a separate rubric.
-        if ref.channel in BOARDS or (channels and ref.channel not in channels) or not _in_window(ref, start, end):
+        if ref.channel in BOARDS or ref.channel in skip or (channels and ref.channel not in channels):
+            continue
+        if not _in_window(ref, start, end) and not (also and item_id(ref.feed, ref.item.uid) in also):
             continue
         if not _utc_day(ref.item.published) and ref.first_seen <= baseline.get(ref.feed, ""):
             continue
@@ -290,9 +404,14 @@ def materials(db, sources, start: str, end: str, channels=None):
         group = ref.item.metrics.get("group") if ref.channel == "models" else None
         if group and group.casefold() != ref.item.uid.casefold():
             continue
+        if saved and ref.channel == "wechat":
+            row = db.execute("SELECT body FROM channel_bodies WHERE feed=? AND uid=?",
+                             (ref.feed, ref.item.uid)).fetchone()
+            if row and (whole := excerpt(ref.feed, row["body"]))[0]:
+                bodies[ref.feed, ref.item.uid] = whole
         yield _from_evidence(ref, bodies, extra)
     if not channels or "news" in channels:
-        yield from _news(db, start, end)
+        yield from _news(db, start, end, also=also, ready=ready)
 
 
 def _rule(item: Material):
@@ -332,6 +451,9 @@ def _known(sdb):
     if "judgments" not in tables:
         return rows
     fields, joins = ["j.*"], []
+    if "news_analysis" in tables:
+        fields.extend(("n.decision AS news_decision", "n.quote AS news_quote", "n.check_points AS news_questions"))
+        joins.append("LEFT JOIN news_analysis n ON j.id=n.judgment_id")
     if "github_analysis" in tables:
         fields.extend(("a.title_zh", "a.category"))
         joins.append("LEFT JOIN github_analysis a ON j.id=a.judgment_id AND j.import_id IS NULL")
@@ -345,6 +467,13 @@ def _known(sdb):
     for row in sdb.execute(query):
         rows[row["feed"], row["uid"]].append(row)
     return rows
+
+
+def news_details(row):
+    if row and "news_decision" in row.keys() and row["news_decision"]:
+        return dict(decision=row["news_decision"], quote=row["news_quote"],
+                    check_points=json.loads(row["news_questions"]))
+    return {}
 
 
 def verdict(rows, digest: str, version: str):
@@ -369,12 +498,15 @@ def _settled(row, stale) -> bool:
     return bool(row) and (row["source"] == "human" or not stale)
 
 
-def current(known, item, version):
+def current(known, item, version, *, news_v2=False):
     rows = known.get((item.feed, item.uid), ())
+    # Keep legacy judgments readable until the first dedicated pass. Human corrections always win.
+    if item.channel == "news" and (news_v2 or any(r["standard"] == NEWS_STANDARD for r in rows)):
+        version = NEWS_STANDARD
     if item.channel == "github":
         # A batch flag can appear or disappear without changing the description.
         rows = [r for r in rows if r["source"] == "human" or (r["source"] == "rule") == bool(item.note)]
-    if item.initial:
+    while item.initial:
         row, stale = verdict(rows, item.digest, version)
         if _settled(row, stale):
             return row, stale
@@ -432,11 +564,11 @@ def _window(now, since):
     return start.isoformat(), today.isoformat()
 
 
-def waiting(items, known, version, again=False):
+def waiting(items, known, version, again=False, *, news_v2=False):
     """Split items into those for a reader and those a rule settles, and count the ones already judged."""
     pending, ruled, settled = [], [], 0
     for item in items:
-        if _settled(*current(known, item, version)) and not again:
+        if _settled(*current(known, item, version, news_v2=news_v2)) and not again:
             settled += 1
         elif rule := _rule(item):
             ruled.append((item, rule))
@@ -453,7 +585,11 @@ def export(raw, sdb, sources, output: Path, *, now, since=None, channels=None, p
         raise ValueError("条数必须为正整数")
     if output.exists():
         raise ValueError(f"{output} 已存在，请换一个文件名")
-    pending, ruled, settled = waiting(materials(raw, sources, start, end, channels), _known(sdb), version, again)
+    # WeChat articles are read whole by their own command. A named channel still exports them,
+    # which is how a person corrects one.
+    apart = () if channels and "wechat" in channels else ("wechat",)
+    pending, ruled, settled = waiting(materials(raw, sources, start, end, channels, skip=apart, ready=True),
+                                      _known(sdb), version, again)
     total = len(pending)
     # A stable shuffle, so a small batch is a sample and not the top of one feed.
     pending.sort(key=lambda m: sha256(m.id.encode()).hexdigest())
@@ -464,6 +600,8 @@ def export(raw, sdb, sources, output: Path, *, now, since=None, channels=None, p
     stamp = now.isoformat(timespec="seconds")
     lines = [f"标准版本 {version}，范围 {start} 至 {end} UTC。",
              f"已有判断 {settled} 条，规则预筛 {len(ruled)} 条，待判断 {total} 条，本次导出 {len(pending)} 条。"]
+    if apart and not channels:
+        lines.append(f"公众号不在这里导出，请用 ./news {DEDICATED['wechat']}。要人工修订某一篇时加 --channel wechat。")
     with sdb:
         for item, rule in ruled:
             store_rule(sdb, item, version, stamp, rule)
@@ -514,7 +652,7 @@ def _words(value, most, longest, name):
     return [clean(v) for v in value]
 
 
-def _check(row, exported: dict) -> dict:
+def _check(row, exported: dict, *, allow_blank_role=False) -> dict:
     if not isinstance(row, dict) or set(row) - _EXTRA != _ROW:
         raise ValueError("字段和约定不符")
     record = exported.get(row["id"])
@@ -523,7 +661,7 @@ def _check(row, exported: dict) -> dict:
     label, role, need = row["label"], row["role"], row["need_more"]
     if label not in LABELS:
         raise ValueError("标签不在七类里")
-    if role not in ROLES and (role != "" or label in ("V", "L")):
+    if role not in ROLES and (role != "" or (not allow_blank_role and label in ("V", "L"))):
         raise ValueError("角色不在约定范围内，有价值和信息量低的条目必须填")
     if type(need) is not bool or (label == "?" and not need):
         raise ValueError("need_more 不是真假值，或者看不出的条目没有标 need_more")
@@ -637,16 +775,16 @@ def import_file(sdb, path: Path, *, now, export_file: Path | None = None):
     return "\n".join(text), bool(refused)
 
 
-def _current(raw, sdb, sources, now, since, channels):
+def _current(raw, sdb, sources, now, since, channels, *, news_v2=False):
     version = standard()
     known = _known(sdb)
     for item in materials(raw, sources, *_window(now, since), channels):
-        yield item, *current(known, item, version)
+        yield item, *current(known, item, version, news_v2=news_v2)
 
 
 def status(raw, sdb, sources, *, now, since=None, channels=None) -> str:
     table, open_items = defaultdict(Counter), 0
-    for item, row, stale in _current(raw, sdb, sources, now, since, channels):
+    for item, row, stale in _current(raw, sdb, sources, now, since, channels, news_v2=True):
         open_items += item.channel not in DEDICATED and not _settled(row, stale)
         count = table[item.channel]
         count["条目"] += 1
@@ -667,8 +805,8 @@ def status(raw, sdb, sources, *, now, since=None, channels=None) -> str:
     lines.append("合计 | " + " | ".join(str(total[h]) for h in heads))
     lines.append("")
     lines.append("标签：" + "，".join(f"{k} {v}" for k, v in LABELS.items()))
-    lines.append(f"judge run 可以处理其中 {open_items} 条。官网和 GitHub 有单独的初筛命令，"
-                 f"见 {DEDICATED['official']} 和 {DEDICATED['github']}。")
+    lines.append(f"judge run 可以处理其中 {open_items} 条。官网、GitHub、公众号和社区有单独的命令，"
+                 f"见 {DEDICATED['official']}、{DEDICATED['github']}、{DEDICATED['wechat']} 和 {DEDICATED['hn']}。")
     return "\n".join(lines)
 
 
@@ -686,12 +824,12 @@ def show(raw, sdb, sources, *, now, since=None, channels=None, labels=None, limi
                  what=row["what"], facts=json.loads(row["facts"]), points_to=json.loads(row["points_to"]),
                  need_more=bool(row["need_more"]), reason=row["reason"], judged_by=row["judge"],
                  judged_from=row["source"], judged_at=row["judged_at"], standard=row["standard"],
-                 material_changed=stale) for item, row, stale in hits[:limit]]
+                 material_changed=stale, **news_details(row)) for item, row, stale in hits[:limit]]
     if as_json:
         return json.dumps(dict(matched=len(hits), items=rows), ensure_ascii=False, indent=2)
     lines = [f"共 {len(hits)} 条，显示 {len(rows)} 条。"]
     for row in rows:
-        marks = [LABELS[row["label"]], row["role"], "素材：" + row["level"]]
+        marks = [row.get("decision", LABELS[row["label"]]), row["role"], "素材：" + row["level"]]
         marks += ["要补材料"] * row["need_more"] + ["判断后素材变了"] * row["material_changed"]
         lines += ["", f"[{row['label']}] {row['title']}", "  " + " · ".join(m for m in marks if m)]
         if row["title_zh"] not in ("", row["title"]):
@@ -701,6 +839,7 @@ def show(raw, sdb, sources, *, now, since=None, channels=None, labels=None, limi
         lines.append(f"  理由：{row['reason']}（{row['judged_by']}）")
         lines += [f"  事实：{f['fact']}" for f in row["facts"]]
         lines += [f"  一手出处：{u}" for u in row["points_to"]]
+        lines += [f"  补读问题：{q}" for q in row.get("check_points", [])]
         lines.append(f"  {row['source']}  {row['url']}")
     return "\n".join(lines)
 
@@ -715,7 +854,8 @@ def main(args) -> int:
     now = datetime.now(timezone.utc)
     if args.action == "run":
         from .judge_run import execute
-        print(execute(directory, since=args.since, channels=args.channel, client=args.client, limit=args.limit))
+        print(execute(directory, since=args.since, channels=args.channel, client=args.client, limit=args.limit,
+                      late_since=args.late_since))
         return 0
     if getattr(args, "channel", None) == ["papers"]:
         raise ValueError("论文使用独立的摘要初筛，请用 ./news paper-review --status 查看进度")

@@ -11,6 +11,21 @@ from .discussions import FORUMS
 from .http import CollectionError
 
 
+def _instant(value):
+    """A moment with its zone, as the libraries store one."""
+    try:
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if stamp.tzinfo is None:
+            raise ValueError
+    except ValueError:
+        raise argparse.ArgumentTypeError("需要带时区的时间，如 2026-12-23T08:00:00+00:00") from None
+    return stamp.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
+LATE = ("另外处理从这个时刻起才入库、但日期早于范围的条目，时间要带时区。"
+        "第一次采集某个信源时带进来的旧内容不算")
+
+
 def run_collection(entries, args, parser):
     from .http import Client
     from .report import (file_differs, published_draft, published_on, render, report_path,
@@ -76,7 +91,7 @@ def run_collection(entries, args, parser):
         from .trending import capture, render_daily
         connection = read_database if args.on else database
         with connection(directory) as db:
-            day = args.on or capture(db, Client(), datetime.now(timezone.utc))
+            day = args.on or capture(db, Client(), datetime.now(timezone.utc), again=False)
             body = render_daily(db, day)
         print(body, end="")
         return 0
@@ -249,7 +264,17 @@ def main() -> int:
     search_mode.add_argument("--on", type=date.fromisoformat, metavar="YYYY-MM-DD",
                              help="只读查看指定 UTC 观察日的已有搜索快照")
     search.add_argument("--all", action="store_true", help="列出全部仓库，默认只列今天第一次出现的和涨得快的")
+    news_clients = ("codex", "claude", "local")
+    news_ai = commands.add_parser("news-review", help="新闻 V2 初筛，默认最近 7 个 UTC 日，保留人工判断")
+    news_ai.add_argument("--data-dir", type=Path)
+    news_ai.add_argument("--site", action="append", help="只处理指定媒体 ID，可重复")
+    news_ai.add_argument("--since", type=date.fromisoformat, metavar="YYYY-MM-DD")
+    news_ai.add_argument("--limit", type=int, help="最多新筛多少条，最新优先")
+    news_mode = news_ai.add_mutually_exclusive_group(required=True)
+    news_mode.add_argument("--status", action="store_true", help="只看各档、需补读和待筛数量")
+    news_mode.add_argument("--client", choices=news_clients, help="local 只调用本机新闻 API 程序")
     news_text = commands.add_parser("news-text", help="按新闻清单试读各家文章正文并存档，供后续判断，不出报")
+    news_text.add_argument("--client", choices=news_clients, help="与 --review 一起指定新闻初筛客户端")
     news_text.add_argument("--data-dir", type=Path, help="本地状态目录，试跑请用临时目录")
     news_text.add_argument("--site", action="append", help="只读指定网站 ID，可重复，默认全部")
     news_text.add_argument("--limit", type=int, default=5, help="每家每次最多新读几篇文章页，默认 5")
@@ -257,9 +282,57 @@ def main() -> int:
     news_text.add_argument("--since", type=date.fromisoformat, metavar="YYYY-MM-DD",
                            help="与 --export 一起用，只导出这天及以后首次存下的")
     text_mode = news_text.add_mutually_exclusive_group()
+    text_mode.add_argument("--review", action="store_true", help="采集后用 V2 筛选最近 7 个 UTC 日的待筛新闻")
     text_mode.add_argument("--replay", action="store_true", help="不联网，用存下的原始网页按现有规则重新提取")
     text_mode.add_argument("--summary", action="store_true", help="不联网，按网站看已存文章的完整度")
     text_mode.add_argument("--export", action="store_true", help="不联网，每行输出一篇已存文章的 JSON")
+    chrome = commands.add_parser("news-chrome", help="六家新闻媒体的 Chrome 补采、去重入库和正文复核")
+    chrome.set_defaults(action="plan", site=None, since=None, until=None, data_dir=None)
+    browser_steps = chrome.add_subparsers(dest="step")
+    for action, help_text in (
+            ("plan", "查看栏目任务、日期和断点"), ("script", "输出当前栏目的 Chrome 只读提取表达式"),
+            ("preview", "核对 Chrome 列表中的候选编号"),
+            ("import", "校验并合并到新闻库"), ("mark", "记录栏目断点或完成日"),
+            ("screen", "只用指定客户端初筛六家的库内新闻，默认最近七天"),
+            ("status", "查看媒体数量及各栏目进度"), ("queue", "列出初筛后需要确认重点或核对的报道"),
+            ("review", "记录正文可读范围和复核结果，不保存原文")):
+        step = browser_steps.add_parser(action, help=help_text)
+        step.set_defaults(action=action)
+        step.add_argument("--data-dir", type=Path, help="与 news-text 使用同一目录")
+        if action in ("plan", "status", "queue", "screen"):
+            step.add_argument("--site", action="append", choices=("bloomberg", "reuters", "wsj", "ft", "nyt", "wapo"))
+        if action in ("plan", "preview", "import", "queue"):
+            step.add_argument("--since", type=date.fromisoformat, metavar="YYYY-MM-DD")
+            step.add_argument("--until", type=date.fromisoformat, metavar="YYYY-MM-DD")
+        if action in ("preview", "import"):
+            step.add_argument("files", nargs="+", type=Path, metavar="JSON")
+        if action == "import":
+            selected = step.add_mutually_exclusive_group(required=True)
+            selected.add_argument("--pick", type=Path, help="从 preview 选出的编号文件，空白分隔")
+            selected.add_argument("--all", action="store_true", help="仅用于已选好的报道")
+            step.add_argument("--dry-run", action="store_true", help="在内存副本核算，不落库")
+        if action in ("mark", "script"):
+            step.add_argument("--site", required=True, choices=("bloomberg", "reuters", "wsj", "ft", "nyt", "wapo"))
+            step.add_argument("--section", required=True)
+        if action == "mark":
+            step.add_argument("--state", required=True, choices=("done", "partial", "blocked"))
+            step.add_argument("--cursor", default="", help="中断页、最后核对的位置和原因")
+            step.add_argument("--since", type=date.fromisoformat, metavar="YYYY-MM-DD", help="中断时保留原起点")
+            step.add_argument("--until", type=date.fromisoformat, metavar="YYYY-MM-DD")
+        if action == "queue":
+            step.add_argument("--retry", action="store_true", help="也列出上次未读全的报道")
+        if action == "screen":
+            step.add_argument("--client", choices=news_clients, required=True)
+            step.add_argument("--since", type=date.fromisoformat, metavar="YYYY-MM-DD")
+            step.add_argument("--limit", type=int, help="最多处理多少条待判断的新闻")
+        if action == "review":
+            step.add_argument("file", type=Path)
+    x_accounts = commands.add_parser("x-accounts", help="查看 X 清单账号有没有数字 ID，默认不联网")
+    action = x_accounts.add_mutually_exclusive_group()
+    action.add_argument("--fill", action="store_true", help="查出缺的数字 ID，写进 config/x-accounts.toml")
+    action.add_argument("--check", action="store_true", help="按 ID 逐个核对账号有没有改名，只读")
+    x_accounts.add_argument("--post", action="append", metavar="URL",
+                            help="配合 --fill，按用户名查不到时给一条该账号发的帖子，可重复")
     x_task = commands.add_parser("x-task", help="从 X 清单生成独立的只读任务，不联网")
     x_task.add_argument("--handle", action="append", required=True, help="清单中的 X 账号，可重复")
     x_task.add_argument("--date", type=date.fromisoformat, help="已结束的 UTC 发帖日，默认昨天")
@@ -268,35 +341,51 @@ def main() -> int:
     probe.add_argument("--task", type=Path, required=True, help="x-task 创建的目录")
     probe.add_argument("--timeout", type=int, default=180, help="等待秒数，默认 180")
     discover = commands.add_parser("x-discover", allow_abbrev=False,
-                                   help="用 Grok Bot 和 Build 独立搜索近 48 小时英文 X 帖，合并去重，不写库")
+                                   help="用 Grok Bot 和 Build 独立搜索近 48 小时英文 X 帖，合并去重，重读原帖后入库")
     action = discover.add_mutually_exclusive_group(required=True)
     action.add_argument("--check", action="store_true", help="离线检查 Webhook、已核对的例程版本和 Build 路径")
     action.add_argument("--preview", action="store_true", help="仅显示两个入口共用的搜索提示词")
     action.add_argument("--record-bot-rule", type=Path, metavar="FILE", help="离线核对从 Bot 读回的例程并登记版本")
-    action.add_argument("--once", metavar="NAME", help="新任务，Bot 和 Build 各提交一次，消耗 Grok 额度")
-    action.add_argument("--verify", metavar="NAME", help="离线核对已有任务并合并结果，不重发")
+    action.add_argument("--once", metavar="NAME",
+                        help="新任务，Bot 和 Build 各提交一次，消耗 Grok 额度。候选经 FxTwitter 重读后入库")
+    action.add_argument("--verify", metavar="NAME", help="离线核对已有任务并合并结果，不重发，不写库")
+    action.add_argument("--save", metavar="NAME", help="把已有任务的候选经 FxTwitter 重读后入库，不调用 Grok，可以重复执行")
+    discover.add_argument("--data-dir", type=Path, help="入库用的采集目录，和 gather 相同。任务文件的位置不变")
     discover.add_argument("--timeout", type=int, metavar="秒", help="两端共用的超时秒数，提交默认 1500 且需大于 0，复核默认 0")
-    community = commands.add_parser("community-review", help="对社区初筛结果补正文、复核并保留前后判断")
+    community = commands.add_parser("community-review", help="社区帖的初筛、补正文和读正文定案，保留每一轮判断")
     community.add_argument("--data-dir", type=Path)
-    community.add_argument("--since", type=date.fromisoformat, help="起始日，默认含今天的七个 UTC 日")
+    community.add_argument("--since", type=date.fromisoformat, help="起始日，默认含今天的七个 UTC 日。更早的帖子不指定就不处理")
     community.add_argument("--channel", action="append", dest="channels",
                            choices=("hn", "reddit", "linuxdo", "forum", "jike", "v2ex", "producthunt"))
-    community.add_argument("--status", action="store_true", help="只读查看复核进度")
+    community.add_argument("--status", action="store_true", help="只读，按渠道看各阶段的条数和正文没取到的原因")
+    community.add_argument("--show-prompt", choices=("screen", "review"), help="只显示初筛或读正文时发给模型的提示词")
+    community.add_argument("--client", choices=("claude", "codex", "local"),
+                           help="调用模型时必填，每次只用这一种：claude 是 Sonnet 5.6 high，codex 是 Luna high，"
+                                "local 是仓库外的本机程序")
+    community.add_argument("--stage", choices=("all", "screen", "review"), default="all",
+                           help="默认初筛、补正文、读正文依次做完。screen 只初筛，review 只补正文和读正文")
     community.add_argument("--collect-only", action="store_true", help="只补正文，不调用模型")
     community.add_argument("--offline", action="store_true", help="不请求信源，只使用已采材料，仍可调用模型")
-    community.add_argument("--include-flagged", action="store_true", help="也复核其他标签中标为需要补材料的模型判断")
+    community.add_argument("--retry", action="store_true", help="上次没读到的页面现在就重试，不等间隔，也不受次数限制")
+    community.add_argument("--include-flagged", action="store_true", help="其他标签里标了需要补材料的模型判断，也补正文再读")
+    community.add_argument("--audit", type=int, default=0, metavar="N",
+                           help="抽检：从只读标题就略过的帖子里固定取 N 条补正文再读，看有多少会入选。默认不抽")
     community.add_argument("--bodies", action="append", type=Path, default=[], help="导入浏览器核对的正文 JSON，可重复")
-    community.add_argument("--tasks", type=Path, help="导出待补清单，配合 --collect-only 使用可避免调用模型")
-    community.add_argument("--client", choices=("codex", "claude", "local"), default="codex")
+    community.add_argument("--tasks", type=Path, help="导出要用浏览器补的清单，配合 --collect-only 使用可避免调用模型")
     community.add_argument("--limit", type=int, help="限制每阶段处理的条数")
+    community.add_argument("--late-since", type=_instant, metavar="TIME", help=LATE)
     review = commands.add_parser("github-review", help="筛选已采集的 GitHub 日榜和搜索结果，生成阅读页标题和概括")
     review.add_argument("--on", type=date.fromisoformat, metavar="YYYY-MM-DD", help="UTC 观察日，默认最近一次成功采集日")
+    review.add_argument("--since", type=date.fromisoformat, metavar="YYYY-MM-DD",
+                        help="依次处理这天起的每个 UTC 观察日，不和 --on 一起用")
     review.add_argument("--status", action="store_true", help="只看已有结果和待处理数量，不调用模型")
     review.add_argument("--limit", type=int, help="限制本次交给模型的项目数，不限制规则预筛")
     review.add_argument("--recheck", metavar="OWNER/REPO", action="append", help="只复核指定仓库已有的模型判断，可重复")
     review.add_argument("--data-dir", type=Path, help="与 gather 使用同一目录")
     papers_ai = commands.add_parser("paper-review", help="用完整原始摘要初筛 HF 每日论文，只解读重点论文")
     papers_ai.add_argument("--on", type=date.fromisoformat, metavar="YYYY-MM-DD", help="上榜日，默认最新一期")
+    papers_ai.add_argument("--since", type=date.fromisoformat, metavar="YYYY-MM-DD",
+                           help="依次处理这天起上榜的每一期，不和 --on 一起用")
     papers_ai.add_argument("--stage", choices=("screen", "analysis", "both"), default="both", help="初筛、解读或依次处理")
     papers_ai.add_argument("--client", choices=("codex", "claude"), help="默认 Codex Astra medium")
     papers_ai.add_argument("--limit", type=int, help="每阶段最多处理的论文数")
@@ -319,18 +408,39 @@ def main() -> int:
     action.add_argument("--list", action="store_true", dest="listing", help="列出已有结果的标题、介绍和理由，不调用模型")
     action.add_argument("--failures", action="store_true", help="列出没通过校验的记录，不调用模型")
     action.add_argument("--recheck", metavar="ID", help="重新初筛一篇，编号见 --list")
+    wechat_ai = commands.add_parser("wechat-review", help="读公众号全文，一次写完价值判断、中文标题、概括、事实和引文")
+    wechat_ai.add_argument("--client", choices=("claude", "codex", "local"),
+                           help="调用模型时必填，每次只用这一种：claude 是 Sonnet 5.6 high，codex 是 Luna high，"
+                                "local 是装在仓库外的本机程序")
+    wechat_ai.add_argument("--model", help="覆盖 claude 或 codex 的模型。配合 --import 时写实际使用的模型和推理强度")
+    wechat_ai.add_argument("--effort", choices=("low", "medium", "high", "xhigh", "max"),
+                           help="覆盖 claude 或 codex 的推理强度")
+    wechat_ai.add_argument("--since", type=date.fromisoformat, metavar="YYYY-MM-DD",
+                           help="处理这天起发布的文章，按 UTC 计日，默认最近 7 天。已有标题的文章也按这个范围")
+    wechat_ai.add_argument("--limit", type=int, metavar="N", help="本次最多处理 N 篇，先处理没有标题的新文章")
+    wechat_ai.add_argument("--late-since", type=_instant, metavar="TIME", help=LATE)
+    wechat_ai.add_argument("--data-dir", type=Path, help="与 gather 使用同一目录")
+    action = wechat_ai.add_mutually_exclusive_group()
+    action.add_argument("--status", action="store_true", help="只看范围、待处理篇数和各标签数量，不调用模型")
+    action.add_argument("--failures", action="store_true", help="列出失败记录，含后来补跑通过的，不调用模型")
+    action.add_argument("--export", action="store_true", help="导出一批任务文件给其他 agent，不调用模型")
+    action.add_argument("--import", dest="result", type=Path, metavar="FILE", help="校验其他 agent 写的结果并入库")
+    action.add_argument("--cancel", action="store_true", help="取消还没导入的那批导出")
     gather = commands.add_parser("gather", help="统一采集多个渠道，分开保存原始出处，不出报")
-    gather.add_argument("--review", action="store_true", help="单独采集 official、github 或 papers 后接着筛选")
+    gather.add_argument("--review", action="store_true", help="单独采集 official、github、papers 或 news 后接着筛选")
     for action in (review, gather):
         action.add_argument("--readme", action="store_true",
                             help="补采并复核初筛入选或模型看不出的 GitHub 项目，gather 需同时加 --review")
-        action.add_argument("--client", choices=("codex", "claude"), help="指定筛选使用的本机订阅客户端")
+        action.add_argument("--client", choices=news_clients if action is gather else ("codex", "claude"),
+                            help="指定筛选客户端，local 仅用于新闻")
     channels = ("official", "github", "wechat", "hn", "v2ex", "reddit", "papers", "hf-blog")
     available = (*channels, "skills", "terminal-bench", "models", "jike", "news", "forum", "x", "linuxdo",
                  "producthunt", "arena")
     gather.add_argument("--channel", action="append", choices=available,
                         help="只采指定渠道，可重复，默认采 " + "、".join(channels))
     gather.add_argument("--source", action="append", help="限制官网采集到指定来源 ID，可重复")
+    gather.add_argument("--github", action="append", choices=("trending", "search"),
+                        help="github 渠道只采日榜或新仓库搜索，可重复，默认两样都采")
     gather.add_argument("--github-pages", type=int, choices=(1, 2), default=2,
                         help="GitHub 搜索接口用不了、改读网页时的页数上限，默认 2 页")
     gather.add_argument("--check-repo", metavar="OWNER/NAME",
@@ -340,14 +450,19 @@ def main() -> int:
                         help="forum 渠道只采指定论坛，可重复，默认 Google AI 开发者论坛和 Grok 社区论坛")
     gather.add_argument("--circle", action="append", help="社区清单中的即刻圈子全名，可重复，默认 AI探索站")
     x_mode = gather.add_mutually_exclusive_group()
-    x_mode.add_argument("--x-build", action="store_true", help="通过已登录的 Grok Build CLI 在 Auto 模式收集 X")
-    x_mode.add_argument("--x-bot", action="store_true", help="通过 macOS 的 Grok Bot 专用对话收集 X")
-    gather.add_argument("--x-handle", action="append", help="要查的 X 清单账号，可重复")
-    gather.add_argument("--x-date", type=date.fromisoformat, help="X 发帖日，默认上个完整 UTC 日")
-    gather.add_argument("--x-task", type=Path, help="已有任务目录，仅读回复，不重新提交")
+    x_mode.add_argument("--x-build", action="store_true",
+                        help="不用默认的 FxTwitter，改由已登录的 Grok Build CLI 在 Auto 模式收集 X")
+    x_mode.add_argument("--x-bot", action="store_true",
+                        help="不用默认的 FxTwitter，改由 macOS 的 Grok Bot 专用对话收集 X")
+    gather.add_argument("--x-handle", action="append",
+                        help="只采这个 X 清单账号，可重复。默认采清单里全部账号，用 Grok 时必填")
+    gather.add_argument("--x-hours", type=int, metavar="小时",
+                        help="FxTwitter 往回读多久，默认 48 小时，停采更久时自动读到上次读全的时刻")
+    gather.add_argument("--x-date", type=date.fromisoformat, help="Grok 入口的发帖日，默认上个完整 UTC 日")
+    gather.add_argument("--x-task", type=Path, help="已有 Grok 任务目录，仅读回复，不重新提交")
     gather.add_argument("--x-timeout", type=int, metavar="秒", help="最长等待时间，Grok 默认 180 秒，文件默认立即读取")
-    gather.add_argument("--hn-date", type=date.fromisoformat, metavar="YYYY-MM-DD",
-                        help="仅查该 UTC 发帖日的 Hacker News，默认查最近两个完整 UTC 日")
+    gather.add_argument("--hn-date", type=date.fromisoformat, metavar="YYYY-MM-DD", action="append",
+                        help="仅查该 UTC 发帖日的 Hacker News，可重复，可以是还没结束的当天。默认查最近两个完整 UTC 日")
     gather.add_argument("--linuxdo-file", type=Path, metavar="FILE",
                         help="agent 在浏览器里读 Linux.do 当天热门后写出的 JSON 文件，只做校验和入库")
     gather.add_argument("--producthunt-file", type=Path, metavar="FILE",
@@ -358,8 +473,13 @@ def main() -> int:
                         help="要采的 subreddit，不带 r/，可重复，默认采社区清单里列出的")
     gather.add_argument("--reddit-date", type=date.fromisoformat, metavar="YYYY-MM-DD",
                         help="Reddit 的 UTC 发帖日，默认回看前三个完整日")
+    gather.add_argument("--reddit-back", type=int, choices=range(1, 8), metavar="N",
+                        help="Reddit 回看前 N 个完整 UTC 日，1 到 7，默认 3。最近 7 天没读成功的日子照常补读")
     gather.add_argument("--papers-date", type=date.fromisoformat, metavar="YYYY-MM-DD",
                         help="只查这一个上榜日的每日论文，默认查首页显示的榜单")
+    gather.add_argument("--papers-back", type=int, choices=range(1, 15), metavar="N",
+                        help="查完首页这一期，再沿页面给出的上一期往回重读 N 期，之后遇到本地没存过的期次接着补，"
+                             "一次最多 14 期")
     gather.add_argument("--check-paper-repo", metavar="ID",
                         help="另核对本地这篇论文和 GitHub 新仓库搜索结果是否双向关联")
     gather.add_argument("--data-dir", type=Path, help="本地采集目录")
@@ -380,10 +500,11 @@ def main() -> int:
     judged = ("official", "wechat", "x", "news", "hn", "v2ex", "reddit", "linuxdo", "jike", "forum", "producthunt",
               "github", "hf-blog", "models", "papers")
     actions = judge.add_subparsers(dest="action", required=True)
-    ran = actions.add_parser("run", help="一条命令判断全部待判断的条目，同时写中文标题，不含有专项初筛的官网、GitHub 和论文")
-    ran.add_argument("--client", choices=("codex", "claude"),
-                     help="默认 Claude Sonnet 5.6 high，Codex 用 Astra medium")
+    ran = actions.add_parser("run", help="一条命令判断全部待判断的条目，同时写中文标题，不含有专项命令的官网、GitHub、论文、公众号和社区")
+    ran.add_argument("--client", choices=news_clients,
+                     help="默认 Claude Sonnet 5.6 high，Codex 新闻用 Luna high，其他用 Astra medium。local 仅用于新闻")
     ran.add_argument("--limit", type=int, metavar="N", help="本次最多判断 N 条，先处理最新的")
+    ran.add_argument("--late-since", type=_instant, metavar="TIME", help=LATE)
     given = actions.add_parser("export", help="把还没有判断的条目连同素材写成文件，命中规则预筛的直接记进筛选库")
     given.add_argument("--output", type=Path, required=True, metavar="FILE",
                        help="导出文件，含公众号和新闻正文，请放在仓库以外")
@@ -405,6 +526,61 @@ def main() -> int:
         action.add_argument("--channel", action="append", choices=judged, help="只处理指定渠道，可重复")
     for action in (ran, given, taken, state, listed):
         action.add_argument("--data-dir", type=Path, help="与 gather 使用同一目录")
+    merged = commands.add_parser("events", help="第二遍：把各渠道说同一件事的入选条目合成事件，保留每个出处")
+    steps = merged.add_subparsers(dest="action", required=True)
+    joined = steps.add_parser("run", help="把还没有归入事件的入选条目归入事件。模型先通读标题，再核对可能是同一件事的卡片")
+    joined.add_argument("--client", choices=("claude", "codex", "local"),
+                        help="调用模型时必填，每次只用这一种：claude 是 Sonnet 5.6 high，codex 是 Astra medium，"
+                             "local 是装在仓库外的本机程序")
+    joined.add_argument("--offline", action="store_true", help="不调用模型，只按相同原文、仓库和论文合并，其余各自成事件")
+    joined.add_argument("--no-sweep", action="store_true",
+                        help="不让模型通读标题，只把字面相近的条目交给它核对。省掉通读的调用，措辞不同的同一件事会漏")
+    joined.add_argument("--limit", type=int, metavar="N", help="本次最多处理 N 条，先处理最早的")
+    joined.add_argument("--late-since", type=_instant, metavar="TIME", help=LATE)
+    counted = steps.add_parser("status", help="只读，看入选条目归成了多少事件、还有多少没处理")
+    told = steps.add_parser("show", help="只读，按重要性列出事件和每个事件的全部出处")
+    told.add_argument("--several", action="store_true", help="只看有两个以上出处的事件")
+    told.add_argument("--limit", type=int, help="只显示前若干个")
+    told.add_argument("--json", action="store_true", help="输出 JSON")
+    for step in (joined, counted, told):
+        step.add_argument("--since", type=date.fromisoformat, metavar="YYYY-MM-DD",
+                          help="起始日，默认最近七个 UTC 日，含当天")
+        step.add_argument("--through", type=date.fromisoformat, metavar="YYYY-MM-DD", help="截止日，默认今天")
+    steps.add_parser("prompt", help="只显示发给模型的提示词")
+    united = steps.add_parser("merge", help="人工合并：把后面的事件并入第一个，以后的运行不会再拆开")
+    united.add_argument("event", type=int, nargs="+", help="事件编号，见 events show")
+    parted = steps.add_parser("split", help="人工拆分：把一个条目从所在事件拆出来单独成事件，以后的运行不会再并回去")
+    parted.add_argument("item", help="条目编号，见 events show --json")
+    for step in (joined, counted, told, united, parted):
+        step.add_argument("--data-dir", type=Path, help="与 gather 使用同一目录")
+    routine = commands.add_parser("daily", help="日常运行：只做到期的采集，每天两次做初筛、复核和事件合并")
+    parts = routine.add_subparsers(dest="action", required=True)
+    going = parts.add_parser("run", help="做完到期的任务就退出。可以手动运行，也可以交给系统定时每 30 分钟调用一次")
+    going.add_argument("--only", choices=("collect", "process"), help="只做采集，或只做集中处理")
+    going.add_argument("--task", action="append", metavar="ID", help="只做指定的采集任务，可重复，编号见 config/daily.toml")
+    going.add_argument("--force", action="store_true", help="不管到没到期都做。和 --only process 一起用时立刻做一轮集中处理")
+    going.add_argument("--within", metavar="时长", help="这一轮采集最多用多久，如 25m。放不下的任务留到下一轮，定时调用时用")
+    going.add_argument("--client", choices=("claude", "codex", "local"),
+                       help="这一次集中处理的每一步都用这个客户端，代替配置里写的。不支持它的步骤仍按配置")
+    going.add_argument("--dry-run", action="store_true", help="只看现在运行会做什么，不联网，不写任何文件")
+    going.add_argument("--quiet", action="store_true", help="不显示各命令的输出，只在最后说一句")
+    shown = parts.add_parser("status", help="只读，看每个任务上次尝试、上次读全、缺口和人工待办")
+    shown.add_argument("--json", action="store_true", help="输出 JSON")
+    weekly = parts.add_parser("report", help="只读，汇总最近几天的成功率、前后列表重合、复查新增和模型用量")
+    weekly.add_argument("--days", type=int, default=7, choices=range(1, 91), metavar="N", help="看最近几天，默认 7")
+    weekly.add_argument("--last", type=int, nargs="?", const=1, choices=range(1, 51), metavar="N",
+                        help="改看最近 N 轮运行的明细：每个来源的新增、用时、失败原因和缺口，默认 1 轮")
+    doing = parts.add_parser("todo", help="列出要人或浏览器 agent 做的事，或记下某个网站在等人工验证")
+    doing.add_argument("--json", action="store_true", help="输出 JSON，给 agent 读")
+    marking = doing.add_mutually_exclusive_group()
+    marking.add_argument("--block", metavar="编号", help="记下这项待办遇到了人工验证，配合 --page 和 --note")
+    marking.add_argument("--resume", metavar="编号", help="人工验证已经完成，可以接着做")
+    doing.add_argument("--page", metavar="URL", help="要人去验证的那个页面")
+    doing.add_argument("--note", help="卡在哪里、做到哪一步")
+    timer = parts.add_parser("schedule", help="生成 launchd 和 cron 的写法，只显示或写到指定目录，不安装")
+    timer.add_argument("--output", type=Path, metavar="目录", help="把两个 launchd 文件写到这个目录")
+    for part in (going, shown, weekly, doing, timer):
+        part.add_argument("--data-dir", type=Path, help="与 gather 使用同一目录")
     collect = commands.add_parser("collect", help="采集并保存增量，首次只建基线")
     collect.add_argument("--source", action="append", default=[], help="限制到指定信源 ID，可重复")
     collect.add_argument("--data-dir", type=Path, help="本地状态目录，试跑请用临时目录")
@@ -438,6 +614,9 @@ def main() -> int:
         if args.command == "briefs":
             print(briefs.execute(args))
             return 0
+        if args.command == "daily":
+            from .daily import main as daily_routine
+            return daily_routine(args)
         if args.command == "translate":
             from . import reader_zh
             from .state import DEFAULT_DIR
@@ -464,6 +643,9 @@ def main() -> int:
             from .state import DEFAULT_DIR
             from .web import serve
             return serve(args.data_dir or DEFAULT_DIR, args.port, translate=not args.no_translate)
+        if args.command == "x-accounts":
+            from .x_accounts import execute
+            return execute(args)
         if args.command == "x-task":
             from .x_posts import create
             task = create(args.output, args.handle, args.date)
@@ -477,19 +659,23 @@ def main() -> int:
             from .x_discover import execute
             return execute(args)
         if args.command == "community-review":
-            from .community_review import execute
+            from .community_review import execute, prompt
             from .state import DEFAULT_DIR
+            if args.show_prompt:
+                print(prompt(args.show_prompt), end="")
+                return 0
             print(execute(args.data_dir or DEFAULT_DIR, since=args.since, channels=args.channels,
                           status=args.status, collect_only=args.collect_only, offline=args.offline,
                           bodies=args.bodies, tasks=args.tasks, client=args.client, limit=args.limit,
-                          include_flagged=args.include_flagged))
+                          include_flagged=args.include_flagged, stage=args.stage, retry=args.retry,
+                          audit=args.audit, late_since=args.late_since))
             return 0
         if args.command == "paper-review":
             from .paper_review import execute
             from .state import DEFAULT_DIR
-            print(execute(args.data_dir or DEFAULT_DIR, on=args.on, status=args.status, client=args.client,
-                          stage=args.stage, limit=args.limit, recheck=args.recheck, show=args.show,
-                          correct=args.correct, failures=args.failures))
+            print(execute(args.data_dir or DEFAULT_DIR, on=args.on, since=args.since, status=args.status,
+                          client=args.client, stage=args.stage, limit=args.limit, recheck=args.recheck,
+                          show=args.show, correct=args.correct, failures=args.failures))
             return 0
         if args.command == "official-review":
             from .official_review import execute
@@ -497,10 +683,17 @@ def main() -> int:
             print(execute(args.data_dir or DEFAULT_DIR, since=args.since, client=args.client, limit=args.limit,
                           recheck=args.recheck, status=args.status, listing=args.listing, failures=args.failures))
             return 0
+        if args.command == "wechat-review":
+            from .state import DEFAULT_DIR
+            from .wechat_review import execute
+            print(execute(args.data_dir or DEFAULT_DIR, client=args.client, model=args.model, effort=args.effort,
+                          since=args.since, limit=args.limit, status=args.status, failures=args.failures,
+                          export=args.export, result=args.result, cancel=args.cancel, late_since=args.late_since))
+            return 0
         if args.command == "github-review":
             from .github_review import execute
             from .state import DEFAULT_DIR
-            print(execute(args.data_dir or DEFAULT_DIR, on=args.on, status=args.status,
+            print(execute(args.data_dir or DEFAULT_DIR, on=args.on, since=args.since, status=args.status,
                           client=args.client, limit=args.limit, recheck=args.recheck, readme=args.readme))
             return 0
         if args.command == "gather":
@@ -509,12 +702,23 @@ def main() -> int:
                 raise ValueError("gather 使用 --readme 时需要加 --review")
             if args.client and not args.review:
                 raise ValueError("gather 使用 --client 时需要加 --review")
-            if args.review and args.channel not in (["official"], ["github"], ["papers"]):
-                raise ValueError("--review 只用于单独采集 --channel official、github 或 papers")
+            if args.review and args.channel not in (["official"], ["github"], ["papers"], ["news"]):
+                raise ValueError("--review 只用于单独采集 --channel official、github、papers 或 news")
+            if args.client == "local" and args.channel != ["news"]:
+                raise ValueError("gather 只有 --channel news 支持 --client local")
+            if args.review and args.channel == ["news"] and not args.client:
+                raise ValueError("新闻采集后接着初筛请指定 --client")
             if args.readme and args.channel != ["github"]:
                 raise ValueError("--readme 只用于单独采集 --channel github")
             sources = catalog.load() if not args.channel or "official" in args.channel else []
             result = collect_channels(args, sources, channels)
+            if args.review and args.channel == ["news"]:
+                if not result:
+                    from .judge_run import execute
+                    from .state import DEFAULT_DIR
+                    print(execute(args.data_dir or DEFAULT_DIR, channels=["news"], client=args.client,
+                                  news_sites=["the-verge"]))
+                return result
             if args.review and args.channel == ["official"]:
                 from .official_review import execute
                 from .state import DEFAULT_DIR
@@ -545,6 +749,9 @@ def main() -> int:
         if args.command == "judge":
             from .judge import main as judge_items
             return judge_items(args)
+        if args.command == "events":
+            from .event_merge import main as merge_events
+            return merge_events(args)
         if args.command == "skills":
             from .http import Client
             from .skills import check
@@ -586,9 +793,27 @@ def main() -> int:
             from .wechat import check
             print(check(Client(), args.account), end="")
             return 0
+        if args.command == "news-review":
+            from . import judge_run, news_review, news_text
+            from .state import DEFAULT_DIR
+            directory = args.data_dir or DEFAULT_DIR
+            unknown = set(args.site or ()) - {s.id for s in news_text.load()} - {"the-verge"}
+            if unknown:
+                raise ValueError("未知网站 ID：" + "、".join(sorted(unknown)))
+            if args.status:
+                if args.limit is not None:
+                    raise ValueError("--limit 仅用于实际筛选")
+                print(news_review.status(directory, args.since, args.site))
+            else:
+                print(judge_run.execute(directory, since=args.since, channels=["news"], client=args.client,
+                                        limit=args.limit, news_sites=args.site))
+            return 0
         if args.command == "news-text":
             from .news_text import main as read_news_text
             return read_news_text(args, parser)
+        if args.command == "news-chrome":
+            from . import news_chrome
+            return news_chrome.main(args)
         independent = (args.command in ("trending", "github-search", "papers")
                        or (args.command == "report" and (args.restore or args.saved))
                        or (args.command == "discussions" and

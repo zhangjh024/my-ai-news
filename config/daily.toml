@@ -1,0 +1,165 @@
+# 日常运行流程：每个任务多久做一次、每次读多大范围。
+# 运行 ./news daily run，程序只做到期的任务，做完就退出。可以手动运行，也可以交给系统定时每 30 分钟调用一次。
+# 频率和范围的依据见 docs/decisions/general.md 的“2026-12-23 统一日常运行流程”，用法见 docs/daily-run.md。
+#
+# 想改自己电脑上的设置又不想动这个文件，可以在 ~/.config/my-ai-news/daily.toml 里只写要改的项，写法相同。
+# 时长写成 30m、2h、24h 这样，也可以写 8h30m。
+
+[run]
+retries = 2            # 一个时段里失败后最多再试几次，每次都只补没读到的部分
+retry_after = "10m"    # 第一次重试前至少等这么久，之后每次加倍
+host_rest = "6h"       # 网站要求验证、登录或限流后，这么久之内所有任务都不再请求这个网站，其余信源照常采
+quiet_days = 14        # 一个信源照常读到、却这么多天没有新内容时，在状态里提示
+track_days = 14        # 晚到的条目（发布很久以后才采到）入库后这么多天内还会补筛、补合并
+
+[process]
+hours = [7, 19]        # 本机时间。每天过了这两个整点后的第一轮，做初筛、补正文、复核和事件合并
+window_days = 7        # GitHub 和论文把最近这么多个 UTC 日里的每个观察日、每一期都过一遍。其余步骤用各自命令的默认范围，也是 7 天
+retry_after = "1h"     # AI 客户端额度用尽、没登录或超时后，这么久之后再试，之后每次加倍，同一个时段最多再试 [run] retries 次
+timeout = "90m"        # 每一步最长运行这么久，超过就结束它，已经写入的都在
+translate = true       # 最后更新阅读页的本机译文。没装翻译模型时自动跳过
+
+[ai]
+# 每一步用哪个客户端：claude、codex 或 local（装在仓库外的本机程序，只有部分步骤支持）。
+# 每一步只用这里写的这一种，失败了不会换别的。留空表示这一步不运行。
+# 下面的值是 2026-12-23 各步骤最近一次正式运行时用的客户端，是 Claude Code 定的，用户没有单独确认。
+official = "claude"    # 官网初筛
+github = "codex"       # GitHub 初筛和 README 复核
+papers = "codex"       # 论文初筛和重点论文解读
+wechat = "claude"      # 公众号全文处理
+community = "claude"   # 社区帖初筛、补正文和读正文
+general = "claude"     # X、Hugging Face 博客和热门模型的通用筛选。没有单独写 news 时也包括新闻
+news = ""              # 新闻初筛。留空表示跟 general 用同一种，可以单独写 local
+events = "codex"       # 跨平台事件合并
+
+[ai.limit]
+# 每次集中处理时，每一步最多处理多少条。积压多的时候分几次做完，避免一次用光订阅额度。不写就不限。
+# official、github、papers 也可以写。其中 github 和 papers 的上限是按每个观察日、每一期分别算的，
+# 一轮处理 7 天就可能用到 7 倍，不是整轮合计。
+wechat = 160
+community = 300
+general = 300
+events = 300
+
+[browser]
+# 需要在本机 Chrome 里读的任务，程序自己不操作浏览器，默认只记成待办，等人或有浏览器能力的 agent 来做。
+# 如果有一个能无交互运行、并能操作获准 Chrome 的程序，把它的路径写在这里，到期时程序会把待办交给它。
+# 留空时找 ~/.config/my-ai-news/daily/browser-agent，没有就只记待办。约定见 docs/daily-run.md。
+agent = ""
+timeout = "45m"
+
+# ---- 采集任务 ----
+# every 是频率。offset 是时段的起点相对 UTC 零点的偏移，不写就是零点。enabled = false 可以停用一项。
+# timeout 是这一项最长运行多久，超过就结束它并记为超时。
+
+[[task]]
+id = "v2ex"            # 最新主题全表
+every = "30m"
+
+[[task]]
+id = "forum-google"    # Google AI 开发者论坛：当前活动页和新帖订阅
+every = "30m"
+
+[[task]]
+id = "techmeme"        # 当前首页全部列表，按新闻清单的范围收录
+every = "30m"
+
+[[task]]
+id = "jike"            # 社区清单里全部即刻圈子的公开首页
+every = "2h"
+
+[[task]]
+id = "news"            # 新闻媒体常规入口。先存下全部候选，再分批读文章页
+every = "2h"
+pages = 5              # 每家每次最多读几篇文章页，没读的留到下次
+timeout = "20m"
+
+[[task]]
+id = "models"          # Hugging Face 热门模型前三名
+every = "4h"
+
+[[task]]
+id = "official"        # 官网。读到和上次成功记录接上为止
+every = "6h"
+browser = false        # 改成 true 时加 --browser，用临时 Chrome 读动态栏目，需要先装 playwright
+timeout = "30m"
+
+[[task]]
+id = "wechat-frequent" # 发文多的公众号，订阅只保留 10 到 20 篇，要读得勤一些
+every = "6h"
+accounts = ["AINLP", "APPSO", "喔家 ArchiSelf", "智东西", "甲子光年", "硅星人 Pro", "雷峰网"]
+
+[[task]]
+id = "wechat"          # 公众号清单里一级和二级的全部账号。和高频号同时到期时只读这一轮
+every = "12h"
+timeout = "30m"
+
+[[task]]
+id = "x"               # X 固定名单。默认回读 48 小时，停采更久时按账号追到上次读全的位置，最多 14 天
+every = "6h"
+timeout = "40m"
+
+[[task]]
+id = "trending"        # GitHub 日榜。每次重读，同一个 UTC 日出现过的项目都保留
+every = "6h"
+
+[[task]]
+id = "forum-grok"      # Grok 论坛四个栏目的订阅
+every = "6h"
+
+[[task]]
+id = "hn"              # Hacker News 当天（UTC）已经过线的帖子
+every = "6h"
+
+[[task]]
+id = "hn-recheck"      # 回查前几个完整 UTC 日，收后来才过 50 分的帖子。最近 7 天没读成功的日子一并补读
+every = "24h"
+offset = "30m"
+days = [1, 2, 3, 6]
+
+[[task]]
+id = "papers"          # Hugging Face 每日论文最新一期
+every = "12h"
+
+[[task]]
+id = "papers-recheck"  # 沿页面给出的上一期往回重读，之后遇到没存过的期次接着补
+every = "24h"
+offset = "1h"
+back = 2
+
+[[task]]
+id = "hf-blog"         # Hugging Face 博客首页主列表
+every = "12h"
+
+[[task]]
+id = "linuxdo"         # 浏览器任务：当天热门，约覆盖过去 24 小时
+every = "12h"
+
+[[task]]
+id = "github-search"   # 最近 7 天创建、超过 100 星的仓库。同一个 UTC 日只查一次
+every = "24h"
+offset = "1h"
+
+[[task]]
+id = "reddit"          # 按版块回查前几个完整 UTC 日。最近 7 天没读成功的日子一并补读
+every = "24h"
+offset = "2h"
+back = 4
+
+[[task]]
+id = "producthunt"     # 浏览器任务：太平洋时间刚结束的日榜，再复查前一日
+every = "24h"
+offset = "8h30m"       # 太平洋时间零点是 UTC 7 点或 8 点
+back = 1
+
+[[task]]
+id = "news-chrome"     # 浏览器任务：六家媒体补采，见 docs/sources/news/chrome.md
+every = "24h"
+offset = "9h"
+
+[[task]]
+id = "x-discover"      # X 名单外发现。每天消耗 Grok Bot 和 Build 各一次搜索额度，确认要用再启用
+every = "24h"
+offset = "10h"
+enabled = false
+timeout = "40m"

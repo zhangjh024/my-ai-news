@@ -124,10 +124,10 @@ def claude(task, model, effort, *, output_schema=None, timeout=600):
         return result["structured_output"]
 
 
-def local_reader(channel="wechat"):
+def local_reader(channel):
     # Only a deliberately installed, user-owned executable. Never look in the checkout,
     # a supplied data directory, or PATH for a default reader.
-    if channel not in ("wechat", "github", "github-readme", "community"):
+    if channel not in ("wechat-review", "github", "github-readme", "community", "news", "events"):
         raise ValueError("未知的本机处理渠道")
     path = Path.home() / ".config" / "my-ai-news" / "briefs" / channel
     try:
@@ -140,11 +140,11 @@ def local_reader(channel="wechat"):
     return path
 
 
-def local(path, task):
+def local(path, task, *, timeout=600):
     with TemporaryDirectory() as folder:
         try:
             result = subprocess.run([str(path)], cwd=folder, input=json.dumps(task, ensure_ascii=False),
-                                    capture_output=True, text=True, encoding="utf-8", timeout=600,
+                                    capture_output=True, text=True, encoding="utf-8", timeout=timeout,
                                     env={"HOME": str(Path.home()), "PATH": os.defpath})
         except subprocess.TimeoutExpired as exc:
             raise ValueError("本机处理程序超时") from exc
@@ -193,10 +193,31 @@ class InvalidItems(ValueError):
     """The client ran successfully, but some rows still failed validation after retry."""
 
 
+def _log_usage(label, calls, seconds, applied, usage):
+    """Whoever started this command may ask what it cost. The file is named by them and only ever added to."""
+    path = os.environ.get("MY_AI_NEWS_USAGE")
+    if not path or not calls:
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as file:
+            file.write(json.dumps(dict(usage, label=label, calls=calls, seconds=round(seconds, 1), applied=applied),
+                                  ensure_ascii=False) + "\n")
+    except OSError:
+        pass  # Keeping count must never cost a result.
+
+
 def run_batches(tasks, read, workers, write, validate, label, *, defer_invalid=False, on_invalid=None):
     """Read a fixed snapshot, then revalidate and commit on the main thread under the writer lock."""
     start = time.monotonic()
     usage = Counter()
+    count = Counter()
+    try:
+        return _run_batches(tasks, read, workers, write, validate, label, defer_invalid, on_invalid, start, usage, count)
+    finally:
+        _log_usage(label, count["calls"], time.monotonic() - start, count["applied"], usage)
+
+
+def _run_batches(tasks, read, workers, write, validate, label, defer_invalid, on_invalid, start, usage, count):
     calls = applied = selected = 0
     rejected = []
     with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -208,6 +229,7 @@ def run_batches(tasks, read, workers, write, validate, label, *, defer_invalid=F
                 errors = []
                 for task, job in jobs:
                     calls += 1
+                    count["calls"] += 1
                     model = None
                     try:
                         output, model, tokens = job.result()
@@ -216,7 +238,9 @@ def run_batches(tasks, read, workers, write, validate, label, *, defer_invalid=F
                         if issues and on_invalid:
                             on_invalid(task, issues, model, attempt + 1)
                         if accepted["items"]:
-                            applied += write(accepted, result, model)
+                            written = write(accepted, result, model)
+                            applied += written
+                            count["applied"] += written
                         if missing:
                             if attempt and defer_invalid:
                                 rejected.extend(item["id"] for item in missing)

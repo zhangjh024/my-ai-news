@@ -5,7 +5,7 @@ from io import StringIO
 import json
 import os
 from pathlib import Path
-from subprocess import CompletedProcess
+from subprocess import CompletedProcess, TimeoutExpired
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
@@ -15,6 +15,18 @@ from my_ai_news.__main__ import main
 from my_ai_news.http import CollectionError
 
 
+class LoginTest(TestCase):
+    def test_first_answer_after_idle_days_does_not_count(self):
+        def answers(*texts):
+            return [CompletedProcess([], 0, text, "") for text in texts]
+
+        out, there = "You are not authenticated.\n", "You are logged in with grok.com.\n"
+        for given, wanted, calls in ((answers(there), True, 1), (answers(out, there), True, 2), (answers(out, out), False, 2),
+                                     (TimeoutExpired("grok", 40), True, 1)):
+            with self.subTest(given=given), patch.object(grok_build.subprocess, "run", side_effect=given) as run:
+                self.assertEqual((grok_build.signed_in("/fake/grok"), run.call_count), (wanted, calls))
+
+
 class DiscoverTest(TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(TemporaryDirectory()))
@@ -22,6 +34,7 @@ class DiscoverTest(TestCase):
         self.https = self.enterContext(patch("my_ai_news.x_discover.http.client.HTTPSConnection"))
         self.executable = self.enterContext(patch.object(grok_build, "discovery_executable", return_value="/fake/grok"))
         self.build = self.enterContext(patch.object(grok_build, "_run", side_effect=self.answer))
+        self.signed_in = self.enterContext(patch.object(grok_build, "signed_in", return_value=True))
         self.post = self.https.return_value.request
         self.response = self.https.return_value.getresponse.return_value
         self.response.status = 200
@@ -34,6 +47,8 @@ class DiscoverTest(TestCase):
         self.key = "secret-test-key-" * 3
         x_discover._write(self.endpoint, json.dumps(dict(url=self.url, key=self.key)).encode())
         x_discover._write(self.root / "profile", profile.name.encode())
+        # Reading the posts again is tested on its own, in test_x_found.
+        self.keep = self.enterContext(patch("my_ai_news.x_found.save", return_value=True))
         self.saved = self.home / "readback.txt"
         self.saved.write_text(x_discover.RULE.read_text().strip())
         self.assertEqual(self.cli("--record-bot-rule", str(self.saved))[0], 0)
@@ -221,6 +236,42 @@ class DiscoverTest(TestCase):
         self.assertNotEqual(self.cli("--once", "failed-build")[0], 0)
         self.post.assert_called_once()
         self.build.assert_called_once()
+
+    def test_finds_are_saved_after_a_search_and_again_on_request_without_grok(self):
+        self.post.side_effect = self.deliver
+        library = self.home / "library"
+        self.assertEqual(self.cli("--once", "first", "--data-dir", str(library))[0], 0)
+        folder, name, events = self.keep.call_args.args
+        self.assertEqual((folder, name), (library, "first"))
+        self.assertEqual([e["ranks"] for e in events], [dict(bot=1, build=1)])
+        # One search failed. What the other one found is kept, and the job still counts as unfinished.
+        self.build.side_effect = OSError("no")
+        code, text = self.cli("--once", "half")
+        self.assertNotEqual(code, 0)
+        self.assertIn("PARTIAL", text)
+        self.assertEqual([e["ranks"] for e in self.keep.call_args.args[2]], [dict(bot=1)])
+        self.assertEqual(self.keep.call_args.args[0], self.home)
+        sent, saved = self.post.call_count, self.keep.call_count
+        self.assertNotEqual(self.cli("--save", "half")[0], 0)
+        self.assertEqual(self.cli("--save", "first")[0], 0)
+        self.assertEqual(self.cli("--verify", "first")[0], 0)
+        self.keep.return_value = False
+        code, text = self.cli("--save", "first")
+        self.assertNotEqual(code, 0)
+        self.assertIn("--save first", text)
+        self.assertEqual((self.post.call_count, self.keep.call_count), (sent, saved + 3))
+        self.assertNotEqual(self.cli("--save", "never-ran")[0], 0)
+
+    def test_nothing_is_submitted_or_used_up_without_a_login(self):
+        self.signed_in.return_value = False
+        code, text = self.cli("--once", "first")
+        self.assertNotEqual(code, 0)
+        self.assertIn("grok login", text)
+        self.post.assert_not_called()
+        self.build.assert_not_called()
+        self.signed_in.return_value = True
+        self.post.side_effect = self.deliver
+        self.assertEqual(self.cli("--once", "first")[0], 0)  # The name is still free.
 
     def test_legacy_bot_job_can_be_verified_without_build_or_configuration(self):
         with redirect_stdout(StringIO()):

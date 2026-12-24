@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 from .agent_files import checked, count, read, text, utc, words
 
 MIN_VOTES = 50
+AFTER = 10  # Places to read past the last launch that counts. Votes still move a little once the ranks are fixed.
 PACIFIC = ZoneInfo("America/Los_Angeles")  # Product Hunt days follow Pacific time
 _FIELDS = {"rank", "name", "tagline", "topics", "url", "votes", "comments"}
 _PRODUCT = re.compile(r"https://www\.producthunt\.com/products/([a-z0-9][a-z0-9-]{0,99})")
@@ -40,7 +41,7 @@ class Board:
     day: date
     observed: datetime
     launches: list[Launch]
-    next_votes: int | None
+    below: list[tuple[int, int]]  # Rank and votes of the launches read but left out
 
 
 def _launch(row, day):
@@ -57,8 +58,8 @@ def _launch(row, day):
 
 
 def load(path: Path, now: datetime) -> Board:
-    """The top launches of one finished day, without a gap before the vote line."""
-    data = read(path, {"source", "day", "observed", "launches", "next_votes"}, "Product Hunt")
+    """Every launch of one finished day with enough votes, and proof that none was missed on the way."""
+    data = read(path, {"source", "day", "observed", "launches", "below"}, "Product Hunt")
 
     def check():
         day = date.fromisoformat(data["day"]) if isinstance(data["day"], str) else None
@@ -72,16 +73,20 @@ def load(path: Path, now: datetime) -> Board:
         if not isinstance(rows, list) or not rows:
             raise ValueError("没有产品")
         launches = [_launch(row, day) for row in rows]
-        if [l.rank for l in launches] != list(range(1, len(launches) + 1)):
-            raise ValueError("名次不是从 1 开始连续排列")
         if len({l.slug for l in launches}) != len(launches):
             raise ValueError("同一产品出现两次")
-        votes = [l.votes for l in launches]
-        if votes != sorted(votes, reverse=True) or votes[-1] < MIN_VOTES:
-            raise ValueError(f"票数没有随名次下降，或混入了不足 {MIN_VOTES} 票的产品")
-        after = data["next_votes"]
-        if after is not None and (count(after) >= MIN_VOTES or after > votes[-1]):
-            raise ValueError(f"下一名的票数不低于 {MIN_VOTES}，名单可能被截断")
-        return Board(day, observed, launches, after)
+        if not isinstance(data["below"], list) or not all(isinstance(p, list) and len(p) == 2 for p in data["below"]):
+            raise ValueError("below 要逐个写没过线的 [名次, 票数]")
+        below = [(count(rank, 1), count(votes)) for rank, votes in data["below"]]
+        if any(l.votes < MIN_VOTES for l in launches) or any(votes >= MIN_VOTES for _, votes in below):
+            raise ValueError(f"不足 {MIN_VOTES} 票的只写进 below，够 {MIN_VOTES} 票的只写进 launches")
+        # Launches can share a rank, and the next one then skips a number. A rank ahead of its place means one is missing.
+        ranks = sorted([l.rank for l in launches] + [rank for rank, _ in below])
+        if missing := next((n for n, rank in enumerate(ranks, 1) if rank > n), 0):
+            raise ValueError(f"名次读到第 {missing} 名时有缺口")
+        last = max(l.rank for l in launches)
+        if sum(rank > last for rank, _ in below) < AFTER:
+            raise ValueError(f"最后一个过线的是第 {last} 名，之后至少还要读 {AFTER} 名，才能确认名单没有截断")
+        return Board(day, observed, sorted(launches, key=lambda l: l.rank), below)
 
     return checked("Product Hunt", check)

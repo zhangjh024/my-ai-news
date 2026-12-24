@@ -33,11 +33,14 @@ def feed(*titles):
           <link>{url}</link><source url="{url}.rss">{title}</source>
           <guid>discuss.ai.google.dev-topic-{n}</guid>
           <pubDate>Wed, 04 Feb 2026 01:00:00 +0800</pubDate>
-          <description><![CDATA[Not for storage.
+          <description><![CDATA[<p>First post text. <img src="shot.png"><img class="emoji" alt=":tada:"></p>
           <a href="https://github.com/lab/app">Repo</a>
           <a href="https://github.com/lab/app/blob/main/CHANGELOG.md">Log</a>
           <blockquote><a href="https://github.com/another/repo">Quote</a></blockquote>
-          <a href="https://example.com/">Unrelated</a>]]></description></item>"""
+          <aside class="quote"><blockquote>Another member said</blockquote></aside>
+          <a href="https://example.com/">Unrelated</a>
+          <p><small>3 posts - 2 participants</small></p>
+          <p><a href="{url}">Read full topic</a></p>]]></description></item>"""
     return f"<rss><channel><link>{forum.LATEST}</link>{rows}</channel></rss>".encode()
 
 
@@ -62,7 +65,11 @@ class ForumTests(TestCase):
             self.assertEqual((item["day"], item["date_basis"]), ("2026-02-03", "发帖"))
             self.assertEqual(item["sources"][0]["metrics"]["references"],
                              [dict(repo="lab/app", url="https://github.com/lab/app", kind="项目")])
-            self.assertNotIn("Not for storage", db.execute("SELECT group_concat(item) FROM channel_entries").fetchone()[0])
+            self.assertNotIn("First post text", db.execute("SELECT group_concat(item) FROM channel_entries").fetchone()[0])
+            # The first post arrives with the feed, so it is kept without a request of its own.
+            # The reply count, another member's words and the emoji are not part of it.
+            saved = dict(db.execute("SELECT uid,body FROM channel_bodies WHERE feed='forum/google'"))
+            self.assertEqual(saved, dict.fromkeys(("1", "2"), "First post text. [图片]\nRepo\nLog\nQuote\nUnrelated"))
 
     def test_bad_page_or_access_stop_does_not_request_feed(self):
         for listing in (page(), page("Post").replace(b"latest.rss", b"elsewhere.rss"),

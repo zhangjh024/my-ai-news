@@ -168,6 +168,32 @@ class PaperReview(TestCase):
         with state.read_database(self.root) as raw:
             self.assertFalse(list(judge.materials(raw, [], str(DAY), str(DAY))))
 
+    def test_since_goes_through_every_edition_so_papers_added_to_an_older_one_are_read(self):
+        older, newer = DAY - timedelta(days=3), DAY
+        self.tiers = {}
+        self.collect(sample(IDS[0], day=older), day=older)
+        self.collect(sample(IDS[1], day=newer), day=newer)
+        self.assertEqual(self.cli("paper-review", "--status", "--since", str(older)).count("待初筛 1"), 2)
+        # The default looks at the newest edition only.
+        self.assertIn(f"HF 上榜日 {newer}", self.run_review())
+        self.assertEqual(self.client.call_count, 1)
+        # A paper turns up in the older edition after a newer one came out.
+        with state.database(self.root) as db:
+            http = Mock()
+            http.get.return_value = page(sample(IDS[0], day=older), sample(IDS[2], day=older), day=older)
+            gather._record(db, "papers", WHEN, gather._papers(db, http, older))
+        text = self.run_review(since=older)
+        self.assertEqual([line[:20] for line in text.splitlines() if line.startswith("HF 上榜日")],
+                         [f"HF 上榜日 {older}，共 2 篇"[:20], f"HF 上榜日 {newer}，共 1 篇"[:20]])
+        self.assertEqual(text.count("待初筛 0"), 2)
+        self.assertEqual(self.client.call_count, 2)
+        self.assertEqual({i["id"] for i in inputs(self.client.call_args.args[0])}, {IDS[0], IDS[2]})
+        self.run_review(since=older)
+        self.assertEqual(self.client.call_count, 2)
+        self.assertIn("没有已采集的论文期次", self.run_review(since=DAY + timedelta(days=1)))
+        with self.assertRaises(ValueError):
+            self.run_review(since=older, on=newer)
+
     def test_no_dupes_heat_only_and_material_revisions(self):
         for _ in range(2):
             self.collect(sample())

@@ -1,6 +1,6 @@
 # X
 
-> 原有账号名和归属在 2026-12-06 核对过。2026-12-18 新增 @ClaudeDevs。
+> 原有账号名和归属在 2026-12-06 核对过。2026-12-18 新增 @ClaudeDevs，2026-12-23 新增 @antigravity 和 @ArtificialAnlys。
 
 ## 一级：官方账号
 
@@ -16,6 +16,7 @@
 | Google DeepMind | https://x.com/GoogleDeepMind | |
 | Gemini 应用 | https://x.com/GeminiApp | Gemini 官网在机构资料中列出此账号 |
 | Google Labs | https://x.com/GoogleLabs | |
+| Google Antigravity | https://x.com/antigravity | Google DeepMind 的 agent 开发平台 |
 | SpaceX Super Intelligence | https://x.com/SpaceXSI | 原 xAI，做 Grok。旧账号是 @xai |
 | Grok Build | https://x.com/build | 原 Cursor，2026-11-30 改名。旧账号 @cursor_ai 已不存在 |
 | Meta AI | https://x.com/AIatMeta | |
@@ -28,6 +29,7 @@
 | Perplexity | https://x.com/perplexity_ai | |
 | LlamaIndex | https://x.com/llama_index | |
 | Arena | https://x.com/arena | 原 LMArena，模型评测榜。旧账号 @lmarena_ai 已不用 |
+| Artificial Analysis | https://x.com/ArtificialAnlys | 第三方评测机构，测模型和编程 agent 的能力、成本 |
 
 ## 二级：官方人员
 

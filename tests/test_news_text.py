@@ -317,11 +317,110 @@ class TestCollect(TestCase):
         self.assertEqual((row["via"], row["level"], row["note"]), ("栏目页", article.SUMMARY, "robots.txt 不允许读文章页"))
         self.assertNotIn("https://www.open.example/2026/12/14/model", FakeClient.calls)
 
-    def test_block_stops_site_and_is_not_stored(self):
-        FakeClient.pages["https://www.open.example/2026/12/14/model"] = Restricted("HTTP 403 访问受限，已停止")
+    def test_block_keeps_what_the_listing_said_and_leaves_the_site_alone_for_a_while(self):
+        url = "https://www.open.example/2026/12/14/model"
+        FakeClient.pages[url] = Restricted("HTTP 403 访问受限，已停止")
         out = self.collect(sites=SITES[:1])
-        self.assertEqual(self.rows(), {})
+        row = self.rows()[url]
+        self.assertEqual((row["via"], row["level"], row["note"], row["body"]), ("栏目页", article.SUMMARY, "", ""))
         self.assertIn("文章页被挡，本轮停止读这一家", out)
+        self.assertIn("还有 1 篇的文章页留到下次读", out)
+        self.assertEqual(news_text.unread(self.connection(), self.now, SITES), {url})
+        # Two hours later the listing is read and the page is not asked for. After the wait it is.
+        FakeClient.pages[url] = page(STORY)
+        for hours, asked, via in ((2, False, "栏目页"), (7, True, "文章页")):
+            FakeClient.calls = []
+            self.now = datetime(2026, 12, 14, 12 + hours, tzinfo=timezone.utc)
+            out = self.collect(sites=SITES[:1])
+            self.assertEqual(url in FakeClient.calls, asked)
+            self.assertEqual(self.rows()[url]["via"], via)
+        self.assertEqual(self.rows()[url]["first_seen"], "2026-12-14T12:00:00+00:00")
+        self.assertEqual([r["status"] for r in self.listings()], ["pages-blocked", "ok", "ok"])
+        self.assertEqual(news_text.unread(self.connection(), self.now, SITES), set())
+
+    def connection(self):
+        import sqlite3
+        db = sqlite3.connect(self.root / "news.sqlite3")
+        self.addCleanup(db.close)
+        db.row_factory = sqlite3.Row
+        return db
+
+    def listings(self):
+        return [dict(r) for r in self.connection().execute("SELECT * FROM news_listings ORDER BY id")]
+
+    def many(self, count):
+        items = "".join(f"<item><title>AI story {n}</title><link>https://www.open.example/2026/12/14/s{n}</link>"
+                        f"<description>Lead {n}.</description></item>" for n in range(count))
+        FakeClient.pages["https://www.open.example/feed"] = f"<rss><channel>{items}</channel></rss>".encode()
+        for n in range(count):
+            FakeClient.pages[f"https://www.open.example/2026/12/14/s{n}"] = page(STORY)
+
+    def test_every_listed_article_is_saved_before_its_page_and_pages_follow_in_later_runs(self):
+        self.many(12)
+        out = self.collect(sites=SITES[:1])
+        rows = self.rows()
+        self.assertEqual(len(rows), 12)
+        self.assertEqual(sorted(r["via"] for r in rows.values()), ["文章页"] * 5 + ["栏目页"] * 7)
+        self.assertIn("新的 12 条，本次存 12 条", out)
+        self.assertIn("还有 7 篇的文章页留到下次读", out)
+        self.assertEqual(len(news_text.unread(self.connection(), self.now, SITES)), 7)
+        # The listing moves on. What it no longer names is still read, a few pages at a time.
+        FakeClient.pages["https://www.open.example/feed"] = FEED
+        FakeClient.pages["https://www.open.example/2026/12/14/model"] = page(STORY)
+        self.collect(sites=SITES[:1])
+        self.assertEqual(sorted(r["via"] for r in self.rows().values()), ["文章页"] * 10 + ["栏目页"] * 3)
+        out = self.collect(sites=SITES[:1])
+        self.assertTrue(all(r["via"] == "文章页" for r in self.rows().values()))
+        self.assertNotIn("留到下次读", out)
+        self.assertEqual([(r["fresh"], r["fetched"], r["waiting"], r["overlap"]) for r in self.listings()],
+                         [(12, 5, 7, None), (1, 5, 3, 0), (0, 3, 0, 1)])
+        self.assertIn("没有重合", self.listings()[1]["note"])
+        self.assertEqual(json.loads(self.listings()[1]["keys"]), [])
+        self.assertEqual(len(json.loads(self.listings()[2]["keys"])), 2)
+
+    def test_a_page_that_keeps_failing_is_left_as_listed_after_three_tries(self):
+        url = "https://www.open.example/2026/12/14/model"
+        del FakeClient.pages[url]
+        for attempt in range(1, 4):
+            FakeClient.calls = []
+            self.collect(sites=SITES[:1])
+            self.assertIn(url, FakeClient.calls)
+            self.assertEqual(self.rows()[url]["tries"], attempt)
+        self.assertIn("3 次没读到", self.rows()[url]["note"])
+        FakeClient.calls = []
+        self.collect(sites=SITES[:1])
+        self.assertNotIn(url, FakeClient.calls)
+        self.assertEqual(news_text.unread(self.connection(), self.now, SITES), set())
+
+    def test_an_article_listed_a_week_ago_is_no_longer_waited_for(self):
+        url = "https://www.open.example/2026/12/14/model"
+        FakeClient.pages[url] = Restricted("HTTP 403 访问受限，已停止")
+        self.collect(sites=SITES[:1])
+        self.now = datetime(2026, 12, 22, 12, tzinfo=timezone.utc)
+        self.assertEqual(news_text.unread(self.connection(), self.now, SITES), set())
+        FakeClient.calls = []
+        self.collect(sites=SITES[:1])
+        self.assertNotIn(url, FakeClient.calls)
+        self.assertIn("7 天没读到文章页", self.rows()[url]["note"])
+
+    def test_a_blocked_listing_is_not_asked_again_until_the_wait_is_over(self):
+        FakeClient.pages["https://www.open.example/feed"] = Restricted("HTTP 403 访问受限，已停止")
+        self.assertIn("入口没读到", self.collect(sites=SITES[:1]))
+        FakeClient.calls = []
+        self.now = datetime(2026, 12, 14, 15, tzinfo=timezone.utc)
+        self.assertIn("这次没有请求", self.collect(sites=SITES[:1]))
+        self.assertEqual(FakeClient.calls, [])
+        FakeClient.pages["https://www.open.example/feed"] = FEED
+        self.now = datetime(2026, 12, 14, 19, tzinfo=timezone.utc)
+        self.collect(sites=SITES[:1])
+        self.assertEqual([r["status"] for r in self.listings()], ["blocked", "cooling", "ok"])
+
+    def test_techmeme_readings_are_logged_with_what_they_added(self):
+        self.collect()
+        log = {r["site"]: r for r in self.listings()}
+        self.assertEqual(set(log), {"open", "full", "techmeme"})
+        self.assertEqual((log["techmeme"]["listed"], log["techmeme"]["fresh"], log["techmeme"]["status"]), (2, 1, "ok"))
+        self.assertEqual(len(json.loads(log["techmeme"]["keys"])), 2)
 
     def test_replay_uses_stored_page_with_new_rules(self):
         self.collect(sites=SITES[:1])

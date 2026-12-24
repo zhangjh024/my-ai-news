@@ -80,8 +80,14 @@ class JikeTests(TestCase):
                 self.assertEqual(saved["run"], 1 if turn < 3 else 3)
                 material, = judge.materials(db, [], "2026-03-08", "2026-03-09", ["jike"])
                 self.assertEqual(material.level, "全文")
-                self.assertEqual(material.text, body[:judge.LIMIT])
-                self.assertEqual(material.truncated, len(body) > judge.LIMIT)
+                self.assertEqual((material.text, material.truncated), (body, False))
+                # Text that came after the post was first collected is handed out beside what was there before,
+                # so whatever was judged then still stands and the whole post is read without fetching it.
+                self.assertEqual(bool(material.initial), turn == 3)
+                if material.initial:
+                    self.assertEqual((material.initial.text, material.initial.level), ("", "标题"))
+                    self.assertEqual((material.body_kind, material.body_source, material.body_at),
+                                     ("即刻原文", material.url, "2026-03-09T03:00:00Z"))
                 if turn == 1:
                     digest = material.digest
                 self.assertEqual(material.digest == digest, turn < 3)

@@ -111,6 +111,66 @@ class TestDaily(TestCase):
                 parse_daily(bad)
 
 
+class TestReadAgain(TestCase):
+    T0 = datetime(2026, 1, 1, 0, 10, tzinfo=timezone.utc)
+
+    def test_a_later_reading_keeps_what_left_the_board_and_a_day_counts_once(self):
+        client = Mock()
+        client.get.side_effect = [daily(("team/a", 100, 10), ("lab/b", 200, 20)),
+                                  daily(("org/c", 300, 30), ("Team/A", 110, 12)),
+                                  daily(("org/c", 310, 31))]
+        first, later = self.T0.isoformat(), (self.T0 + timedelta(hours=6)).isoformat()
+        with TemporaryDirectory() as tmp, database(Path(tmp)) as db:
+            day = capture(db, client, self.T0)
+            self.assertNotIn("当天读了", render_daily(db, day))
+            self.assertEqual(capture(db, client, self.T0 + timedelta(hours=6)), day)
+            rows = [tuple(r) for r in db.execute(
+                "SELECT rank, repo, stars, today, readings, listed, observed, seen FROM github_trending ORDER BY rank")]
+            # The board as it is now comes first. What it dropped keeps the numbers of its last sighting.
+            self.assertEqual(rows, [(1, "org/c", 300, 30, 1, 1, later, later),
+                                    (2, "Team/A", 110, 12, 2, 1, first, later),
+                                    (3, "lab/b", 200, 20, 1, 0, first, first)])
+            text = render_daily(db, day)
+            self.assertIn("当天读了 2 次。1 个仓库后来掉出榜单", text)
+            self.assertIn(f"观察时间 {later}", text)
+            # Asked not to read again, a day that has a reading is left as it is.
+            self.assertEqual(capture(db, client, self.T0 + timedelta(hours=7), again=False), day)
+            self.assertEqual(client.get.call_count, 2)
+            # The next day starts over, and each repository has been listed on one more day, not one more reading.
+            capture(db, client, self.T0 + timedelta(days=1))
+            self.assertEqual(db.execute("SELECT count(*) FROM github_trending").fetchone()[0], 4)
+            self.assertIn("310 | 31 | 2 |", render_daily(db, day + timedelta(days=1)))
+
+    def test_days_are_counted_by_repository_number_and_a_reused_name_is_another_repository(self):
+        from my_ai_news.trending import days_listed
+        client = Mock()
+        client.get.side_effect = [with_id("lab/demo", 5), with_id("lab/demo", 5), with_id("lab/renamed", 5),
+                                  with_id("lab/demo", 6)]
+        with TemporaryDirectory() as tmp, database(Path(tmp)) as db:
+            capture(db, client, self.T0 - timedelta(days=1))
+            day = capture(db, client, self.T0)
+            capture(db, client, self.T0 + timedelta(hours=6))
+            self.assertEqual(days_listed(db, day), {5: 2})
+            self.assertEqual([tuple(r) for r in db.execute(
+                "SELECT repo, repo_id, readings FROM github_trending WHERE day=?", (str(day),))], [("lab/renamed", 5, 2)])
+            # Another repository takes the old name later the same day. Both are kept apart.
+            capture(db, client, self.T0 + timedelta(hours=12))
+            self.assertEqual([tuple(r) for r in db.execute(
+                "SELECT repo, repo_id, readings, listed FROM github_trending WHERE day=? ORDER BY rank", (str(day),))],
+                [("lab/demo", 6, 1, 1), ("lab/renamed", 5, 2, 0)])
+
+    def test_a_reading_that_cannot_be_checked_changes_nothing(self):
+        client = Mock()
+        client.get.side_effect = [daily(("team/a", 100, 10)), daily(), CollectionError("HTTP 503")]
+        with TemporaryDirectory() as tmp, database(Path(tmp)) as db:
+            capture(db, client, self.T0)
+            for _ in range(2):
+                with self.assertRaises(CollectionError):
+                    capture(db, client, self.T0 + timedelta(hours=6))
+            self.assertEqual([tuple(r) for r in db.execute("SELECT repo, readings, listed FROM github_trending")],
+                             [("team/a", 1, 1)])
+
+
 class TestDailyDetails(TestCase):
     def test_language_and_forks_are_kept_with_the_page_as_it_was(self):
         from my_ai_news import raw_files

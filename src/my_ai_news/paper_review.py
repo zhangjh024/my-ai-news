@@ -1,7 +1,7 @@
 """Incremental abstract screenings and priority-only readings, keyed by the original paper."""
 
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import fcntl
 from hashlib import sha256
 import json
@@ -305,8 +305,48 @@ def _correct(directory, db, day, rows, path):
         raise
 
 
-def execute(directory, *, on=None, status=False, client=None, stage="both", limit=None,
+def editions(directory, since):
+    """The editions listed from this day on that are stored, oldest first."""
+    with state.read_database(directory) as raw:
+        if not raw.execute("PRAGMA table_info(channel_entries)").fetchone():
+            raise ValueError("请先运行 gather --channel papers 采集论文")
+        return [date.fromisoformat(row[0]) for row in raw.execute("""
+            SELECT DISTINCT json_extract(item,'$.metrics.listed') FROM channel_entries
+            WHERE feed='papers' AND json_extract(item,'$.metrics.listed')>=? ORDER BY 1""", (since.isoformat(),))]
+
+
+def execute(directory, *, on=None, since=None, status=False, client=None, stage="both", limit=None,
             recheck=None, show=None, correct=None, failures=False):
+    """since goes through every stored edition from that day on. Papers are added to an edition for days,
+    and an edition read again after a newer one came out would otherwise never be looked at again."""
+    if since:
+        if on or recheck or show or correct or failures:
+            raise ValueError("--since 只和 --status、--stage、--client、--limit 一起使用")
+        if limit is not None and limit < 1:
+            raise ValueError("--limit 必须为正整数")
+        reports, problems = [], False
+        for day in editions(directory, since):
+            try:
+                report, invalid = _edition(directory, on=day, status=status, client=client, stage=stage, limit=limit)
+            except ValueError as exc:
+                # A reader that is out of quota or signed out fails the same way for every later edition.
+                raise ValueError("\n\n".join([*reports, str(exc)])) from exc
+            reports.append(report)
+            problems = problems or invalid
+        text = "\n\n".join(reports) or f"{since} 起没有已采集的论文期次，未调用模型。"
+        if problems:
+            raise ValueError(text)
+        return text
+    report, invalid = _edition(directory, on=on, status=status, client=client, stage=stage, limit=limit,
+                               recheck=recheck, show=show, correct=correct, failures=failures)
+    if invalid:
+        raise ValueError(report)
+    return report
+
+
+def _edition(directory, *, on=None, status=False, client=None, stage="both", limit=None,
+             recheck=None, show=None, correct=None, failures=False):
+    """One edition. Returns the report and whether rows were left that failed their checks twice."""
     if limit is not None and limit < 1:
         raise ValueError("--limit 必须为正整数")
     if recheck and (limit or stage == "both"):
@@ -319,15 +359,15 @@ def execute(directory, *, on=None, status=False, client=None, stage="both", limi
         with judge.screened(directory, create=False) as db:
             if show:
                 editable = _editable(db, rows, show, "analysis" if stage == "analysis" else "screen")
-                return json.dumps(editable, ensure_ascii=False, indent=2)
+                return json.dumps(editable, ensure_ascii=False, indent=2), False
             history = _failures(db, day, stage)
             if failures:
                 header = f"HF 上榜日 {day}，历史校验失败 {len(history)} 次，包含后来已通过的记录。"
-                return "\n".join([header, *map(_describe_failure, history)])
+                return "\n".join([header, *map(_describe_failure, history)]), False
             report = _report(db, day, rows)
             if history:
                 report += f"\n历史校验失败 {len(history)} 次（含已补跑通过），改用 --failures 可查看明细。"
-            return report
+            return report, False
     with (directory / ".paper-review.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -353,7 +393,4 @@ def execute(directory, *, on=None, status=False, client=None, stage="both", limi
             if problems:
                 lines.append(f"本次校验失败 {len(problems)} 次（含已补跑通过）")
                 lines.extend(map(_describe_failure, problems))
-            report = "\n".join([*lines, _report(db, day, rows)])
-            if invalid:
-                raise ValueError(report)
-            return report
+            return "\n".join([*lines, _report(db, day, rows)]), invalid

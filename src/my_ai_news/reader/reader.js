@@ -103,9 +103,12 @@ const githubSource = key => ["@github","trending","github-search"].includes(key)
 // An older running reader may serve updated static files before registering the paper assets.
 const paperSource = key => typeof paperOptions!=="undefined" && (key==="@papers" || key==="papers");
 const officialSource = key => key==="@official" || /^(company|official)\//.test(key);
+const newsSource = key => key==="@news" || key.startsWith("news/");
 const communitySource = key => ["@community","@reddit","@jike","v2ex","hn","producthunt","linuxdo"].includes(key)
   || /^(reddit|jike|forum)\//.test(key);
-const density = {raw:"compact", screened:"standard"};
+const density = {raw:"compact", screened:"standard", events:"standard"};
+// An older running reader may serve these static files before it knows about events.
+const eventsReady = () => typeof eventRow!=="undefined" && !!data && (data.events_count!==undefined || !!data.events);
 const language = $("language");
 if (["original","both"].includes(localStorage.newsLanguage)) language.value = localStorage.newsLanguage;
 $("language-label").textContent = language.selectedOptions[0].textContent;
@@ -161,8 +164,8 @@ $("menu").onclick = () => {
   $("all").focus({preventScroll:true});
 };
 $("shade").onclick = closeMenu;
-// Papers and company sites have tiers of their own. Other sources return to the view they were left in.
-const tierScope = key => paperSource(key) ? "papers" : officialSource(key) ? "official" : "";
+// Each tiered channel has its own view. Other sources return to the view they were left in.
+const tierScope = key => paperSource(key) ? "papers" : officialSource(key) ? "official" : newsSource(key) ? "news" : "";
 let ordinaryView = {tab:"raw", label:""};
 function switchScope(key) {
   const from = tierScope(state.source), to = tierScope(key);
@@ -350,14 +353,18 @@ function renderTiers() {
   $("tiers").hidden = !data.tiers;
   $("raw").parentNode.hidden = !!data.tiers;
   if (!data.tiers) return;
-  $("tiers").replaceChildren(...[...Object.entries(data.tiers),["","原始数据"]].map(([key,title]) => {
+  const told = state.tab==="events";
+  const choices = [...Object.entries(data.tiers),["","原始数据"]];
+  if (eventsReady()) choices.push(["events","事件"]);
+  $("tiers").replaceChildren(...choices.map(([key,title]) => {
     const button = action("",title,() => {
-      state.tab = key ? "screened" : "raw";
-      label = key;
+      state.tab = key==="events" ? "events" : key ? "screened" : "raw";
+      label = key==="events" ? "" : key;
       load();
     });
-    button.setAttribute("aria-pressed",key===label);
-    button.append(el("span","",count(key ? data.labels[key] : data.total)));
+    button.setAttribute("aria-pressed",told ? key==="events" : key===label);
+    button.append(el("span","",count(key==="events" ? (told ? data.matched : data.events_count) :
+      key ? data.labels[key] : data.total)));
     return button;
   }));
 }
@@ -367,13 +374,19 @@ function renderTools() {
     $("latest").textContent = data.latest ? "最近入库  " + displayTime(data.latest) : "尚无采集记录";
     return paperTools();
   }
-  const screened = state.tab === "screened";
-  $("raw").setAttribute("aria-pressed",!screened);
+  const screened = state.tab === "screened", told = state.tab === "events";
+  $("raw").setAttribute("aria-pressed",!screened && !told);
   $("screened").setAttribute("aria-pressed",screened);
-  $("raw").querySelector("span").textContent = count(screened ? data.total : data.matched);
+  $("events").hidden = !eventsReady();
+  $("events").setAttribute("aria-pressed",told);
+  $("raw").querySelector("span").textContent = count(screened || told ? data.total : data.matched);
   $("screened").querySelector("span").textContent = count(data.screened_count);
+  $("events").querySelector("span").textContent = count(told ? data.matched : data.events_count);
+  $("event-tools").hidden = !told;
+  if (told) eventTools();
+  $("filter").hidden = told;
   setDensity(density[state.tab]);
-  $("state").parentNode.hidden = screened;
+  $("state").parentNode.hidden = screened || told;
   const tags = [["all","全部标签"],...Object.entries(data.names)];
   $("tag").replaceChildren(...tags.map(([key,title]) =>
     new Option(title + " · " + count(key==="all" ? data.judged : data.labels[key]),key)));
@@ -406,6 +419,7 @@ function tab(name) {
 }
 $("raw").onclick = () => tab("raw");
 $("screened").onclick = () => tab("screened");
+$("events").onclick = () => tab("events");
 $("tag").onchange = e => { label=e.target.value; load(); };
 $("sort").onchange = e => {
   state.order = e.target.value;
@@ -479,7 +493,7 @@ $("query").addEventListener("compositionend", () => {
 });
 
 const metricLabels = {points:"分",likes:"赞",votes:"票",comments:"评论",replies:"回复",reposts:"转发",
-  views:"浏览",stars:"Star",today:"今日新增",growth:"增长",rank:"排名",node:"板块",category:"分类",
+  quotes:"引用",views:"浏览",bookmarks:"收藏",stars:"Star",today:"今日新增",growth:"增长",rank:"排名",node:"板块",category:"分类",
   repo:"仓库",byline:"署名",tags:"标签",authors:"作者",relation:"原模型关系"};
 function metrics(obj, brief=false) {
   const group = el("div",brief ? "heat" : "metrics");
@@ -507,8 +521,9 @@ function shortName(item) {
   if (item.channel==="official") return item.origin.split(" · ")[0];
   return item.origin.replace(/^(公众号|新闻|即刻(?:摘录)?) · /,"");
 }
-function badge(tag) {
-  const pill = el("span","badge",data.names[tag]);
+function badge(tag, unverified) {
+  // Read as far as it can be and still not told apart. Shown apart from a post that only awaits its body.
+  const pill = el("span","badge",unverified ? "待核实" : data.names[tag]);
   pill.dataset.label = tag;
   return pill;
 }
@@ -559,8 +574,8 @@ function previewCard(row, item, x) {
     const line = row.querySelector(".byline");
     const time = line.querySelector("time").cloneNode(false);
     time.append(icon("clock"),time.title);
-    const post = item.channel==="jike";
-    if (post && item.level==="开头") time.append(el("span","warning","仅存摘录"));
+    const post = ["jike","x"].includes(item.channel);
+    if (post && item.level==="开头") time.append(el("span","warning",item.channel==="x" ? "只存到文章开头" : "仅存摘录"));
     card.classList.toggle("post",post);
     card.classList.remove("scrollable");
     card.style.maxHeight = "";
@@ -602,7 +617,11 @@ window.addEventListener("resize",hideCard);
 window.addEventListener("blur",hideCard);
 function reviewWarning(item) {
   if (item.readme_reviewed===false) return "待复核 README";
-  if (item.body_reviewed===false) return (item.has_body ?? item.body_at) ? "待复核正文" : "待补正文";
+  if (item.body_reviewed===false) {
+    if (item.has_body ?? item.body_at) return "待复核正文";
+    if (item.reading==="正文未取得") return "正文未取得 · "+item.body_problem;
+    return item.body_problem ? "待补正文 · "+item.body_problem : "待补正文";
+  }
   return "";
 }
 function renderRow(item, i) {
@@ -614,12 +633,12 @@ function renderRow(item, i) {
   row.dataset.id = item.id;
   // A tier shows whole introductions. Mixed feeds and raw listings keep the ordinary rows.
   const tiered = !!data.tiers && state.tab==="screened";
-  if (tiered) row.dataset.tier = item.official.decision;
+  if (tiered) row.dataset.tier = item.official?.decision || item.news_decision || "";
   const line = el("span","byline");
   const name = shortName(item);
   const source = el("span","source-info");
   source.append(mark(name,item.channel),el("span","name",name));
-  if (tiered) source.append(el("span","sections",item.official.sections.join("、")));
+  if (tiered && item.official) source.append(el("span","sections",item.official.sections.join("、")));
   const headline = el("strong","headline",title);
   if (longPost) {
     // Untitled posts can be several screens long. Keep the complete text accessible in place.
@@ -640,8 +659,9 @@ function renderRow(item, i) {
   }
   headline.title = item.title;
   // Outside the tiers, a person's own verdict on an article outranks its screening.
-  const tag = item.official && (tiered || ["","V"].includes(item.label)) ? tierBadge(item.official.decision) :
-    item.label ? badge(item.label) : el("span","badge",item.state);
+  const tag = item.news_decision ? tierBadge(item.news_decision) :
+    item.official && (tiered || ["","V"].includes(item.label)) ? tierBadge(item.official.decision) :
+    item.label ? badge(item.label,item.unverified) : el("span","badge",item.state);
   const time = el("time","",item.collected_day ? item.collected_day.slice(5).replace("-","/") : "入库日期未知");
   if (item.collected_day) {
     time.dateTime = item.seen;
@@ -655,12 +675,14 @@ function renderRow(item, i) {
   time.title = "首次入库 "+(displayTime(item.seen) || "未知")+" · "+sourceTime(item);
   line.append(source,headline,tag,time);
   const preview = el("span","preview");
+  if (item.post) preview.append(el("small","",item.post));
   if ((item.readme_reviewed || item.body_reviewed) && item.initial_label!==item.label)
     preview.append(el("small","","初筛"+data.names[item.initial_label]+" → "+data.names[item.label]));
   else if (item.initial_category && item.category && item.initial_category!==item.category)
     preview.append(el("small","",item.initial_category+" → "+item.category));
   if (reviewWarning(item)) preview.append(el("small","warning",reviewWarning(item)));
-  else if (item.more && !item.official) preview.append(el("small","warning","需补材料"));
+  else if (item.more && !item.official && !item.unverified)
+    preview.append(el("small","warning",item.news_decision ? "需补读" : "需补材料"));
   if (summary && item.brief) {
     preview.append(el("span","excerpt compact-title",title),el("span","excerpt brief-line",summary));
   } else if (summary) preview.append(el("span","excerpt",summary));
@@ -706,10 +728,10 @@ function renderList(start) {
   }
   $("load-more")?.remove();
   if (!rows.length) {
-    list.append(data.papers ? emptyPapers() : emptyFeed());
+    list.append(data.papers ? emptyPapers() : data.events ? emptyEvents() : emptyFeed());
     return;
   }
-  const draw = data.papers ? paperRow : renderRow;
+  const draw = data.papers ? paperRow : data.events ? eventRow : renderRow;
   list.append(...rows.slice(start).map((row,i)=>draw(row,i+start)));
   if (rows.length < data.matched) {
     const more = action("more","加载更多 · "+count(rows.length)+" / "+count(data.matched),()=>loadMore());
@@ -735,9 +757,62 @@ function screeningBox(s) {
   box.append(el("div","muted provenance",[s.model,s.prompt_version,displayTime(s.created_at)].join(" · ")));
   return box;
 }
+// An X entry post by post. What other people wrote stays visibly apart from the author's own words.
+function postText(text) {
+  const node = el("div","post-copy");
+  for (const part of text.split(/(https?:\/\/[^\s<>"，。；）】]+)/g)) node.append(validLink(part) ? link(part,part) : part);
+  return node;
+}
+function otherPost(title, post) {
+  const box = el("blockquote","other-post"), a = link(title+" @"+post.author,post.url);
+  a.append(icon("external"));
+  box.append(a,postText(post.text));
+  return box;
+}
+function postThread(item) {
+  const {posts, parent} = item.post, {fields} = item;
+  const thread = el("div","thread");
+  if (parent) thread.append(otherPost(fields.continues ? "接着自己更早的帖子" : "回复",parent));
+  else if (fields.reply_url && validLink(fields.reply_url)) thread.append(link("回复 @"+fields.reply_to+"，原帖没有存下",fields.reply_url));
+  posts.forEach((post,i) => {
+    const one = el("section");
+    if (posts.length>1) one.append(link((i+1)+" / "+posts.length+" · "+displayTime(post.published),post.url));
+    // Some posts are nothing but the address of what they quote.
+    const bare = post.quoted.some(quoted => /^https:\S+$/.test(post.text) && post.text.split("/").pop()===quoted.url.split("/").pop());
+    if (!bare) one.append(postText(post.text));
+    one.append(...post.quoted.map(quoted => otherPost("引用",quoted)));
+    thread.append(one);
+  });
+  if (fields.quoted_url && !fields.quoted_author && validLink(fields.quoted_url))
+    thread.append(link("引用的帖子已不可用",fields.quoted_url));
+  if (fields.media) thread.append(el("p","muted","带 "+fields.media+" 张图片或视频，请到原帖查看。"));
+  // Addresses in the text can be clicked there. List only those behind an article or a link card.
+  const shown = posts.map(post=>post.text).join("\n");
+  const repos = (fields.references || []).filter(r=>validLink(r.url));
+  const hidden = (fields.links || []).filter(url=>validLink(url) && !shown.includes(url) && !repos.some(r=>r.url===url));
+  for (const [title,rows] of [["GitHub",repos.map(r=>link(r.repo+" · "+r.kind,r.url))],["其他链接",hidden.map(url=>link(url,url))]]) {
+    if (!rows.length) continue;
+    const list = el("ul","links");
+    list.append(...rows.map(a=>{const li = el("li"); li.append(a); return li;}));
+    thread.append(el("h2","",title),list);
+  }
+  return thread;
+}
+function renderCollection() {
+  const box = $("collection"), info = data.collection;
+  box.hidden = !info;
+  if (!info) return;
+  box.replaceChildren(el("span","",["上次采集 "+displayTime(info.at),info.text].filter(Boolean).join(" · ")));
+  if (!info.problems.length) return;
+  const more = el("details"), toggle = el("summary","warning",info.problems.length+" 个账号没读全");
+  toggle.append(icon("down"));
+  more.append(toggle,...info.problems.map(row=>el("p","",row.name+"："+row.note)));
+  box.append(more);
+}
 function renderReading(item) {
   openDetail = item;
   if (item.paper) return mountReading(paperArticle(item), item);
+  if (item.members) return mountReading(eventArticle(item), item);
   const title = headlineText(item);
   const {review, screening} = item;
   const article = el("article");
@@ -759,14 +834,16 @@ function renderReading(item) {
   meta.title = "首次入库 "+(displayTime(item.seen) || "未知");
   bio.append(meta);
   origin.append(mark(name,item.channel),bio);
-  const post = item.channel==="jike";
+  const post = item.channel==="jike", posts = item.channel==="x" && item.post?.posts.length;
   const kind = sourceKind || (post && item.level==="开头" ? "仅存摘录" : item.level==="标题" ? "仅标题" : item.level);
   origin.append(screening ? tierBadge(screening.decision) : el("span","kind",kind));
   const brief = readingBrief(item);
   const titled = item.community_title && title!==item.title;
   // A post has no headline of its own. Once it gets a Chinese one, its text moves below.
-  const headed = titled || brief;
-  article.append(origin,post && !headed ? el("div","post-text",title) : el("h1","",title));
+  const headed = titled || brief || posts && title!==item.title;
+  article.append(origin,posts && !headed ? postThread(item) : post && !headed ? el("div","post-text",title) : el("h1","",title));
+  if (item.fields.gone) article.append(el("p","warning","原帖后来读不到了，可能已被删除。这里是当时存下的文字。"));
+  if (item.fields.problem) article.append(el("p","warning","没有读全："+item.fields.problem+"。"));
   if (titled && !post) article.append(el("div","parallel-title",item.title));
   if (item.body_at) {
     meta.append(" · 正文读取于 "+displayTime(item.body_at));
@@ -793,10 +870,10 @@ function renderReading(item) {
     if (item.category===undefined) {
       // A title written with the judgment has its summary in the box below.
       if (![review?.what,review?.reason].includes(brief.summary_zh)) article.append(el("p","brief-copy",brief.summary_zh));
-      if (!titled && !(post && item.body)) article.append(el("div","brief-original",item.title));
+      if (!titled && !((post || posts) && item.body)) article.append(el("div","brief-original",item.title));
     }
   } else {
-    if (!titled && language.value==="both" && item.zh_title) article.append(el("div","parallel-title",item.title));
+    if (!titled && !posts && language.value==="both" && item.zh_title) article.append(el("div","parallel-title",item.title));
     if (!titled && language.value!=="original" && item.zh_title) meta.append(" · 标题已译");
   }
   if (item.discussion && validLink(item.discussion)) {
@@ -806,17 +883,42 @@ function renderReading(item) {
   }
   const stat = metrics(item.fields);
   if (stat.childElementCount) article.append(stat);
+  if (item.chrome || item.news_review) {
+    const read = item.news_review;
+    const box = el("section","analysis");
+    const head = el("div","box-title",read ? "新闻复核" : "Chrome 补采");
+    if (read) head.append(tierBadge(read.decision));
+    box.append(head);
+    if (read?.summary) box.append(el("p","brief-copy",read.summary));
+    if (read?.analysis) box.append(el("div","body-copy",read.analysis));
+    const check = read || item.chrome;
+    if (check.access) box.append(el("p","muted",[read ? "" : "抽读",check.access,check.evidence].filter(Boolean).join(" · ")));
+    if (item.chrome) {
+      const sources = el("div","muted provenance","发现入口");
+      for (const [name,url] of item.chrome.sources) {
+        if (validLink(url)) sources.append(" · ",link(name,url));
+      }
+      box.append(sources);
+    }
+    article.append(box);
+  }
   if (review) {
     const rule = review.source==="rule";
     const box = el("section","analysis");
     const head = el("div","box-title");
-    head.append(icon("spark"),item.body_reviewed ? "正文复核" : item.readme_reviewed ? "README 复核" : review.source==="human" ? "人工判断" : rule ? "规则预筛":"AI 判断",
-                badge(review.label));
+    head.append(icon("spark"),review.decision || item.news_review ? "新闻初筛" : item.body_reviewed ? "正文复核" : item.readme_reviewed ? "README 复核" : review.source==="human" ? "人工判断" : rule ? "规则预筛":"AI 判断",
+                review.decision ? tierBadge(review.decision) : badge(review.label,item.unverified));
     if (review.role) head.append(el("small","muted",review.role));
     if (item.category) head.append(el("small","muted",item.category));
+    if (review.whole) head.append(el("small","muted","读完全文"));
+    if (item.reading==="读全文定案") head.append(el("small","muted","读完主帖全文"));
     if (reviewWarning(item)) head.append(el("small","warning",reviewWarning(item)));
-    if (review.need_more && !reviewWarning(item)) head.append(el("small","warning","需补材料"));
+    if (review.need_more && item.more && !reviewWarning(item) && !item.unverified)
+      head.append(el("small","warning",review.decision ? "需补读" : "需补材料"));
     box.append(head);
+    if (item.reading==="正文未取得")
+      box.append(el("p","warning","正文没取到："+[item.body_problem,item.body_problem_detail].filter(Boolean).join("，")+"。先沿用初筛结果。"));
+    if (item.unverified) box.append(el("p","warning","读完现有材料仍看不出，留给人核实。"));
     if (review.stale) box.append(el("p","warning","判断后素材已变化"+(item.state==="待重判" ? "，等待重新判断。" : "。")));
     if (review.what) box.append(el("p","summary",review.what));
     if (rule || !review.what) box.append(el("p","summary",review.reason));
@@ -826,6 +928,12 @@ function renderReading(item) {
     toggle.append("判断依据"+(review.facts.length ? " · "+review.facts.length+" 条事实" : ""),icon("down"));
     more.append(toggle);
     if (!rule && review.what) more.append(el("p","",review.reason));
+    // The sentence a whole-article reading rests its verdict on.
+    if (review.quote) more.append(el("blockquote","",review.quote));
+    if (review.check_points?.length) {
+      more.append(el("b","",item.more ? "补读问题" : "初筛时的补读问题"));
+      for (const question of review.check_points) more.append(el("p","",question));
+    }
     if (review.subjects.length) more.append(el("p","subjects",review.subjects.join(" · ")));
     for (const fact of review.facts) {
       if ((!item.body_reviewed && item.category===undefined) || fact.fact!==review.what)
@@ -863,7 +971,9 @@ function renderReading(item) {
   if (language.value==="both" && item.has_lead && item.preview && !fullLead && !item.body.includes(item.preview)) {
     article.append(el("h2","","原始导语"),el("div","body-copy",item.preview));
   }
-  if (screening?.lead) {
+  if (posts) {
+    if (headed) article.append(el("h2","","原帖"),postThread(item));
+  } else if (screening?.lead) {
     article.append(el("h2","","原始导语"),el("div","body-copy",screening.lead));
   } else if (item.body && (item.body!==item.title || (post && headed)) && !(translated && fullLead && language.value==="zh")) {
     const titles = {"全文":"原始正文","导语":"原始导语","开头":"正文片段"};
@@ -884,10 +994,18 @@ function renderReading(item) {
   } else if (item.level==="标题") {
     article.append(el("p","muted missing","本地仅收录了标题，可前往原文查看完整内容。"));
   }
-  article.append(el("footer","","首次入库 · "+displayTime(item.seen)));
+  if (item.fields.grok) {
+    const {title:pick,what,why,unseen_links:unseen} = item.fields.grok;
+    article.append(el("h2","","Grok 搜索时的推荐"),el("p","muted","只作提示，没有核实："+pick+"。"+what+" "+why));
+    if (unseen.length) article.append(el("p","warning","它另外给了 "+unseen.length+" 个链接，帖子里没有，出处没能核实："+unseen.join("、")));
+  }
+  const through = {fxtwitter:"经 FxTwitter 采集",grok:"经 Grok 采集，正文待核对"}[item.fields.entry];
+  article.append(el("footer","",["首次入库 · "+displayTime(item.seen),through,
+    item.fields.read_at && "互动数读取于 "+displayTime(item.fields.read_at)].filter(Boolean).join(" · ")));
   mountReading(article, item);
 }
 function mountReading(article, item) {
+  if (typeof eventBar!=="undefined") eventBar(article,item);
   $("reading").replaceChildren(article);
   $("reading").scrollTop = 0;
   currentUrl = validLink(item.url) ? item.url : "";
@@ -930,6 +1048,7 @@ function selectItem(i, navigate=false) {
   const item = rows[i];
   if (!item) return;
   itemRequest?.abort();
+  if (typeof eventReturn!=="undefined") eventReturn = null;
   openDetail = null;
   highlight(i);
   document.body.classList.add("reading-open");
@@ -967,6 +1086,7 @@ async function request(refresh=false, offset=0) {
     ? {source:state.source, tab:state.tab, q:state.q, paper_day:paperOptions.day, paper_type:paperOptions.kind}
     : {...state};
   Object.assign(params, {offset, label, refresh:refresh?"1":""});
+  if (state.tab==="events" && typeof eventOptions!=="undefined") params.related = eventOptions.related;
   return get("/api/feed", params, feedRequest.signal);
 }
 async function loadMore(advance=false) {
@@ -1008,6 +1128,7 @@ async function load(refresh=false) {
     // The server resolves "auto". A reader started before the tiers existed opens the raw tab.
     if (data.papers) state.tab = data.papers.tab;
     else state.tab = data.tab || (state.tab==="screened" ? "screened" : "raw");
+    if (state.tab==="events" && !data.events) state.tab = "raw";
     document.body.classList.toggle("tier-mode",!!data.tiers);
     nodes = new Map(data.tree.map(n=>[n.key,n]));
     if (state.source && !nodes.has(state.source)) {
@@ -1017,6 +1138,7 @@ async function load(refresh=false) {
     rows = data.items;
     renderSources();
     renderTools();
+    renderCollection();
     saveView();
     renderList(0);
     const keep = rows.findIndex(row=>row.id===current);
@@ -1249,9 +1371,9 @@ function restoreView() {
     paperOptions.kind = ["A","B","C"].includes(saved.paper_type) ? saved.paper_type : "";
     if (!saved.tab) state.tab = "auto";
   }
-  if (officialSource(state.source) && !saved.tab && !saved.briefs) state.tab = "auto";
+  if ((officialSource(state.source) || newsSource(state.source)) && !saved.tab && !saved.briefs) state.tab = "auto";
   $("nonempty").checked = saved.nonempty===true;
-  if (saved.tab==="screened") state.tab = "screened";
+  if (saved.tab==="screened" || saved.tab==="events") state.tab = saved.tab;
   for (const tab of Object.keys(density)) {
     const mode = saved.density?.[tab];
     if (mode==="compact" || mode==="standard") density[tab] = mode;

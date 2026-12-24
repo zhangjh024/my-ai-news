@@ -66,6 +66,8 @@ class JudgeTests(TestCase):
                 db.execute("INSERT INTO channel_bodies VALUES ('wechat/测试号', 'w1', ?, 1)", (BODY,))
 
     def export(self, name="out.jsonl", **options):
+        # WeChat has its own command and is only exported when named, as a person would to correct one.
+        options.setdefault("channels", ["hn", "wechat", "v2ex", "github", "news"])
         out = self.root / name
         with read_database(self.root) as raw, judge.screened(self.root) as sdb:
             text = judge.export(raw, sdb, [], out, now=NOW, **options)
@@ -117,15 +119,46 @@ class JudgeTests(TestCase):
         self.assertIn("同批 7 个", rules["bot/farmed"]["reason"])
         self.assertIn("中转站", rules["自建中转站限时优惠"]["reason"])
 
-    def test_long_bodies_are_cut_and_a_small_batch_is_a_stable_sample(self):
+    def test_long_bodies_are_cut_except_wechat_and_a_small_batch_is_a_stable_sample(self):
         with database(self.root) as db, db:
             db.execute("UPDATE channel_bodies SET body=?", ("字" * 5000,))
+            db.executescript(news_text.SCHEMA)
+            db.execute("INSERT INTO news_articles(key,site,url,first_seen,read_at,via,level,title,body) "
+                       "VALUES('a','bbc',?,?,?,'feed','全文','长报道',?)", (POST, SEEN, SEEN, "报" * 5000))
         _, _, items = self.export(per_channel=1)
-        self.assertEqual(sorted(i["channel"] for i in items.values()), ["github", "hn", "wechat"])
+        self.assertEqual(sorted(i["channel"] for i in items.values()), ["github", "hn", "news", "wechat"])
+        cut = items["长报道"]
+        self.assertEqual((len(cut["material"]), cut["truncated"]), (judge.LIMIT, True))
+        # A WeChat article is read whole, so its digest covers every character.
         article = items["Acme 发布 Model X"]
-        self.assertEqual((len(article["material"]), article["truncated"]), (judge.LIMIT, True))
+        self.assertEqual((article["material"], article["level"]), ("字" * 5000, "全文"))
+        self.assertNotIn("truncated", article)
         _, _, again = self.export("second.jsonl", per_channel=1)
         self.assertEqual(set(again), set(items))
+
+    def test_wechat_is_left_to_its_own_command_unless_named(self):
+        with read_database(self.root) as raw, judge.screened(self.root) as sdb:
+            text = judge.export(raw, sdb, [], self.root / "all.jsonl", now=NOW)
+        rows = [json.loads(line) for line in (self.root / "all.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertNotIn("wechat", {r.get("channel") for r in rows})
+        self.assertIn("待判断 3 条，本次导出 3 条", text)
+        self.assertIn("公众号不在这里导出，请用 ./news wechat-review", text)
+        _, _, items = self.export("named.jsonl", channels=["wechat"])
+        self.assertEqual(list(items), ["Acme 发布 Model X"])
+        # The digest follows the whole article, including text far past the excerpt other channels get.
+        with database(self.root) as db, db:
+            db.execute("UPDATE channel_bodies SET body=?", ("字" * 5000 + "甲",))
+        with read_database(self.root) as raw:
+            first, = judge.materials(raw, [], "2026-03-03", "2026-03-09", ["wechat"])
+        with database(self.root) as db, db:
+            db.execute("UPDATE channel_bodies SET body=?", ("字" * 5000 + "乙",))
+        with read_database(self.root) as raw:
+            second, = judge.materials(raw, [], "2026-03-03", "2026-03-09", ["wechat"])
+            self.assertEqual(list(judge.materials(raw, [], "2026-03-03", "2026-03-09", skip=["wechat", "hn"],
+                                                  also=[first.id]))[0].channel, "v2ex")
+            late, = judge.materials(raw, [], "2026-03-09", "2026-03-09", ["wechat"], also=[first.id])
+        self.assertNotEqual(first.digest, second.digest)
+        self.assertEqual((second.text[-1], second.truncated, late.id), ("乙", False, first.id))
 
     def test_skipped_items_are_kept_and_nothing_is_judged_twice(self):
         self.judge_all()

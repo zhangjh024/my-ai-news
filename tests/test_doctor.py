@@ -13,12 +13,15 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase, skipIf
 from unittest.mock import patch
 
-from my_ai_news import brief_clients, catalog, doctor, github_review, judge, reader_zh, state, wechat, x_discover
+from my_ai_news import (brief_clients, catalog, doctor, github_review, judge, reader_zh, state, wechat, wechat_review,
+                        x_discover)
 from my_ai_news.__main__ import main
 
 LOGIN = dict(loggedIn=True, authMethod="claude.ai", apiProvider="firstParty", subscriptionType="pro")
-OPTIONAL = {"Codex", "Claude Code", "Chrome 浏览器", "Playwright", "本地翻译模型", "Grok Build", "Grok Bot（Webhook）"}
-SOURCES = {"官网", "公众号", "新闻媒体", "社区", "X", "GitHub 与 Hugging Face", "论文", "通用筛选"}
+OPTIONAL = {"Codex", "Claude Code", "Chrome 浏览器", "Playwright", "本地翻译模型", "Grok Build", "Grok Bot（Webhook）",
+            "公众号本机处理程序"}
+SOURCES = {"官网", "公众号", "新闻媒体", "社区", "X", "GitHub 与 Hugging Face", "论文", "通用筛选", "事件合并",
+           "日常运行"}
 
 
 class TestDoctor(TestCase):
@@ -33,6 +36,11 @@ class TestDoctor(TestCase):
         self.chrome.touch()
         self.model = self.root / "model"
         self.model.mkdir()
+        # The user's own WeChat reader. Doctor only looks at the file and must never start it.
+        self.reader = self.root / ".config/my-ai-news/briefs" / wechat_review.LOCAL
+        self.reader.parent.mkdir(parents=True)
+        self.reader.write_text("#!/bin/sh\nexit 9\n")
+        self.reader.chmod(0o700)
         self.enterContext(patch.object(Path, "home", return_value=self.root))
         self.enterContext(patch.object(state, "DEFAULT_DIR", self.data))
         self.enterContext(patch.object(doctor, "CHROME", {sys.platform: str(self.chrome)}))
@@ -94,12 +102,14 @@ class TestDoctor(TestCase):
         self.packages = {"lxml": "6.2.1"}
         self.chrome.unlink()
         self.model.rmdir()
+        self.reader.unlink()
         code, marks = self.doctor()
         self.assertEqual((code, marks["✗"], marks["-"]), (0, set(), OPTIONAL), self.text)
         self.assertLessEqual(SOURCES, marks["✓"])
         self.assertIn("首次采集时自动创建", self.notes["数据目录"])
         self.assertFalse(self.data.exists())
-        self.assertIn("标 - 的 7 项是可选的", self.text)
+        self.assertIn("标 - 的 8 项是可选的", self.text)
+        self.assertIn("wechat-review --client local", self.notes["公众号本机处理程序"])
         for name in OPTIONAL:
             self.assertNotIn("Errno", self.notes[name])
 
@@ -152,11 +162,30 @@ class TestDoctor(TestCase):
         with patch.object(wechat, "LIST", listing), patch.object(judge, "DOC", method), \
                 patch.object(github_review, "PROMPT", self.root / "review.txt"):
             code, marks = self.doctor()
-        self.assertEqual((code, marks["✗"]), (1, {"公众号", "GitHub 与 Hugging Face", "通用筛选"}))
+        # The community prompts are cut from the same method document as the general one.
+        self.assertEqual((code, marks["✗"]), (1, {"公众号", "社区", "GitHub 与 Hugging Face", "通用筛选", "事件合并"}))
         self.assertIn("第一遍：逐条读", self.notes["通用筛选"])
+        self.assertIn("什么算同一件事", self.notes["事件合并"])
+        self.assertIn("第一遍：逐条读", self.notes["社区"])
         self.assertIn("第 3 行（docs/sources/wechat/wechat.md）", self.notes["公众号"])
         self.assertEqual(self.notes["GitHub 与 Hugging Face"], "找不到 ~/review.txt")
-        self.assertIn("有 3 项要先处理", self.text)
+        self.assertIn("有 5 项要先处理", self.text)
+
+    def test_the_wechat_prompt_must_be_brought_up_to_a_newer_standard_first(self):
+        method = self.root / "method.md"
+        current = f"> 标准版本：{wechat_review.STANDARD}"
+        text = judge.DOC.read_text(encoding="utf-8")
+        self.assertIn(current, text)  # The prompt was written for the standard now in the method document.
+        method.write_text(text.replace(current, "> 标准版本：999"), encoding="utf-8")
+        with patch.object(judge, "DOC", method):
+            code, marks = self.doctor()
+        self.assertEqual((code, marks["✗"]), (1, {"公众号"}), self.text)
+        self.assertIn(f"还是按第 {wechat_review.STANDARD} 版写的", self.notes["公众号"])
+        self.reader.chmod(0o722)
+        code, marks = self.doctor()
+        self.assertEqual(code, 0, self.text)
+        self.assertIn("公众号本机处理程序", marks["-"])
+        self.assertIn("不可由其他用户写入", self.notes["公众号本机处理程序"])
 
     def test_a_fault_in_the_program_is_not_blamed_on_the_packages(self):
         with patch.dict(sys.modules, {"my_ai_news.jike": None}), self.assertRaises(ImportError):

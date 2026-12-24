@@ -129,6 +129,20 @@ def discovery_executable():
     return os.path.abspath(binary)
 
 
+def signed_in(binary):
+    """Whether Build can search now. After some idle days the first call still answers that there is no login,
+    but renews it on the way, so the second answer counts."""
+    for _ in range(2):
+        try:
+            result = subprocess.run([binary, "models"], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                    timeout=40)
+        except (OSError, subprocess.TimeoutExpired):
+            return True  # No answer is no reason to hold back a search. It reports its own problems.
+        if "not authenticated" not in (result.stdout + result.stderr).lower():
+            return True
+    return False
+
+
 def _run(prompt, timeout, *, discovery_binary=None):
     # In 1.0.77 XSearch is a backend variant, not a shell --tools ID.
     discovery = discovery_binary is not None

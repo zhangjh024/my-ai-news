@@ -27,6 +27,12 @@ def circles(names):
     return selected
 
 
+def listed() -> list[str]:
+    """Every circle the community list names, in its order."""
+    rows = [line.split("|") for line in LIST.read_text(encoding="utf-8").splitlines() if line.startswith("|")]
+    return list(dict.fromkeys(r[1].strip() for r in rows if len(r) >= 4 and _TOPIC.fullmatch(r[2].strip())))
+
+
 @dataclass(frozen=True)
 class Post:
     uid: str

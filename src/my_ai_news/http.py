@@ -3,6 +3,7 @@
 import gzip
 from http.client import HTTPException
 from io import BytesIO
+import json
 from pathlib import PurePosixPath
 import re
 import socket
@@ -18,6 +19,10 @@ from .catalog import is_changelog
 
 class CollectionError(Exception):
     """The source did not provide a usable listing."""
+
+
+class NotFound(CollectionError):
+    """The address does not exist, as opposed to a server that failed to answer."""
 
 
 class Redirect(CollectionError):
@@ -42,6 +47,7 @@ class _NoRedirect(HTTPRedirectHandler):
 
 
 _LIMIT = 12 * 1024 * 1024
+_AGENT = "my-ai-news/0.1 (public news reader)"
 _STOP_STATUSES = (401, 403, 407, 429, 451)
 _GATE = re.compile((
     r"<title[^>]*>\s*(?:just a moment|access denied|attention required|"
@@ -109,6 +115,14 @@ def _feed_headlines_only(data: bytes) -> bool:
     return cleared and not _GATE.search(etree.tostring(root, encoding="utf-8"))
 
 
+def _is_json(data: bytes) -> bool:
+    """A gate is a page. A post in an API answer may quote the same markup without being one."""
+    try:
+        return data[:1] in (b"{", b"[") and json.loads(data) is not None
+    except (ValueError, RecursionError):
+        return False
+
+
 def _body(response) -> bytes:
     """Check wire length before decompression, including on HTTP error pages."""
     headers = getattr(response, "headers", None) or {}
@@ -125,9 +139,9 @@ def _body(response) -> bytes:
             raise CollectionError("压缩响应损坏或截断") from exc
     marker = _GATE.search(data[:131072])
     if marker:
-        may_be_headline = (marker[0].lower().startswith(b"<title") and len(data) <= _LIMIT
-                           and getattr(response, "status", 200) == 200)
-        if not may_be_headline or not _feed_headlines_only(data):
+        whole = len(data) <= _LIMIT and getattr(response, "status", 200) == 200
+        may_be_headline = whole and marker[0].lower().startswith(b"<title")
+        if not (may_be_headline and _feed_headlines_only(data)) and not (whole and _is_json(data)):
             raise Restricted("遇到验证页或登录页，已停止")
     if len(data) > _LIMIT:
         raise CollectionError("页面超过读取上限")
@@ -135,8 +149,13 @@ def _body(response) -> bytes:
 
 
 class Client:
+    """waits holds the seconds before each retry of a failed server or a dropped connection.
+    patience is the longest pause a busy server may ask for with 429. By default that stops the host.
+    absent lists the statuses that only say this one address is not there."""
+
     def __init__(self, *, timeout: float = 20, pause: float = 1.0, browser: bool = False,
-                 official: bool = False):
+                 official: bool = False, waits: tuple[float, ...] = (1,), patience: int = 0,
+                 absent: tuple[int, ...] = (404,), agent: str = _AGENT):
         self._open = build_opener(_NoRedirect()).open
         self._blocked: set[str] = set()
         self._explicit: set[str] = set()
@@ -145,6 +164,11 @@ class Client:
         self.pause = pause
         self.browser = browser
         self.official = official
+        self.waits = waits
+        self.patience = patience
+        self.absent = absent
+        self.agent = agent
+        self.sent = self.retried = 0
 
     def skip_hosts(self, hosts: set[str], *, explicit: bool = False) -> None:
         """Skip prior stops, distinguishing a new instruction from a resumed slot."""
@@ -175,16 +199,23 @@ class Client:
             # Reading an error response can itself fail.
             raise CollectionError("读取响应时连接中断") from exc
 
+    def _asked_pause(self, error: HTTPError) -> int | None:
+        value = error.headers.get("Retry-After") or ""
+        if error.code != 429 or not re.fullmatch(r"[0-9]{1,4}", value) or int(value) > self.patience:
+            return None
+        return int(value)
+
     def _fetch(self, url: str, host: str, follow: bool) -> bytes:
         retries = redirects = 0
         while True:
+            pause = None
             _check_url(url, host, self.official)
             wait = self._next.get(host, 0) - time.monotonic()
             if wait > 0:
                 time.sleep(wait)
             self._next[host] = time.monotonic() + self.pause
-            req = Request(url, headers={"User-Agent": "my-ai-news/0.1 (public news reader)",
-                                        "Accept-Encoding": "gzip"})
+            req = Request(url, headers={"User-Agent": self.agent, "Accept-Encoding": "gzip"})
+            self.sent += 1
             try:
                 with self._open(req, timeout=self.timeout) as response:
                     data = _body(response)
@@ -194,7 +225,10 @@ class Client:
             except HTTPError as exc:
                 with exc:
                     status = exc.code
-                    if status in _STOP_STATUSES or _backoff(exc.headers):
+                    if self.patience and retries < len(self.waits):
+                        pause = self._asked_pause(exc)
+                    denied = status in _STOP_STATUSES and status not in self.absent
+                    if pause is None and (denied or _backoff(exc.headers)):
                         raise Restricted(f"HTTP {status} 访问受限，已停止") from exc
                     if status in (301, 302, 303, 307, 308) and exc.headers.get("Location"):
                         if not follow:
@@ -206,18 +240,22 @@ class Client:
                         redirects += 1
                         url = urljoin(url, exc.headers["Location"])
                         continue
-                    _body(exc)
-                    if status not in (500, 502, 503, 504) or retries:
-                        raise CollectionError(f"HTTP {status}") from exc
+                    if pause is None:
+                        _body(exc)
+                        if status not in (500, 502, 503, 504) or retries == len(self.waits):
+                            raise (NotFound if status in self.absent else CollectionError)(
+                                f"HTTP {status}") from exc
             except (OSError, HTTPException) as exc:
                 cause = exc.reason if isinstance(exc, URLError) else exc
                 # Only count a TLS EOF wrapped by urllib while opening the URL.
                 # Verification failures and other TLS errors remain final.
                 opening_eof = isinstance(exc, URLError) and isinstance(cause, ssl.SSLEOFError)
-                if retries or not (opening_eof or isinstance(cause, (socket.timeout, ConnectionError))):
+                if (retries == len(self.waits)
+                        or not (opening_eof or isinstance(cause, (socket.timeout, ConnectionError)))):
                     raise CollectionError(f"请求失败：{cause}") from exc
+            time.sleep(self.waits[retries] if pause is None else pause)
             retries += 1
-            time.sleep(1)
+            self.retried += 1
 
 
 def _render(url: str, host: str, section: str, timeout: float,

@@ -1,17 +1,18 @@
 """Collect public channels in one locked database without issuing a report."""
 
-from dataclasses import asdict, dataclass, field
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 import json
 import re
 import sys
 
 from . import (arena, discussions, forum, github_search, hf_blog, jike, linuxdo, media, models, papers,
-               producthunt, reddit, skills, terminal_bench, trending, wechat, x_posts)
-from .catalog import is_changelog
+               producthunt, reddit, skills, terminal_bench, trending, wechat, x_accounts, x_posts, x_timeline)
+from .catalog import is_changelog, titled
 from .http import CollectionError, Restricted
 from .items import canonical, clean
-from .readers import _plain_text
+from .readers import _plain_text, post_from_html
 from .state import DEFAULT_DIR, database, update
 
 # Keep the official change log and its delivery checkpoints independent. These
@@ -28,6 +29,12 @@ CREATE TABLE IF NOT EXISTS channel_runs (
     query_day TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS channel_history ON channel_runs(feed, id);
+-- Everything a list showed in one reading, kept or not, where a reading keeps only part of it.
+-- Whether such a list turned over between two readings is told from this, not from what was kept.
+CREATE TABLE IF NOT EXISTS channel_windows (
+    run INTEGER PRIMARY KEY REFERENCES channel_runs(id),
+    ids TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS paper_links (
     run INTEGER PRIMARY KEY REFERENCES channel_runs(id),
     paper_id TEXT NOT NULL,
@@ -60,7 +67,27 @@ CREATE TABLE IF NOT EXISTS channel_bodies (
     PRIMARY KEY(feed, uid),
     FOREIGN KEY(feed, uid) REFERENCES channel_entries(feed, uid)
 );
+-- A stretch of time a reading cannot vouch for, although the reading itself went well:
+-- a list that shares nothing with the one read before, or an archive that ends early.
+CREATE TABLE IF NOT EXISTS channel_gaps (
+    id INTEGER PRIMARY KEY,
+    feed TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    since TEXT NOT NULL,
+    until TEXT NOT NULL,
+    observed TEXT NOT NULL,
+    note TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS channel_gap_feeds ON channel_gaps(feed, id);
 """
+# Sources that only show what is current. Nothing older can be asked for, so two readings
+# that share no entry may have missed what came and went in between.
+_CURRENT_ONLY = ("v2ex", "forum/", "jike/", "wechat/", "hf-blog", "news/", "linuxdo")
+TURNOVER, LAG, NO_EDITION = "列表断档", "归档滞后", "论文缺期"
+NOTHING = "没有读到帖子"
+ARCHIVE_SLACK = timedelta(hours=6)  # Nine boards together rarely go this long without a post.
+EDITIONS = 14  # Earlier paper editions read in one run at most.
+DEEPEST = 60  # How many editions back a run looks for one that was never stored. Looking costs no request.
 
 
 @dataclass(frozen=True)
@@ -80,6 +107,12 @@ class Batch:
     note: str = ""
     paper_link: tuple[str, str, int, str] | None = None
     bodies: dict[str, str] = field(default_factory=dict)  # uid -> full text
+    partial: bool = False  # What was read is kept, but something is known to be missing.
+    # Called with the run and the kept uids, to save a channel's own details in the same transaction.
+    store: Callable[..., None] | None = None
+    latest: datetime | None = None  # The newest moment an archive had anything for, kept or not.
+    # Everything the list showed, kept or not, for a reading that keeps only part of it.
+    window: tuple[str, ...] = ()
 
 
 def _github(db, client, *, search_pages=None):
@@ -100,12 +133,18 @@ def _github(db, client, *, search_pages=None):
     else:
         day = trending.capture(db, client, datetime.now(timezone.utc))
         rows = db.execute("SELECT * FROM github_trending WHERE day=? ORDER BY rank", (day.isoformat(),)).fetchall()
-        note = "日榜"
+        days = trending.days_listed(db, day)
+        gone = sum(not row["listed"] for row in rows)
+        note = f"日榜，当天第 {max(row['readings'] for row in rows)} 次读取"
+        if gone:
+            note += f"，{gone} 个仓库今天上过榜、现在已不在榜上，仍保留"
     items = []
     for row in rows:
         repo, rid = row["repo"], row["repo_id"]
         uid = f"id:{rid}" if rid else "repo:" + repo.casefold()
-        metrics = dict(observed=row["observed"], repo=repo, repo_id=rid, stars=row["stars"])
+        # A day's first sighting dates the entry. The numbers are from the last time the board listed it.
+        metrics = dict(observed=(row["seen"] or row["observed"]) if not search_pages else row["observed"],
+                       repo=repo, repo_id=rid, stars=row["stars"])
         if search_pages:
             via = github_search.search_url(day, row["page"] if row["source"] == "page" else 1)
             metrics.update(rank=row["position"], growth=row["growth"], fresh=bool(row["fresh"]),
@@ -117,7 +156,10 @@ def _github(db, client, *, search_pages=None):
                            pushed=row["pushed"], size=row["size"], open_issues=row["open_issues"])
         else:
             via = trending.URL
-            metrics.update(rank=row["rank"], today=row["today"])
+            # days counts the UTC days the repository has been on the board, however often a day was read.
+            metrics.update(today=row["today"], days=days.get(rid, 1), on_board=bool(row["listed"]))
+            if row["listed"]:
+                metrics["rank"] = row["rank"]
             details = dict(language=row["language"], forks=row["forks"])
         # Empty fields are left out rather than stored as blanks.
         metrics.update({key: value for key, value in details.items() if value not in (None, "", [])})
@@ -245,25 +287,33 @@ def _wechat(db, client, feed, url):
 
 
 def _hn(client, day):
-    posts = discussions.lookup(client, day)
-    items = []
-    for post in posts:
-        thread = f"https://news.ycombinator.com/item?id={post.id}"
-        items.append(Signal(str(post.id), clean(post.title), post.original or thread,
-                            post.created.isoformat(), via=thread,
-                            metrics=dict(points=post.points, comments=post.comments)))
-    return Batch(items, f"UTC 发帖日 {day}，读取时至少 50 分，未访问主帖外链")
+    # The day that is still running may have nothing above the line yet. That is an answer, not a failure.
+    found = discussions.lookup(client, day, unfinished=day >= datetime.now(timezone.utc).date())
+    items, bodies = [], {}
+    for story in found:
+        thread = f"https://news.ycombinator.com/item?id={story.id}"
+        items.append(Signal(str(story.id), clean(story.title), story.original or thread,
+                            story.created.isoformat(), via=thread,
+                            metrics=dict(points=story.points, comments=story.comments)))
+        # Only what the author wrote under the title. Comments are never read.
+        if text := post_from_html(story.text):
+            bodies[str(story.id)] = text
+    return Batch(items, f"UTC 发帖日 {day}，读取时至少 50 分，{len(bodies)} 帖带作者正文，未访问主帖外链", bodies=bodies)
 
 
 def _reddit(client, name, day):
     found = reddit.posts(client, name, day)
     if not found:
-        raise CollectionError("没有读到帖子，请核对 subreddit 名称，或稍后再试")
+        raise CollectionError(NOTHING + "，请核对 subreddit 名称，或稍后再试")
+    kept = [p for p in found if p.score >= reddit.MIN_SCORE]
     items = [Signal(p.id, p.title, p.link or p.thread, p.created.isoformat(), via=p.thread,
                     metrics=dict(points=p.score, comments=p.comments, subreddit=name))
-             for p in found if p.score >= reddit.MIN_SCORE]
-    return Batch(items, f"UTC 发帖日 {day}，当天 {len(found)} 帖，读取时至少 {reddit.MIN_SCORE} 分的 {len(items)} 帖。"
-                        "数据来自第三方归档 Arctic Shift，分数约 36 小时后才更新，未访问 Reddit 和帖子外链")
+             for p in kept]
+    bodies = {p.id: p.text for p in kept if p.text}
+    return Batch(items, f"UTC 发帖日 {day}，当天 {len(found)} 帖，读取时至少 {reddit.MIN_SCORE} 分的 {len(items)} 帖，"
+                        f"保存 {len(bodies)} 帖的主帖正文，不保存用户名。"
+                        "数据来自第三方归档 Arctic Shift，分数约 36 小时后才更新，未访问 Reddit 和帖子外链", bodies=bodies,
+                 latest=max(p.created for p in found))
 
 
 def _linuxdo(path):
@@ -284,7 +334,7 @@ def _producthunt(path):
     items = [Signal(f"{day}/{l.slug}", l.name, l.url, day, l.tagline, via=producthunt.source(board.day),
                     metrics=dict(listed=day, rank=l.rank, votes=l.votes, comments=l.comments, tags=list(l.topics)))
              for l in board.launches]
-    after = "名单到最后一名" if board.next_votes is None else f"下一名 {board.next_votes} 票"
+    after = f"之后又读了 {len(board.below)} 名，最高 {max(votes for _, votes in board.below)} 票"
     seen = board.observed.isoformat(timespec="minutes")
     return Batch(items, f"太平洋时间 {day} 的全部发布榜，浏览器读取于 {seen}，票数不少于 {producthunt.MIN_VOTES} 的 "
                         f"{len(items)} 项，{after}。由 agent 在本机 Chrome 读取后导入，程序没有访问 producthunt.com")
@@ -310,29 +360,31 @@ def _arena(path):
     return Batch(items, note)
 
 
-def _topics(topics):
-    return [Signal(str(t.id), t.title, t.url, t.created.isoformat(), via=t.url,
-                   metrics=dict(comments=t.replies, node=t.node,
-                                references=[r for r in t.references if not is_changelog("", r["url"])]))
-            for t in topics]
+def _topics(topics, note):
+    """The first post arrives with the list, so it is kept without another request."""
+    items = [Signal(str(t.id), t.title, t.url, t.created.isoformat(), via=t.url,
+                    metrics=dict(comments=t.replies, node=t.node,
+                                 references=[r for r in t.references if not is_changelog("", r["url"])]))
+             for t in topics]
+    bodies = {str(t.id): t.body for t in topics if t.body}
+    return Batch(items, f"{note}。保存 {len(bodies)} 帖的主帖正文，不保存回复和用户名", bodies=bodies)
 
 
 def _v2ex(client):
-    items = _topics(discussions.latest_topics(client))
-    return Batch(items, "仅最新主题窗口，可能漏收。只记录主帖里的 GitHub 链接，不打开外链")
+    return _topics(discussions.latest_topics(client), "仅最新主题窗口，可能漏收。不打开外链")
 
 
 def _google_forum(client):
-    topics, cards, posts = forum.latest(client)
-    return Batch(_topics(topics), f"活动页 {cards} 个主题，新帖订阅 {posts} 个，仅取两处能对上的主帖，"
-                                  "按发帖时间取日，可能漏收")
+    topics, cards, listed = forum.latest(client)
+    batch = _topics(topics, f"活动页 {cards} 个主题，新帖订阅 {len(listed)} 个，仅取两处能对上的主帖，按发帖时间取日，可能漏收")
+    return replace(batch, window=tuple(map(str, listed)))
 
 
 def _grok_forum(client):
     topics, counts = forum.grok(client)
     parts = "、".join(f"{name} {kept}/{seen}" for name, (seen, kept) in counts.items())
-    return Batch(_topics(topics), f"栏目订阅中留下的主题数/订阅条数：{parts}。按发帖时间取日，每个栏目只读订阅里最新的一批。"
-                                  "不收 Support、Ideas、Account & Billing、Meta 和扩展认证申请，只记录主帖里的 GitHub 链接")
+    return _topics(topics, f"栏目订阅中留下的主题数/订阅条数：{parts}。按发帖时间取日，每个栏目只读订阅里最新的一批。"
+                           "不收 Support、Ideas、Account & Billing、Meta 和扩展认证申请")
 
 
 def _hf_blog(client):
@@ -394,7 +446,7 @@ def _begin(db, feed, observed, day=None):
     return db.execute("""
         INSERT INTO channel_runs(feed, observed, status, accepted, note, stopped_host, query_day)
         VALUES (?, ?, 'running', 0, '', '', ?)
-    """, (feed, observed, day.isoformat() if day else "")).lastrowid
+    """, (feed, observed, str(day or ""))).lastrowid
 
 
 def _remember_skill_matches(db):
@@ -425,6 +477,44 @@ def _remember_skill_matches(db):
     """, rows)
 
 
+def note_gap(db, feed, kind, since, until, observed, note):
+    db.execute("INSERT INTO channel_gaps (feed, kind, since, until, observed, note) VALUES (?,?,?,?,?,?)",
+               (feed, kind, since, until, observed, note))
+
+
+def _section(feed, item):
+    """Lists that one feed is made of, each with its own turnover. The Grok forum is read as four categories."""
+    return item["metrics"].get("node", "").split(" / ")[0] if feed == "forum/grok" else ""
+
+
+def _turnover(db, feed, run, items, window=()):
+    """Whether this reading shares nothing with the last good one, per list. Returns (since, list name) pairs.
+
+    Only sources that show what is current can lose something this way. A reading of one named day
+    or edition is no such list. A reading that keeps only part of what the list showed is compared by
+    all the list showed: what it kept changes from one reading to the next even when the list hardly moved.
+    """
+    if not feed.startswith(_CURRENT_ONLY):
+        return []
+    last = db.execute("""
+        SELECT id, observed FROM channel_runs WHERE feed=? AND status='ok' AND query_day='' AND id<>?
+        ORDER BY id DESC LIMIT 1
+    """, (feed, run)).fetchone()
+    if not last:
+        return []
+    if window:
+        shown = db.execute("SELECT ids FROM channel_windows WHERE run=?", (last["id"],)).fetchone()
+        # Without the whole list of the reading before there is nothing sound to compare with.
+        return [(last["observed"], "")] if shown and not set(window) & set(json.loads(shown[0])) else []
+    before, now = {}, {}
+    for uid, raw in db.execute("SELECT uid, item FROM channel_entries WHERE feed=? AND last_run=?", (feed, last["id"])):
+        before.setdefault(_section(feed, json.loads(raw)), set()).add(uid)
+    for item in items:
+        now.setdefault(_section(feed, asdict(item)), set()).add(item.uid)
+    return [(last["observed"], name) for name, uids in sorted(now.items())
+            if before.get(name) and not uids & before[name]]
+
+
 def _record(db, feed, observed, batch, *, run=None):
     accepted, seen = [], set()
     for item in batch.items:
@@ -434,7 +524,7 @@ def _record(db, feed, observed, batch, *, run=None):
         canonical(item.url)
         if item.via:
             canonical(item.via)
-        if feed == "papers" or not is_changelog(item.title, item.url):
+        if not titled(feed) or not is_changelog(item.title, item.url):
             accepted.append((feed, item.uid, json.dumps(asdict(item), ensure_ascii=False)))
     note = batch.note
     if len(seen) > len(accepted):
@@ -442,8 +532,20 @@ def _record(db, feed, observed, batch, *, run=None):
     with db:
         if run is None:
             run = _begin(db, feed, observed)
-        db.execute("UPDATE channel_runs SET status='ok', accepted=?, note=? WHERE id=?",
-                   (len(accepted), note, run))
+        kept = {uid for _, uid, _ in accepted}
+        for since, name in _turnover(db, feed, run, [item for item in batch.items if item.uid in kept],
+                                     batch.window):
+            where = f"{name} 栏目" if name else "这次"
+            if "没有重合" not in note:
+                note += f"，{where}和上次读到的列表没有重合，中间可能有没看到的"
+            note_gap(db, feed, TURNOVER, since, observed, observed,
+                     f"{where}读到的列表和上次没有一条相同，{since} 到 {observed} 之间可能有没看到的条目")
+        db.execute("UPDATE channel_runs SET status=?, accepted=?, note=? WHERE id=?",
+                   ("partial" if batch.partial else "ok", len(accepted), note, run))
+        if batch.window:
+            # Only the newest is ever compared with.
+            db.execute("DELETE FROM channel_windows WHERE run IN (SELECT id FROM channel_runs WHERE feed=?)", (feed,))
+            db.execute("INSERT INTO channel_windows VALUES (?, ?)", (run, json.dumps(batch.window)))
         if batch.paper_link:
             db.execute("INSERT INTO paper_links VALUES (?, ?, ?, ?, ?)", (run, *batch.paper_link))
         if feed in ("skills", "trending", "github-search"):
@@ -452,12 +554,13 @@ def _record(db, feed, observed, batch, *, run=None):
             INSERT INTO channel_entries VALUES (?, ?, ?, ?, ?)
             ON CONFLICT(feed,uid) DO UPDATE SET item=excluded.item, last_run=excluded.last_run
         """, ((*row, run, run) for row in accepted))
-        kept = {uid for _, uid, _ in accepted}
         db.executemany("""
             INSERT INTO channel_bodies VALUES (?, ?, ?, ?)
             ON CONFLICT(feed,uid) DO UPDATE SET body=excluded.body, run=excluded.run
             WHERE body IS NOT excluded.body
         """, ((feed, uid, body, run) for uid, body in batch.bodies.items() if uid in kept))
+        if batch.store:
+            batch.store(db, run, kept)
         first = db.execute("SELECT count(*) FROM channel_entries WHERE first_run=?", (run,)).fetchone()[0]
     if batch.paper_link:
         return note
@@ -468,19 +571,128 @@ def collect_feed(db, feed, read, *, day=None):
     observed = datetime.now(timezone.utc).isoformat(timespec="seconds")
     with db:
         run = _begin(db, feed, observed, day)
+    label = f"{feed} {day}" if day else feed
     try:
-        detail = _record(db, feed, observed, read(), run=run)
+        batch = read()
+        detail = _record(db, feed, observed, batch, run=run)
     except (CollectionError, ValueError, OverflowError, OSError) as exc:
         host = exc.host if isinstance(exc, Restricted) else ""
         with db:
             db.execute("""
                 UPDATE channel_runs SET status='error', note=?, stopped_host=? WHERE id=?
             """, (str(exc), host, run))
-        label = f"{feed} {day}" if day else feed
         print(f"{label} 没能核实。{exc}", file=sys.stderr, flush=True)
+        return False
+    if batch.partial:
+        print(f"{label} 没有读全。{detail}", file=sys.stderr, flush=True)
         return False
     print(f"{feed} {detail}", flush=True)
     return True
+
+
+def prepare(db):
+    """Create the channel tables, and close runs that an interrupted task left open."""
+    db.executescript(_SCHEMA)
+    with db:
+        if "query_day" not in {r[1] for r in db.execute("PRAGMA table_info(channel_runs)")}:
+            db.execute("ALTER TABLE channel_runs ADD COLUMN query_day TEXT NOT NULL DEFAULT ''")
+        db.execute("UPDATE channel_runs SET status='error', note='上次采集中断' WHERE status='running'")
+
+
+def _missed(db, feed, today, back):
+    """Days before the ones a run always reads that were never read, up to a week ago.
+
+    A day counts as read only when it was read after it had ended: a reading made while the day was
+    still going on saw part of it. Days before the first successful one are left alone, or a new
+    library would start with a backlog.
+    """
+    done = {row[0] for row in db.execute(
+        "SELECT query_day FROM channel_runs WHERE feed=? AND status='ok' AND query_day<>'' "
+        "AND substr(observed, 1, 10) > query_day", (feed,))}
+    days = [today - timedelta(days=n) for n in range(back + 1, 8)]
+    return [day for day in days if done and min(done) < day.isoformat() and day.isoformat() not in done]
+
+
+def _archive_lag(db, day, reached, silent):
+    """Say so when the Reddit archive ends well before the day it was asked for does.
+
+    Posts arrive in the archive some time after they are written. A day that looks complete can
+    still grow, which is why several days are read again. This only puts the delay on record.
+    reached holds the newest post of each board that answered, silent says one answered with nothing.
+    """
+    end = datetime(day.year, day.month, day.day, tzinfo=timezone.utc) + timedelta(days=1)
+    if not reached and silent:
+        since, text = (end - timedelta(days=1)), f"归档里还没有 {day} 的帖子"
+    elif len(reached) > 1 and end - max(reached) > ARCHIVE_SLACK:
+        # One quiet board proves nothing. Several that all stop at the same hour do.
+        since, text = max(reached), f"归档里 {day} 最晚的帖子在 {max(reached):%H:%M} UTC，之后的还没有收录"
+    else:
+        return
+    observed = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with db:
+        note_gap(db, "reddit", LAG, since.isoformat(timespec="seconds"), end.isoformat(timespec="seconds"),
+                 observed, text + "，之后几天回查时会补上")
+    print(f"reddit {text}，归档可能滞后或停更，之后几天回查时会补上", file=sys.stderr, flush=True)
+
+
+def _earlier_editions(db, client, day, least):
+    """Read the editions before this one again, following the dates the site itself gives.
+
+    Papers are added to an edition for days, and days without an edition are simply not in the chain.
+    The first `least` editions are read again whatever is stored. Beyond them the walk goes on through
+    what is stored, which costs no request, and reads only the holes: editions that were never stored
+    although an older one was, as a stopped machine or a failed page leaves them. What lies before the
+    oldest stored edition is history and is not fetched. True when nothing is left unread.
+    """
+    def before(edition):
+        row = db.execute("SELECT previous_day FROM paper_editions WHERE day=? ORDER BY id DESC LIMIT 1",
+                         (str(edition),)).fetchone()
+        return date.fromisoformat(row[0]) if row and row[0] else None
+
+    def stored(edition):
+        return db.execute("SELECT 1 FROM paper_editions WHERE day=?", (str(edition),)).fetchone()
+
+    def older(edition):
+        return db.execute("SELECT 1 FROM paper_editions WHERE day<?", (str(edition),)).fetchone()
+
+    def hole(edition):
+        return not stored(edition) and older(edition)
+
+    if day is None:
+        return False  # The latest edition could not be read, so there is no chain to follow.
+    ok, read, depth = True, 0, 0
+    wanted = before(day)
+    while wanted and read < EDITIONS and depth < DEEPEST:
+        following = None
+        if depth < least or hole(wanted):
+            new = not stored(wanted)
+            read += 1
+            if not collect_feed(db, "papers", lambda: _papers(db, client, wanted), day=wanted):
+                ok = False
+                if new:
+                    # Only this page says which edition came before it. The walk goes on from the newest
+                    # edition in the library that is older, so one page that stays unreadable does not
+                    # hide every hole behind it. What lies between the two cannot be known this time.
+                    row = db.execute("SELECT max(day) FROM paper_editions WHERE day<?", (str(wanted),)).fetchone()
+                    following = date.fromisoformat(row[0]) if row[0] else None
+                    observed = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                    with db:
+                        note_gap(db, "papers", NO_EDITION, str(wanted), str(wanted), observed,
+                                 f"{wanted} 这一期没读到，它和 {following or '更早'} 之间还有没有别的期次这次查不了")
+                    if following is None:
+                        break
+        elif not older(wanted):
+            break  # The oldest edition in the library. Nothing behind it is owed.
+        depth += 1
+        wanted = following or before(wanted)
+    if wanted and read == EDITIONS and hole(wanted):
+        observed = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with db:
+            note_gap(db, "papers", NO_EDITION, str(wanted), str(wanted), observed,
+                     f"一次最多回查 {EDITIONS} 期，{wanted} 及更早的期次还没有保存")
+        print(f"papers 一次最多回查 {EDITIONS} 期，{wanted} 及更早的期次留到下次", file=sys.stderr, flush=True)
+        ok = False
+    return ok
 
 
 def gather(args, sources, channels):
@@ -496,16 +708,25 @@ def gather(args, sources, channels):
         raise ValueError("--forum 只用于 forum 渠道")
     if args.circle and "jike" not in channels:
         raise ValueError("--circle 只用于 jike 渠道")
+    # Grok answers for named accounts and one day. Without it, the whole list is read through FxTwitter.
+    grok = bool(args.x_task or args.x_build or args.x_bot)
     if "x" in channels:
         if args.x_task and (args.x_handle or args.x_date):
             raise ValueError("已有 X 任务请勿重新指定账号或日期")
         if args.x_task and args.x_build:
             raise ValueError("已有 X 任务只用 --x-task 导入，不能同时提交给 Build")
-        if not args.x_task and not ((args.x_build or args.x_bot) and args.x_handle):
-            raise ValueError("X 需要 --x-build 或 --x-bot 并指定 --x-handle 账号，或 --x-task 目录")
+        if grok and not args.x_task and not args.x_handle:
+            raise ValueError("--x-build 和 --x-bot 要用 --x-handle 点名账号")
+        if grok and args.x_hours is not None:
+            raise ValueError("--x-hours 只用于默认的 FxTwitter 入口，Grok 用 --x-date 指定一天")
+        if not grok and (args.x_date or args.x_timeout is not None):
+            raise ValueError("--x-date 和 --x-timeout 只用于 Grok 入口，FxTwitter 用 --x-hours 指定回读多久")
+        if args.x_hours is not None and not 1 <= args.x_hours <= 336:
+            raise ValueError("--x-hours 限 1 到 336 小时")
         if args.x_timeout is not None and not 1 <= args.x_timeout <= 3600:
             raise ValueError("--x-timeout 限 1 到 3600 秒")
-    elif args.x_build or args.x_bot or args.x_handle or args.x_date or args.x_task or args.x_timeout is not None:
+        listed = [] if grok else x_accounts.chosen(args.x_handle)
+    elif grok or args.x_handle or args.x_date or args.x_timeout is not None or args.x_hours is not None:
         raise ValueError("--x-* 选项需要指定 --channel x")
     if args.check_repo is not None and ("github" not in (args.channel or ())
             or not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+", args.check_repo)
@@ -513,10 +734,17 @@ def gather(args, sources, channels):
             or is_changelog(args.check_repo, "https://github.com/" + args.check_repo)):
         raise ValueError("--check-repo 需要明确指定 github 渠道和要核对的仓库全名")
     today = datetime.now(timezone.utc).date()
-    if args.hn_date and ("hn" not in channels or args.hn_date > today):
+    hn_days = list(dict.fromkeys(args.hn_date or ()))
+    if hn_days and ("hn" not in channels or max(hn_days) > today):
         raise ValueError("--hn-date 只用于 hn 渠道，不能查未来的发帖日")
     if args.reddit_date and ("reddit" not in channels or args.reddit_date >= today):
         raise ValueError("--reddit-date 只用于 reddit 渠道，只能查已结束的发帖日")
+    if args.reddit_back is not None and ("reddit" not in channels or args.reddit_date):
+        raise ValueError("--reddit-back 只用于 reddit 渠道，不能和 --reddit-date 一起用")
+    if args.github and "github" not in channels:
+        raise ValueError("--github 只用于 github 渠道")
+    if args.papers_back is not None and ("papers" not in channels or args.papers_date):
+        raise ValueError("--papers-back 只用于 papers 渠道，不能和 --papers-date 一起用")
     if args.subreddit and "reddit" not in channels:
         raise ValueError("--subreddit 只用于 reddit 渠道")
     forums = reddit.subreddits(args.subreddit or ()) if "reddit" in channels else []
@@ -540,15 +768,11 @@ def gather(args, sources, channels):
     if args.skip_host:
         client.skip_hosts(set(args.skip_host), explicit=True)
     # Never hold the shared archive lock while waiting on an external agent.
-    if "x" in channels:
+    if grok:
         task, rows = x_posts.prepare(args, args.data_dir or DEFAULT_DIR)
     ok = True
     with database(args.data_dir or DEFAULT_DIR) as db:
-        db.executescript(_SCHEMA)
-        with db:
-            if "query_day" not in {r[1] for r in db.execute("PRAGMA table_info(channel_runs)")}:
-                db.execute("ALTER TABLE channel_runs ADD COLUMN query_day TEXT NOT NULL DEFAULT ''")
-            db.execute("UPDATE channel_runs SET status='error', note='上次采集中断' WHERE status='running'")
+        prepare(db)
         if "official" in channels:
             for sid, source in active.items():
                 if args.source and sid not in args.source:
@@ -561,26 +785,52 @@ def gather(args, sources, channels):
                       file=sys.stderr if failed else sys.stdout, flush=True)
                 ok &= not failed
         if "github" in channels:
-            ok &= collect_feed(db, "trending", lambda: _github(db, client))
-            ok &= collect_feed(db, "github-search", lambda: _github(db, client, search_pages=args.github_pages))
+            if "trending" in (args.github or ("trending",)):
+                ok &= collect_feed(db, "trending", lambda: _github(db, client))
+            if "search" in (args.github or ("search",)):
+                ok &= collect_feed(db, "github-search", lambda: _github(db, client, search_pages=args.github_pages))
         for url, name in feeds.items():
             feed = f"wechat/{name}"
             ok &= collect_feed(db, feed, lambda: _wechat(db, client, feed, url))
-        if "x" in channels:
+        if grok:
             for handle in task.handles:
-                ok &= collect_feed(db, "x/" + handle.lower(),
-                                   lambda: x_posts.batch(db, task, handle, rows), day=task.day)
+                feed = x_accounts.listed()[handle.lower()].feed
+                ok &= collect_feed(db, feed, lambda: x_posts.batch(db, task, handle, rows), day=task.day)
         if "hn" in channels:
-            days = [args.hn_date] if args.hn_date else [today - timedelta(days=n) for n in (1, 2)]
-            for day in days:
+            for day in hn_days or [*(today - timedelta(days=n) for n in (1, 2)), *_missed(db, "hn", today, 2)]:
                 ok &= collect_feed(db, "hn", lambda: _hn(client, day), day=day)
         if "reddit" in channels:
             if not forums:
                 print("reddit 社区清单里还没有 subreddit，本次跳过", flush=True)
-            days = [args.reddit_date] if args.reddit_date else [today - timedelta(days=n) for n in (1, 2, 3)]
-            for name in forums:
-                for day in days:
-                    ok &= collect_feed(db, "reddit/" + name, lambda: _reddit(client, name, day), day=day)
+            back = args.reddit_back or 3
+            wanted = [(name, day) for name in forums for day in ([args.reddit_date] if args.reddit_date else [
+                *(today - timedelta(days=n) for n in range(1, back + 1)),
+                *_missed(db, "reddit/" + name, today, back)])]
+            down, reached, silent = False, {}, set()
+
+            def read_reddit():
+                nonlocal down
+                try:
+                    batch = _reddit(client, name, day)
+                except reddit.Outage:
+                    down = True
+                    raise
+                except CollectionError as exc:
+                    if str(exc).startswith(NOTHING):
+                        silent.add(day)
+                    raise
+                reached.setdefault(day, []).append(batch.latest)
+                return batch
+
+            for n, (name, day) in enumerate(wanted, 1):
+                ok &= collect_feed(db, "reddit/" + name, read_reddit, day=day)
+                if down:
+                    print(f"reddit 归档服务出错，剩下 {len(wanted) - n} 次读取这次不再请求，"
+                          "最近 7 天没读到的日子下次运行会补", file=sys.stderr, flush=True)
+                    break
+            if forums and not args.reddit_date and not down:
+                newest = today - timedelta(days=1)
+                _archive_lag(db, newest, reached.get(newest, ()), newest in silent)
         if "linuxdo" in channels:
             ok &= collect_feed(db, "linuxdo", lambda: _linuxdo(args.linuxdo_file))
         if "producthunt" in channels:
@@ -605,6 +855,8 @@ def gather(args, sources, channels):
                 return batch
 
             ok &= collect_feed(db, "papers", read_papers, day=args.papers_date)
+            if args.papers_back:
+                ok &= _earlier_editions(db, client, getattr(args, "collected_papers_day", None), args.papers_back)
         if pid := args.check_paper_repo:
             ok &= collect_feed(db, "papers/" + pid, lambda: _paper_repo(db, client, pid))
         if "hf-blog" in channels:
@@ -617,4 +869,7 @@ def gather(args, sources, channels):
             ok &= collect_feed(db, "terminal-bench", lambda: _bench(client))
         if "models" in channels:
             ok &= collect_feed(db, "models", lambda: _models(client))
+    if "x" in channels and not grok:
+        # Reading the list takes minutes. Each account is stored on its own, outside the lock held above.
+        ok &= x_timeline.collect(args.data_dir or DEFAULT_DIR, listed, hours=args.x_hours, skip=args.skip_host)
     return int(not ok)

@@ -15,18 +15,11 @@ from .catalog import ROOT, is_changelog
 from .discussions import _repository
 from .http import CollectionError
 from .items import canonical, clean
-
-LIST = ROOT / "docs/sources/x/x.md"
+from .x_accounts import listed
 
 
 def listed_accounts():
-    known = {}
-    for line in LIST.read_text(encoding="utf-8").splitlines():
-        if line.startswith("|") and len(parts := line.split("|")) >= 4:
-            match = re.fullmatch(r"<?https://x\.com/([a-zA-Z0-9_]{1,15})>?", parts[2].strip())
-            if match:
-                known[match[1].lower()] = match[1]
-    return known
+    return {key: account.handle for key, account in listed().items()}
 
 
 def accounts(names):
@@ -204,15 +197,20 @@ _STATUS = re.compile(r"https://x\.com/([A-Za-z0-9_]{1,15})/status/([1-9][0-9]{16
 _TRUNCATED = re.compile(r"(?:\.{3}|…|[:：]|show more|read more|显示更多|展开全文)\s*$", re.I)
 
 
-def _references(body):
+def references(addresses):
+    """The GitHub pages among some links, with the repository each belongs to."""
     links = {}
-    for address in re.findall(r'https://github\.com/[^\s<>"\x00-\x1f]+', body):
-        address = address.rstrip(".,!?:;)]}。，、）")
+    for address in addresses:
         link = canonical(address)
         if (target := _repository(link)) and not is_changelog("", link):
             repo, kind = target
             links[link] = dict(repo=repo, kind=kind, url=address)
     return list(links.values())
+
+
+def _references(body):
+    return references(address.rstrip(".,!?:;)]}。，、）")
+                      for address in re.findall(r'https://github\.com/[^\s<>"\x00-\x1f]+', body))
 
 
 def _post(post, handle, day, *, raw=False):
@@ -241,7 +239,7 @@ def _post(post, handle, day, *, raw=False):
     kind = post.get("kind")
     if kind not in ("original", "thread", "quote"):
         raise CollectionError("X 帖子类型错误")
-    metrics = dict(handle=handle, kind=kind, review=True, references=_references(body))
+    metrics = dict(handle=handle, kind=kind, entry="grok", review=True, references=_references(body))
     if kind == "quote":
         quoted = post.get("quoted_url")
         if not isinstance(quoted, str) or not (ref := _STATUS.fullmatch(quoted)) or ref[2] == uid:
@@ -276,28 +274,45 @@ def checked_posts(task, handle, rows, *, raw=False):
 
 def batch(db, task, handle, rows):
     """Validate an account as a unit before gather writes any of its posts."""
-    from .gather import Batch
+    from .gather import Batch, Signal
 
     pairs = checked_posts(task, handle, rows)
-    previous = {r[0] for r in db.execute("""
-        SELECT uid FROM channel_entries WHERE feed=? AND date(json_extract(item,'$.published'))=?
-    """, ("x/" + handle.lower(), task.day.isoformat()))}
+    feed = listed()[handle.lower()].feed
+    known = {uid: json.loads(item) for uid, item in db.execute("""
+        SELECT uid,item FROM channel_entries WHERE feed=? AND date(json_extract(item,'$.published'))=?
+    """, (feed, task.day.isoformat()))}
+    # Posts that FxTwitter already put into a thread, or that a search found before the account was listed.
+    held = {uid for uid, in db.execute("""
+        SELECT post_id FROM x_parts
+        WHERE role='post' AND (feed=? AND uid!=post_id OR feed='x/outside-list' AND lower(author)=?)
+    """, (feed, handle.lower()))} if db.execute("SELECT 1 FROM sqlite_master WHERE name='x_parts'").fetchone() else set()
+    # Grok is not asked for answers to other people or for threads begun on another day, and cannot find what was
+    # deleted or edited since.
+    previous = {uid for uid, item in known.items() if item["metrics"].get("kind") != "reply"
+                and not any(item["metrics"].get(k) for k in ("continues", "gone", "replaced_by"))}
     if not pairs:
         if previous:
             raise CollectionError("X 搜索未找回当天已有帖子，可能漏收")
         return Batch([], f"任务 {task.request}，X 搜索未命中，不能据此认定当天没有发帖")
     items, bodies = [], {}
     for item, body in pairs:
+        if item.uid in held:
+            continue
+        if (saved := known.get(item.uid)) and saved["metrics"].get("entry") == "fxtwitter":
+            # That text is verbatim and holds the whole thread. Only the counts are newer here.
+            counts = {k: item.metrics[k] for k in ("likes", "replies", "reposts") if item.metrics[k] is not None}
+            items.append(Signal(**saved | {"metrics": saved["metrics"] | counts}))
+            continue
         old = db.execute("""
             SELECT feed,body FROM channel_bodies WHERE feed LIKE 'x/%' AND uid=?
         """, (item.uid,)).fetchone()
         # Only compare whitespace-normalized text. Keep the first verbatim
         # copy even when another client puts a link on its own line.
-        if old and (old[0] != "x/" + handle.lower() or clean(old[1]) != clean(body)):
+        if old and (old[0] != feed or clean(old[1]) != clean(body)):
             raise CollectionError("同一 X 帖子返回不同作者或正文，已保留原记录")
         items.append(item)
         bodies[item.uid] = old[1] if old else body
-    if previous - bodies.keys():
+    if previous - {item.uid for item in items}:
         raise CollectionError("X 搜索未找回当天已有帖子，可能漏收")
     return Batch(items, f"@{handle} · {task.day} UTC · 任务 {task.request}，搜索结果待核对，可能漏帖",
                  bodies=bodies)

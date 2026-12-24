@@ -165,6 +165,14 @@ def _grok_bot(_):
     return "本机配置和例程版本已核对，没检查在线状态"
 
 
+def _local_wechat(_):
+    from .wechat_review import LOCAL
+    # Only whether it is there and safe to run. It is never started, and no key is read.
+    if brief_clients.local_reader(LOCAL) is None:
+        raise ValueError(f"没有安装。只有 wechat-review --client local 用到，放在 ~/.config/my-ai-news/briefs/{LOCAL}")
+    return "已安装，没检查它用的服务和密钥"
+
+
 def _prompts(*paths):
     for path in paths:
         if not path.read_text(encoding="utf-8").strip():
@@ -180,37 +188,47 @@ def _official(_):
 
 def _wechat(_):
     from .wechat import default_subscriptions
-    from .wechat_briefs import PROMPT
+    from .wechat_review import PROMPT, VERSION, aligned, instructions
     accounts = default_subscriptions()
     _prompts(PROMPT)
-    return f"默认采 {len(accounts)} 个号"
+    instructions()
+    # The prompt carries its own copy of the criteria, so a newer standard has to be copied over first.
+    return f"默认采 {len(accounts)} 个号，全文处理提示词 {VERSION} 对应判断标准第 {aligned()} 版"
 
 
 def _news(_):
-    from . import news_text
+    from . import news_chrome, news_review, news_text
+    news_review.instructions()
     sites = news_text.load()
     if problems := news_text.check(sites):
         raise ValueError("；".join(problems))
-    return f"{len(sites)} 个网站"
+    sections = news_chrome.entries()
+    if not (catalog.ROOT / "scripts/news-chrome.js").is_file():
+        raise ValueError("缺少新闻列表提取脚本 scripts/news-chrome.js")
+    return f"{len(sites)} 个网站，含 {len(sections)} 家 Chrome 补采配置，新闻 V2 初筛提示词可读"
 
 
 def _communities(_):
-    from .community_review import PROMPT
+    from .community_review import PROMPTS, prompt
     from .jike import circles
     from .reddit import subreddits
     from .web import _catalog_rows
     forums = subreddits()
     groups = circles([name for name, url, _ in _catalog_rows("communities") if "okjike.com" in url])
-    _prompts(PROMPT)
-    return f"{len(forums)} 个 subreddit，{len(groups)} 个即刻圈子"
+    _prompts(*PROMPTS)
+    for kind in ("screen", "review"):
+        prompt(kind)  # Both are cut from the method document, so a renamed heading would break them.
+    return f"{len(forums)} 个 subreddit，{len(groups)} 个即刻圈子，初筛和读正文的提示词齐全"
 
 
 def _x(_):
-    from .x_posts import listed_accounts
-    accounts = listed_accounts()
+    from .x_accounts import listed
+    accounts = listed()
     if not accounts:
         raise ValueError("清单里没有可用的账号")
-    return f"{len(accounts)} 个账号"
+    if missing := [a.handle for a in accounts.values() if not a.id]:
+        raise ValueError(f"{'、'.join(missing)} 没有数字 ID，采不到。运行 ./news x-accounts --fill")
+    return f"{len(accounts)} 个账号，都有数字 ID"
 
 
 def _github(_):
@@ -232,6 +250,18 @@ def _judging(_):
     return f"标准第 {standard()} 版，规则齐全"
 
 
+def _events(_):
+    from .event_merge import titles
+    titles()  # Both readings of the second pass are cut from the method document.
+    return "合并标准齐全"
+
+
+def _daily(_):
+    from . import daily
+    # Only the schedule itself. Whether a timer calls it, and what is due, is for ./news daily status.
+    return daily.check()
+
+
 # Title, whether a failure blocks collection, then the name, check and file to look at for each line.
 GROUPS = (
     ("基础环境", True, (
@@ -240,14 +270,17 @@ GROUPS = (
         ("数据目录", _directory, ""),
         ("SQLite 数据库", _databases, ""))),
     ("AI 客户端", False, (
-        ("Codex", _client(brief_clients.codex_login, "GitHub 筛选、社区复核、论文和中文提炼默认用它"), ""),
-        ("Claude Code", _client(brief_clients.claude_login, "通用筛选和官网初筛默认用它"), ""))),
+        ("Codex", _client(brief_clients.codex_login, "GitHub 筛选、论文和中文提炼默认用它，"
+                                                     "公众号全文处理和社区加 --client codex 时用它"), ""),
+        ("Claude Code", _client(brief_clients.claude_login, "通用筛选和官网初筛默认用它，"
+                                                            "公众号全文处理和社区加 --client claude 时用它"), ""))),
     ("可选能力", False, (
         ("Chrome 浏览器", _chrome, ""),
         ("Playwright", _playwright, ""),
         ("本地翻译模型", _translation, ""),
         ("Grok Build", _grok_build, ""),
-        ("Grok Bot（Webhook）", _grok_bot, ""))),
+        ("Grok Bot（Webhook）", _grok_bot, ""),
+        ("公众号本机处理程序", _local_wechat, ""))),
     ("信源和提示词", True, (
         ("官网", _official, "config/official-sites.toml"),
         ("公众号", _wechat, "docs/sources/wechat/wechat.md"),
@@ -256,7 +289,9 @@ GROUPS = (
         ("X", _x, "docs/sources/x/x.md"),
         ("GitHub 与 Hugging Face", _github, "docs/sources/github-huggingface/"),
         ("论文", _papers, "docs/sources/papers/"),
-        ("通用筛选", _judging, "docs/processing.md"))),
+        ("通用筛选", _judging, "docs/processing.md"),
+        ("事件合并", _events, "docs/processing.md"),
+        ("日常运行", _daily, "config/daily.toml"))),
 )
 
 

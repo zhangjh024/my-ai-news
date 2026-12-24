@@ -1,0 +1,47 @@
+# 本机 Chrome 补采。按媒体实际域名拼接相对地址，{day} 为当地日期 YYYY/MM/DD。
+# 标识也用作断点键。各栏目取舍和翻页规则见 docs/sources/news/how-to-collect-news.md。
+[bloomberg]
+ai = "/ai"
+technology = "/technology"
+markets = "/markets"
+
+[reuters]
+ai = "/technology/artificial-intelligence/"
+technology = "/technology/"
+legal = "/legal/"
+business = "/business/"
+
+[wsj]
+ai = "/tech/ai"
+technology = "/tech?page=1"
+business = "/business?page=1"
+finance = "/finance?page=1"
+politics = "/politics?page=1"
+archive = "/news/archive/{day}"
+
+[ft]
+ai = "/artificial-intelligence"
+technology = "/technology"
+companies = "/companies"
+markets = "/markets"
+policy = "/us-politics-policy"
+news = "/news-feed"
+
+[nyt]
+ai = "/spotlight/artificial-intelligence"
+technology = "/section/technology"
+business = "/section/business"
+politics = "/section/politics"
+nyregion = "/section/nyregion"
+sitemap = "/sitemap/{day}/"
+
+[wapo]
+ai = "/technology/innovations/"
+technology = "/business/technology/"
+business = "/business/"
+politics = "/politics/"
+security = "/national-security/"
+world = "/world/"
+national = "/national/"
+opinions = "/opinions/"
+sitemap = "/sitemap/{day}/"

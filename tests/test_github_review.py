@@ -1,6 +1,6 @@
 """Offline integration tests for GitHub observation day -> judgments -> reader."""
 from contextlib import redirect_stderr, redirect_stdout
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -256,6 +256,50 @@ class GitHubReviewTests(GitHubReviewCase):
                 self.assertIn("未调用模型", self.run_review())
                 self.assertEqual(reader.call_count, 2)
 
+    def test_since_goes_through_every_observation_day_and_not_only_the_latest(self):
+        today = datetime.now(timezone.utc)
+        days = [(today - timedelta(days=n)).isoformat(timespec="seconds") for n in (2, 1, 0)]
+        for n, seen in enumerate(days, 1):
+            self.record(repo(n, observed=seen), seen=seen)
+        since = (today - timedelta(days=2)).date()
+        self.assertEqual(self.run_review(status=True, since=since).count("待模型判断 1 个项目"), 3)
+        with patch.object(brief_clients, "codex", side_effect=answer) as call:
+            # Without it only the newest day is looked at, and the two before would never be.
+            self.assertIn("已写入 1 条", self.run_review())
+            text = self.run_review(since=since)
+            self.assertEqual(text.count("已写入 1 条"), 2)
+            self.assertEqual(text.count("未调用模型"), 1)
+            self.assertEqual(call.call_count, 3)
+            self.assertEqual(self.run_review(since=since).count("未调用模型"), 3)
+            self.assertEqual(call.call_count, 3)
+        self.assertIn("没有 GitHub 观察日", self.run_review(since=today.date() + timedelta(days=1)))
+        with self.assertRaises(ValueError):
+            self.run_review(since=since, on=today.date())
+        code, log = self.cli("github-review", "--status", "--since", str(since))
+        self.assertEqual((code, log.count("观察日")), (0, 3))
+
+    def test_a_repository_that_keeps_failing_its_check_does_not_hold_back_the_days_after_it(self):
+        today = datetime.now(timezone.utc)
+        days = [(today - timedelta(days=n)).isoformat(timespec="seconds") for n in (2, 1, 0)]
+        for n, seen in enumerate(days, 1):
+            self.record(repo(n, observed=seen), seen=seen)
+        since = (today - timedelta(days=2)).date()
+
+        def stubborn(task, *args, **kwargs):
+            result = answer(task)
+            for row, item in zip(result["items"], task["items"]):
+                if item["repo"] == "Example/tool1":
+                    row["quote"] = "invented"
+            return result
+
+        with patch.object(brief_clients, "codex", side_effect=stubborn) as call:
+            with self.assertRaisesRegex(ValueError, "补跑后仍有 1 条未通过校验") as raised:
+                self.run_review(since=since)
+            # The oldest day is asked about twice and set aside. The two days after it are read all the same.
+            self.assertEqual(str(raised.exception).count("已写入 1 条"), 2)
+            self.assertEqual(call.call_count, 4)
+        self.assertEqual(self.results()["matched"], 2)
+
     def test_combined_command_opt_in_success_and_failure(self):
         from test_github_search import api
         from test_trending import with_id
@@ -266,7 +310,8 @@ class GitHubReviewTests(GitHubReviewCase):
             self.assertEqual(self.cli("gather", "--channel", "github", "--client", "codex")[0], 1)
             net.assert_not_called()
             net.return_value.get.side_effect = [with_id("Example/tool1", 1),
-                                                api((2, "Example/tool2", 120, "AI tool"), day=today)]
+                                                api((2, "Example/tool2", 120, "AI tool"), day=today),
+                                                with_id("Example/tool1", 1)]
             self.assertEqual(self.cli("gather", "--channel", "github")[0], 0)
             read.assert_not_called()
             with patch.object(gather, "gather", return_value=1):
@@ -275,7 +320,8 @@ class GitHubReviewTests(GitHubReviewCase):
             code, log = self.cli("gather", "--channel", "github", "--review", "--client", "codex")
             self.assertEqual(code, 0, log)
             self.assertEqual(self.results()["matched"], 2)
-            self.assertEqual(net.return_value.get.call_count, 2)
+            # Collecting again reads the board once more. The search of the day is kept.
+            self.assertEqual(net.return_value.get.call_count, 3)
             self.assertEqual(read.call_count, 1)
             self.assertIn("未调用模型", self.cli("github-review", "--on", str(today))[1])
 
@@ -295,6 +341,22 @@ class ReadmeTests(GitHubReviewCase):
         self.record(*items)
         with patch.object(brief_clients, "codex", side_effect=answer):
             self.run_review()
+
+    def test_readmes_of_several_days_share_one_reader_so_a_refusal_holds_for_the_days_after(self):
+        from my_ai_news.http import Restricted
+        today = datetime.now(timezone.utc)
+        days = [(today - timedelta(days=n)).isoformat(timespec="seconds") for n in (1, 0)]
+        for n, seen in enumerate(days, 1):
+            self.record(repo(n, observed=seen), seen=seen)
+        since = (today - timedelta(days=1)).date()
+        with patch.object(brief_clients, "codex", side_effect=answer):
+            self.run_review(since=since)
+        with (patch("my_ai_news.http.Client") as net, patch.object(brief_clients, "codex", side_effect=answer)):
+            net.return_value.get.side_effect = Restricted("HTTP 429 访问受限，已停止", host="github.com")
+            text = self.run_review(readme=True, since=since)
+            # One reader for both days. A real one remembers the refusal and sends nothing for the second day.
+            self.assertEqual(net.call_count, 1)
+            self.assertEqual(text.count("本轮停止访问 GitHub"), 2)
 
     def test_only_initial_model_v_and_unknown_are_reviewed_and_history_is_kept(self):
         self.initial(repo(1), repo(2, ""), repo(3), repo(4), repo(5, batch={"size": 9}), repo(6))

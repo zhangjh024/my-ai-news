@@ -11,7 +11,7 @@ from .catalog import is_changelog
 from .discussions import FORUMS, Topic, _collect_link
 from .http import CollectionError
 from .items import clean
-from .readers import text
+from .readers import post_text, text
 
 ORIGIN = FORUMS["google"][0]
 LATEST = ORIGIN + "/latest"
@@ -67,6 +67,17 @@ def _references(description):
             for repo, links in groups.items() for kind, url in links if not is_changelog("", url)]
 
 
+def _post(description, url):
+    """The first post as its feed carries it, without the reply count and link Discourse adds below it."""
+    body = html.fragment_fromstring(description, create_parent=True)
+    for line in body.xpath("./p[small or a]"):
+        words = clean(line.text_content())
+        if (re.fullmatch(r"[1-9][0-9]* posts? - [1-9][0-9]* participants?", words)
+                or (words == "Read full topic" and line.xpath("./a/@href") == [url])):
+            line.drop_tree()
+    return post_text(body)
+
+
 def latest(client):
     """The HTML activity column can date a reply. Use only verified feed dates."""
     try:
@@ -92,11 +103,14 @@ def latest(client):
                 continue
             if is_changelog(title, url, (category,)):
                 continue
+            description = node.findtext("description") or ""
             topics.append(Topic(tid, title, url, stamp.astimezone(timezone.utc), cards[tid][3], category,
-                                _references(node.findtext("description") or "")))
+                                _references(description), _post(description, url)))
         if not topics:
             raise CollectionError("论坛列表与新帖订阅没有可核实的共同主题")
-        return topics, len(cards), len(seen)
+        # Every topic the feed showed goes back too. Only part of them is kept, and whether the list
+        # turned over since the last reading can only be told from all of it.
+        return topics, len(cards), sorted(seen)
     except (ValueError, TypeError, OverflowError, etree.LxmlError) as exc:
         raise CollectionError("没能核实论坛主题列表、订阅结构或时间") from exc
 
@@ -127,7 +141,7 @@ def _grok_category(client, path, parent, parser):
             continue
         name = parent if category == parent else f"{parent} / {category}"
         topics.append(Topic(tid, title, url, stamp.astimezone(timezone.utc), int(footer[0][0]) - 1, name,
-                            _references(description)))
+                            _references(description), _post(description, url)))
     return topics, seen
 
 

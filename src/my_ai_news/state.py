@@ -8,6 +8,8 @@ import json
 from pathlib import Path
 import re
 import sqlite3
+import sys
+import time
 
 from lxml import etree
 
@@ -94,6 +96,11 @@ CREATE TABLE IF NOT EXISTS github_trending (
     description TEXT NOT NULL DEFAULT '',
     language TEXT NOT NULL DEFAULT '',
     forks INTEGER,
+    -- observed is when the day first listed the repository, seen when it last did. A repository that
+    -- has left the board since stays, with listed=0 and the numbers of its last sighting.
+    seen TEXT NOT NULL DEFAULT '',
+    readings INTEGER NOT NULL DEFAULT 1,
+    listed INTEGER NOT NULL DEFAULT 1,
     PRIMARY KEY(day, rank),
     UNIQUE(repo, day)
 );
@@ -185,14 +192,23 @@ def read_database(directory: Path):
 
 
 @contextmanager
-def database(directory: Path, *, supplement=False):
-    """Hold a process lock across fetching, checkpointing and report creation."""
+def database(directory: Path, *, supplement=False, wait=0):
+    """Hold a process lock across fetching, checkpointing and report creation.
+
+    wait is for callers that already did their fetching: how many seconds to let another task finish.
+    """
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (directory / ".lock").open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise OSError("该目录已有任务在运行") from exc
+        for left in range(2 * wait, -1, -1):
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError as exc:
+                if not left:
+                    raise OSError("该目录已有任务在运行") from exc
+                if left == 2 * wait:
+                    print("另一个任务在写这个目录，等它写完再存", file=sys.stderr, flush=True)
+                time.sleep(0.5)
         with closing(sqlite3.connect(directory / "news.sqlite3")) as db:
             _configure(db)
             db.execute("PRAGMA foreign_keys=ON")
@@ -234,7 +250,11 @@ def database(directory: Path, *, supplement=False):
                         ("github_search", "size", "INTEGER"),
                         ("github_search", "open_issues", "INTEGER"),
                         ("github_trending", "language", "TEXT NOT NULL DEFAULT ''"),
-                        ("github_trending", "forks", "INTEGER")):
+                        ("github_trending", "forks", "INTEGER"),
+                        # Since 2026-12-23 the board is read several times a day.
+                        ("github_trending", "seen", "TEXT NOT NULL DEFAULT ''"),
+                        ("github_trending", "readings", "INTEGER NOT NULL DEFAULT 1"),
+                        ("github_trending", "listed", "INTEGER NOT NULL DEFAULT 1")):
                     if column not in {row[1] for row in db.execute(f"PRAGMA table_info({table})")}:
                         db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
                 db.execute("UPDATE runs SET status='error', note='上次采集中断' WHERE status='running'")

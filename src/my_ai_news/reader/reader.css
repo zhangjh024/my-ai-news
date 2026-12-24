@@ -373,6 +373,19 @@ blockquote {margin:4px 0 14px;border-left:2px solid var(--control);padding-left:
 .body-copy {font-size:var(--font);line-height:1.95;letter-spacing:.012em}
 .post-text {margin-top:20px;white-space:pre-wrap;font-size:var(--font);line-height:1.8}
 .body-copy p {margin:0 0 1.05em}
+.thread {margin-top:20px;font-size:var(--font);line-height:1.8}
+.thread section+section {margin-top:20px;padding-top:16px;border-top:1px solid var(--line)}
+.thread section>.out {display:block;font-size:12.5px;color:var(--muted);margin-bottom:6px}
+.post-copy {white-space:pre-wrap;overflow-wrap:anywhere}
+.post-copy .out {display:inline;margin:0;font-size:inherit}
+.other-post {margin:14px 0;padding:11px 14px;border:1px solid var(--line);border-radius:10px;font-size:.92em;line-height:1.7}
+.other-post>.out {display:inline-flex;margin-bottom:5px}
+.links {margin:0;padding-left:20px;overflow-wrap:anywhere}
+.links .out {display:inline}
+#collection {padding:9px var(--gutter);border-bottom:1px solid var(--line);font-size:12.5px;line-height:1.6;color:var(--muted)}
+#collection details {display:inline;margin-left:10px}
+#collection details[open] {display:block;margin:4px 0 0}
+#collection p {margin:3px 0}
 .body-copy a {display:inline;overflow-wrap:anywhere;font-size:inherit}
 .pending {font-size:13px;color:var(--muted);gap:6px;margin-top:20px;line-height:1.7}
 .pending svg {width:15px;height:15px}

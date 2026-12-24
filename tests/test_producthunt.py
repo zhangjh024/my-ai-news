@@ -25,9 +25,14 @@ def launch(rank, votes, **kw):
     return row
 
 
+def under(last, votes=40, places=10):
+    """The places read after the last launch that counts."""
+    return [[last + n, votes] for n in range(1, places + 1)]
+
+
 def board(*launches, day=DAY, **kw):
     data = dict(source=producthunt.source(day), day=day.isoformat(), observed="2026-03-10T09:00:00Z",
-                launches=list(launches), next_votes=40)
+                launches=list(launches), below=under(len(launches)))
     data.update(kw)
     return data
 
@@ -43,17 +48,25 @@ class FileTests(TestCase):
 
     def test_read_one_finished_day_in_rank_order(self):
         got = producthunt.load(self.save(board(launch(1, 300), launch(2, 300), launch(3, 51))), NOW)
-        self.assertEqual((got.day, got.next_votes, len(got.launches)), (DAY, 40, 3))
+        self.assertEqual((got.day, len(got.below), len(got.launches)), (DAY, 10, 3))
         self.assertEqual(got.launches[0].slug, "tool-1")
         self.assertEqual(producthunt.source(DAY), "https://www.producthunt.com/leaderboard/daily/2026/3/9/all")
-        last = producthunt.load(self.save(board(launch(1, 60), next_votes=None)), NOW)
-        self.assertIsNone(last.next_votes)
+
+    def test_votes_that_moved_after_the_ranking_and_shared_ranks_are_no_gap(self):
+        moved = board(launch(1, 85), launch(2, 86), launch(3, 60), launch(3, 60, url=launch(9, 0)["url"]), launch(6, 69),
+                      below=[[5, 48], *under(6)])
+        self.assertEqual([(l.rank, l.votes) for l in producthunt.load(self.save(moved), NOW).launches],
+                         [(1, 85), (2, 86), (3, 60), (3, 60), (6, 69)])
+        for name, below in (("缺口", under(6)), ("截断", [[5, 48], *under(6, places=9)]), ("只写进", [[5, 50], *under(6)]),
+                            ("缺口", [[5, 48], *under(7)]), ("逐个写", [5, 48]), ("逐个写", None)):
+            with self.subTest(below=below), self.assertRaisesRegex(CollectionError, name):
+                producthunt.load(self.save(dict(moved, below=below)), NOW)
 
     def test_refuse_unfinished_days_gaps_disorder_and_a_cut_list(self):
         # 2026-03-09 is in US daylight time, so that Pacific day ends at 07:00 UTC.
-        bad = [board(), board(launch(2, 90)), board(launch(1, 90), launch(3, 80)), board(launch(1, 80), launch(2, 90)),
-               board(launch(1, 90), launch(2, 49)), board(launch(1, 90), next_votes=50),
-               board(launch(1, 90), next_votes=True), board(launch(1, 90), launch(2, 80, url=launch(1, 0)["url"])),
+        bad = [board(), board(launch(2, 90)), board(launch(1, 90), launch(3, 80)),
+               board(launch(1, 90), launch(2, 49)), board(launch(1, 90), below=under(1, 50)),
+               board(launch(1, 90), below=under(1, True)), board(launch(1, 90), launch(2, 80, url=launch(1, 0)["url"])),
                board(launch(1, 90, url="https://www.producthunt.com/posts/tool")),
                board(launch(1, 90, url="https://example.com/products/tool")),
                board(launch(1, 90, maker="profile-name")), board(dict(launch(1, 90), votes="90")),
@@ -92,7 +105,7 @@ class GatherTests(TestCase):
         code, out, _ = self.call(*args)
         self.assertEqual(code, 0)
         self.assertIn("producthunt 保留 2，本入口首次入库 2", out)
-        self.assertIn("下一名 40 票", out)
+        self.assertIn("之后又读了 10 名，最高 40 票", out)
         self.file.write_text(json.dumps(board(launch(1, 150), plain, day=day, observed=seen)), encoding="utf-8")
         self.assertIn("本入口首次入库 0", self.call(*args)[1])
         self.client.return_value.get.assert_not_called()

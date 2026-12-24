@@ -55,7 +55,8 @@ def collect(directory, groups, *, client=None):
                 continue
             fetched[key] = body, datetime.now(timezone.utc).isoformat(timespec="seconds")
         body, observed = fetched[key]
-        with state.database(directory, supplement=True) as raw, raw:
+        # The page is read already. Whoever is writing the library is let finish, as when post bodies are saved.
+        with state.database(directory, supplement=True, wait=600) as raw, raw:
             raw.execute(SCHEMA)
             raw.executemany("""
                 INSERT INTO github_readmes (feed,uid,base_digest,repo,observed,body)

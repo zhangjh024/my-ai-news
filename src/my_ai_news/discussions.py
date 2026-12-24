@@ -25,6 +25,7 @@ class Discussion:
     link: str
     title: str = ""
     original: str = ""
+    text: str = ""  # What the author wrote under the title, as HTML. Empty for a bare link.
 
 
 def _params(day: date, page: int) -> dict[str, str]:
@@ -49,14 +50,18 @@ def _parse_story(hit, day):
     url = hit.get("url")
     if url is not None and not isinstance(url, str):
         raise CollectionError("主帖外链格式异常")
-    title = hit.get("title") or ""
-    if not isinstance(title, str):
-        raise CollectionError("主帖标题格式异常")
-    return Discussion(sid, created, points, comments, canonical(url) if url else "", title, url or "")
+    title, text = hit.get("title") or "", hit.get("story_text") or ""
+    if not isinstance(title, str) or not isinstance(text, str):
+        raise CollectionError("主帖标题或正文格式异常")
+    return Discussion(sid, created, points, comments, canonical(url) if url else "", title, url or "", text)
 
 
-def lookup(client: Client, day: date) -> list[Discussion]:
-    """Reject incomplete, overlapping, and shifting result pages."""
+def lookup(client: Client, day: date, *, unfinished: bool = False) -> list[Discussion]:
+    """Reject incomplete, overlapping, and shifting result pages.
+
+    A finished day always has posts above the line, so none at all is a failure. unfinished says
+    the day is still running, when nothing may have reached the line yet.
+    """
     posts = {}
     expected = None
     previous = None
@@ -69,6 +74,9 @@ def lookup(client: Client, day: date) -> list[Discussion]:
             if any(echoed.get(k) != [v] for k, v in params.items()):
                 raise CollectionError("搜索返回的范围与请求不符")
             total = result["nbHits"]
+            if (unfinished and type(total) is int and total == 0 and page == 0 and result["exhaustiveNbHits"] is True
+                    and result["hits"] == []):
+                return []
             if (result["exhaustiveNbHits"] is not True or result["hitsPerPage"] != _SIZE
                     or result["page"] != page or type(total) is not int or total <= 0
                     or result["nbPages"] != (total + _SIZE - 1) // _SIZE
@@ -131,11 +139,14 @@ class Topic:
     replies: int
     node: str
     references: list[dict[str, str]]
+    body: str = ""  # The first post as text. Replies and member names are never kept.
 
 
 def latest_topics(client: Client) -> list[Topic]:
     """One anonymous V2EX snapshot. Never follow links or save user profiles."""
     from lxml import etree, html
+
+    from .readers import post_text
 
     raw = client.get("https://www.v2ex.com/api/topics/latest.json")
     try:
@@ -161,7 +172,7 @@ def latest_topics(client: Client) -> list[Topic]:
                 _collect_link(groups, link, "主帖正文")
             references = [dict(repo=repo, kind=kind, url=link)
                           for repo, links in groups.items() for kind, link in links]
-            topics.append(Topic(tid, title, url, created, replies, node, references))
+            topics.append(Topic(tid, title, url, created, replies, node, references, post_text(body)))
         return topics
     except (AttributeError, ValueError, KeyError, TypeError, OverflowError, OSError,
             RecursionError, etree.LxmlError) as exc:

@@ -13,7 +13,7 @@
 | --- | --- |
 | Skydive | 已用现有普通 Chrome 窗口试读下表中的社区和榜单。 |
 | Claude | 2026-12-15 由 Claude Code 通过 Claude in Chrome 扩展，在本机普通 Chrome 窗口复测了 Linux.do、Product Hunt、Arena 和 Grok 公告区；扩展不允许访问 reddit.com。结果见下文。 |
-| Codex | 2026-12-19 使用 Chrome DevTools MCP 在本机普通 Chrome 中复测 Bloomberg。社区和榜单入口另行核实。 |
+| Codex | 使用 Chrome DevTools MCP 在本机普通 Chrome 中复测 Bloomberg（2026-12-19），以及 Reuters 和纽约时报正文（2026-12-23）。社区和榜单入口另行核实。 |
 
 ## 2026-12-15 社区与榜单
 
@@ -117,3 +117,16 @@
 - 12:10 至 12:14 UTC，本机 Chrome 抽查的 7 篇文章都曾显示清晰的末段和文末区域。12:20 UTC 再看其中一篇，另一个标签页出现订阅提示。两次浏览器配置状态有差异。
 - 12:36 UTC，用户打开[王毅谈 AI 治理的报道](https://www.bloomberg.com/news/articles/2026-12-19/china-s-wang-warns-against-unchecked-ai-development-competition)，截图里正文逐渐淡出。用户随后确认，在原页等一会儿就能阅读。此前两次试读这篇文章，第一次只读到开头约 64 词，第二次能读到文末，可见正文约 176 词。
 - 未单独测量等待时长，也未确认造成变化的具体原因。两次打开同一网站至少间隔 10 秒的规定只控制访问频率。
+
+## 2026-12-23 Reuters 与纽约时报正文复测
+
+08:01 至 08:04 UTC，Codex 通过 Chrome DevTools MCP 使用本机普通 Chrome，从本轮栏目补采结果中各抽 3 篇报道。沿用现有浏览器状态，部分页面可见登录入口。未核实账号权益，未登录、切换扩展或更改设置。此前路透商业栏目需要用户手动验证，以下文章页均未再次要求验证。
+
+打开第一篇路透报道时工具超时，换新标签页正常打开同一原文后继续。每篇都滚动检查正文中段、末段和末段之后的内容，稍后在原页再次确认末段仍可见。词数按可见正文段落估算，未保存正文。
+
+| 媒体 | 抽查原文与约计英文词数 | 文末依据 |
+| --- | --- | --- |
+| Reuters | [OpenAI 智能体实验](https://www.reuters.com/business/openai-halts-ai-experiment-after-agents-begin-pursuing-own-goals-2026-12-21/) 499、[欧洲机器人产业](https://www.reuters.com/world/china/europe-bets-factory-know-how-ai-robot-race-against-us-china-2026-12-23/) 1,010、[加州拟处罚 Waymo](https://www.reuters.com/legal/litigation/california-proposes-25-million-penalty-waymo-over-transporting-minors-2026-12-23/) 373 | 3 篇均能看到末段后的采编署名和新闻准则。 |
+| 纽约时报 | [OpenAI 智能体实验](https://www.nytimes.com/2026/12/21/business/openai-agents-experiment-model-wedding-daughter.html) 858、[美国芯片出口限制](https://www.nytimes.com/2026/12/22/business/ai-chips-export-us-china-eu-japan.html) 949、[如何界定 AI 音乐](https://www.nytimes.com/2026/12/22/arts/music/ai-music-labeling-detection.html) 1,333 | 前两篇能看到纸版信息，第三篇能看到作者简介和相关话题。 |
+
+这次两站各 3 篇都能读到文末。[12 月 19 日的复测](#2026-12-19-claude-code-复测新闻其余-25-家)曾遇到网站限制。未对比不同扩展状态，无法确定成功原因，也未验证跨日或批量采集的稳定性。抽查后，六家统一改为[初筛后复核重点和待核对项](../sources/news/chrome.md)。程序读取订阅的配置保持不变。

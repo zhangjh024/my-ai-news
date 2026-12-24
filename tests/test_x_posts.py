@@ -66,9 +66,12 @@ class XPostsTest(TestCase):
                 x_posts.create(self.root / "bad", names, DAY)
         with self.assertRaises(ValueError):
             x_posts.create(self.root / "future", ["OpenAI"], datetime.now(timezone.utc).date())
-        for args in [("--channel", "x"), ("--channel", "hn", "--x-task", self.job),
+        for args in [("--channel", "x", "--x-build"), ("--channel", "hn", "--x-task", self.job),
                      ("--channel", "x", "--x-task", self.job, "--x-build"), ("--x-build",),
-                     ("--x-timeout", 3), ("--channel", "x", "--x-task", self.job, "--x-timeout", -1)]:
+                     ("--x-timeout", 3), ("--channel", "x", "--x-task", self.job, "--x-timeout", -1),
+                     ("--x-hours", 4), ("--channel", "x", "--x-hours", 0), ("--channel", "x", "--x-date", DAY),
+                     ("--channel", "x", "--x-timeout", 3), ("--channel", "x", "--x-handle", "unlisted"),
+                     ("--channel", "x", "--x-bot", "--x-handle", "OpenAI", "--x-hours", 4)]:
             self.assertEqual(self.cli("gather", "--data-dir", self.archive, *args)[0], 1)
         self.assertFalse(self.archive.exists())
         self.client.get.assert_not_called()

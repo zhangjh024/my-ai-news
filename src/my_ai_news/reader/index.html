@@ -8,7 +8,9 @@
   <link rel="icon" href="/mark.svg">
   <link rel="stylesheet" href="/reader.css">
   <link rel="stylesheet" href="/papers.css">
+  <link rel="stylesheet" href="/events.css">
   <script src="/papers.js" defer></script>
+  <script src="/events.js" defer></script>
   <script src="/reader.js" defer></script>
 </head>
 <body>
@@ -66,8 +68,9 @@
         <div class="tabs" role="group" aria-label="浏览视图">
           <button id="raw" aria-pressed="true">原始数据 <span></span></button>
           <button id="screened" aria-pressed="false">筛选结果 <span></span></button>
+          <button id="events" aria-pressed="false" title="同一件事的各个出处合成一个事件" hidden>事件 <span></span></button>
         </div>
-        <div class="tabs" id="tiers" role="group" aria-label="官网初筛分档" hidden></div>
+        <div class="tabs" id="tiers" role="group" aria-label="初筛分档" hidden></div>
         <div class="bar">
           <button id="period" class="control on" title="今天" aria-label="按首次入库日期筛选" aria-expanded="false" aria-controls="dates"><i data-icon="calendar"></i><span>今天</span><i data-icon="down"></i></button>
           <label class="control" id="tag-box" hidden>
@@ -118,6 +121,8 @@
               <option value="added">新入选</option>
               <option value="removed">移出入选</option>
               <option value="pending">未完成复核</option>
+              <option value="failed">正文未取得</option>
+              <option value="unverified">待核实</option>
             </select></label>
             <label hidden>README 复核<select id="readme" aria-label="README 复核">
               <option value="">全部项目</option>
@@ -135,6 +140,8 @@
         </div>
       </div>
       <div id="paper-tools" hidden></div>
+      <div id="event-tools" hidden></div>
+      <div id="collection" hidden></div>
       <div id="list" data-density="compact" aria-label="消息列表"></div>
     </main>
     <section id="detail" aria-label="阅读详情">

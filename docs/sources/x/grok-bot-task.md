@@ -22,7 +22,7 @@
 
 ## 一、读名单账号的新帖
 
-账号名单在文末附录，共 56 个，分三级。
+账号名单在文末附录，共 58 个，分三级。
 
 - 每个账号都读一遍，收时间范围内的帖子。名单里的账号发的帖子都收，不用按是否和 AI 相关来筛。
 - **要**：原创帖；带评论的引用；作者自己的线程。线程算一条，链接用第一条，正文按顺序拼在一起。
@@ -144,7 +144,7 @@
 
 ## 附录：账号名单
 
-### 一级：官方账号（22 个）
+### 一级：官方账号（24 个）
 
 | 账号 | 名称 | 备注 |
 |---|---|---|
@@ -158,6 +158,7 @@
 | @GoogleDeepMind | Google DeepMind | |
 | @GeminiApp | Gemini 应用 | |
 | @GoogleLabs | Google Labs | |
+| @antigravity | Google Antigravity | Google DeepMind 的 agent 开发平台 |
 | @SpaceXSI | SpaceX Super Intelligence | 原 xAI，做 Grok。旧账号是 @xai |
 | @build | Grok Build | 原 Cursor，2026-11-30 改名。旧账号 @cursor_ai 已不存在 |
 | @AIatMeta | Meta AI | |
@@ -170,6 +171,7 @@
 | @perplexity_ai | Perplexity | |
 | @llama_index | LlamaIndex | |
 | @arena | Arena | 原 LMArena，模型评测榜。旧账号 @lmarena_ai 已不用 |
+| @ArtificialAnlys | Artificial Analysis | 第三方评测机构，测模型和编程 agent 的能力、成本 |
 
 ### 二级：官方人员（23 个）
 

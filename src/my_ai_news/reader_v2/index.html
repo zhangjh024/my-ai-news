@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>阅读 · My AI News</title>
+    <link rel="icon" href="/mark.svg" />
+    <link rel="stylesheet" href="/v2/style.css" />
+    <script type="module" src="/v2/reader.js"></script>
+  </head>
+  <body class="readerPage">
+    <a href="#feedTitle" class="skip">跳至新闻列表</a>
+    <div id="app">
+      <header class="topbar">
+        <button
+          class="glyph"
+          id="railSwitch"
+          aria-label="切换信源栏"
+          aria-controls="rail"
+          aria-expanded="true"
+          title="切换信源栏"
+        >
+          <i data-icon="panel-left"></i>
+        </button>
+        <a class="identity" href="/v2">
+          <span class="logomark"><i data-icon="layers"></i></span>
+          <span>My AI News</span>
+        </a>
+        <span class="divider" aria-hidden="true">/</span>
+        <button id="scope" class="button" title="选择信源" aria-controls="rail">
+          <i data-icon="layers"></i>
+          <span class="ellipsis">全部信源</span>
+          <i data-icon="chevrons-up-down"></i>
+        </button>
+        <div class="space"></div>
+        <label class="search" id="globalSearch">
+          <i data-icon="search"></i>
+          <input
+            type="search"
+            id="query"
+            autocomplete="off"
+            placeholder="搜索标题、原文或判断理由"
+            aria-label="搜索新闻"
+            aria-keyshortcuts="Meta+k Control+k"
+          />
+          <kbd>⌘ K</kbd>
+        </label>
+        <div class="space"></div>
+        <a id="overviewLink" href="/v2/overview" class="button" aria-label="今日概览">
+          <i data-icon="layout-grid"></i>
+          <span>
+            <span class="long">今日</span>
+            概览
+          </span>
+        </a>
+        <button id="searchSmall" class="round" aria-label="搜索新闻"><i data-icon="search"></i></button>
+        <label class="button pickLanguage" title="阅读语言">
+          <span id="languageName">中文</span>
+          <i data-icon="chevron-down"></i>
+          <select id="language" aria-label="阅读语言">
+            <option value="zh">中文</option>
+            <option value="original">原文</option>
+            <option value="both">中英对照</option>
+          </select>
+        </label>
+        <button class="round" id="refresh" aria-label="刷新本地数据" title="刷新本地数据">
+          <i data-icon="refresh-cw"></i>
+        </button>
+        <button class="round" id="theme" aria-label="切换深色模式"><i data-icon="moon"></i></button>
+        <button class="button prime" id="concentrate" aria-pressed="false">
+          <i data-icon="scan"></i>
+          <span>专注阅读</span>
+        </button>
+        <button class="round" id="options" aria-label="阅读设置" aria-haspopup="dialog">
+          <i data-icon="ellipsis"></i>
+        </button>
+      </header>
+      <div class="mainGrid">
+        <aside id="rail" aria-label="信源导航">
+          <div class="railTop">
+            <label class="search">
+              <i data-icon="search"></i>
+              <input
+                type="search"
+                id="sourceQuery"
+                placeholder="搜索信源、账号"
+                autocomplete="off"
+                aria-label="搜索信源、账号或栏目"
+                aria-controls="sources"
+                aria-keyshortcuts="/"
+              />
+              <kbd>/</kbd>
+            </label>
+            <button class="navItem" id="all" data-source="">
+              <i data-icon="layers"></i>
+              全部信源
+              <small></small>
+            </button>
+            <button class="navItem" id="shelf" aria-haspopup="dialog">
+              <i data-icon="bookmark"></i>
+              稍后阅读
+              <small></small>
+            </button>
+            <div class="treeTitle">
+              <h2>信源分类</h2>
+              <label>
+                仅有内容
+                <input type="checkbox" role="switch" id="nonempty" aria-label="仅看有内容的信源" />
+              </label>
+            </div>
+          </div>
+          <nav id="sources" class="scroll" aria-label="信源分类"></nav>
+          <div class="railFoot">
+            <div id="latest"></div>
+            <button class="glyph" id="help" aria-haspopup="dialog" aria-label="键盘快捷键" title="键盘快捷键">
+              <i data-icon="keyboard"></i>
+            </button>
+          </div>
+        </aside>
+        <main>
+          <div id="desk" class="desk">
+            <section class="paper" id="feed" aria-labelledby="feedTitle">
+              <h1 class="sr" id="feedTitle" tabindex="-1">新闻列表</h1>
+              <div class="listHead">
+                <div id="tabs" role="group" aria-label="浏览视图">
+                  <button class="tab" data-tab="screened">
+                    筛选
+                    <span class="suffix">结果</span>
+                    <small></small>
+                  </button>
+                  <button class="tab" data-tab="raw">
+                    原始
+                    <span class="suffix">数据</span>
+                    <small></small>
+                  </button>
+                  <button class="tab" data-tab="events">
+                    事件
+                    <small></small>
+                  </button>
+                </div>
+                <div class="listTools">
+                  <button class="dateBtn" id="period" aria-haspopup="dialog">
+                    <i data-icon="calendar-days"></i>
+                    <span>今天</span>
+                  </button>
+                  <button class="glyph" id="sort" aria-label="选择排序方式" aria-haspopup="dialog">
+                    <i data-icon="arrow-down-wide-narrow"></i>
+                  </button>
+                  <button class="glyph" id="filter" aria-label="筛选条件" title="筛选条件" aria-haspopup="dialog">
+                    <i data-icon="settings-2"></i>
+                  </button>
+                  <button class="glyph" id="density" aria-label="切换列表密度">
+                    <i data-icon="align-justify"></i>
+                  </button>
+                </div>
+              </div>
+              <div id="inlineTools" hidden></div>
+              <div id="feedScroll" class="scroll" aria-busy="true" tabindex="-1">
+                <ol id="rows" role="list"></ol>
+                <div id="end" role="status">正在读取本机数据…</div>
+              </div>
+            </section>
+            <div
+              id="splitter"
+              role="separator"
+              tabindex="0"
+              aria-label="调整列表宽度"
+              aria-orientation="vertical"
+              aria-controls="feed read"
+              aria-valuemin="35"
+              aria-valuemax="65"
+              aria-valuenow="48"
+              title="拖动调整分栏，双击还原"
+            ></div>
+            <section class="paper" id="read" aria-labelledby="readerName" hidden>
+              <div class="readHead">
+                <h2 id="readerName">消息详情</h2>
+                <div class="position">
+                  <button class="glyph" id="up" aria-label="上一条" title="上一条 (K)">
+                    <i data-icon="chevron-up"></i>
+                  </button>
+                  <span id="pos"></span>
+                  <button class="glyph" id="down" aria-label="下一条" title="下一条 (J)">
+                    <i data-icon="chevron-down"></i>
+                  </button>
+                </div>
+                <div class="space"></div>
+                <button class="glyph" id="font" aria-label="阅读字号" title="阅读字号" aria-haspopup="dialog">
+                  Aa
+                </button>
+                <button class="glyph" id="copy" aria-label="复制标题和原文链接" title="复制标题和原文链接">
+                  <i data-icon="copy"></i>
+                </button>
+                <button class="glyph" id="save" aria-label="保存到稍后阅读" aria-pressed="false">
+                  <i data-icon="bookmark"></i>
+                </button>
+                <button class="glyph" id="full" aria-label="展开阅读" title="展开阅读">
+                  <i data-icon="maximize-2"></i>
+                </button>
+                <button class="glyph" id="closeRead" aria-label="关闭详情，返回列表" title="关闭详情 (Esc)">
+                  <i data-icon="x"></i>
+                </button>
+              </div>
+              <div id="articleScroll" class="scroll" tabindex="0" aria-label="阅读内容"></div>
+            </section>
+          </div>
+        </main>
+      </div>
+    </div>
+    <dialog id="mobileNav" closedby="any" aria-label="阅读菜单">
+      <form method="dialog">
+        <button class="glyph" aria-label="关闭侧栏"><i data-icon="x"></i></button>
+      </form>
+    </dialog>
+    <dialog id="modal" closedby="any" aria-labelledby="modalHeading">
+      <div class="modalhead">
+        <h2 id="modalHeading"></h2>
+        <form method="dialog">
+          <button class="glyph" aria-label="关闭弹窗"><i data-icon="x"></i></button>
+        </form>
+      </div>
+      <div id="modalBody"></div>
+    </dialog>
+    <div id="peek" hidden aria-hidden="true"></div>
+    <div id="notice" role="status"></div>
+    <div class="sr" id="announce" aria-live="polite"></div>
+    <noscript>请启用 JavaScript 以读取本机新闻。</noscript>
+  </body>
+</html>

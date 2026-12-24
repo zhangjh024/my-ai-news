@@ -236,6 +236,9 @@ def _attempt(task, name, call, *args):
 
 def _submit(root, name, timeout):
     target, key, binary, rule = _preflight(root)
+    if not grok_build.signed_in(binary):
+        raise CollectionError("Grok Build 没有登录，两端均未提交，没有消耗额度。"
+                              "本人在终端运行 grok login 后，用原来的任务名再试")
     task, body, prompt = _prepare(root, name, rule)
     deadline = time.monotonic() + timeout
     # The HTTP request is short. Keep the CLI on the main thread for Ctrl-C cleanup.
@@ -507,7 +510,8 @@ def _verified_sources(task, name, dual, timeout):
     return valid
 
 
-def _verify(root, name, timeout):
+def _task(root, name):
+    """The folder of a named job, and whether both searches were asked."""
     _private_directory(root)
     try:
         job = _read(root / (name + ".job"), private=True).decode("ascii")
@@ -521,6 +525,41 @@ def _verify(root, name, timeout):
         raise CollectionError("任务编号无效")
     task = root / request
     _private_directory(task)
+    return task, dual
+
+
+def _candidates(root, name):
+    """Checked results for saving. One side is enough here, because every post is read again."""
+    task, dual = _task(root, name)
+    valid, missing = {}, []
+    for src in ("bot", "build") if dual else ("bot",):
+        try:
+            valid[src] = _validate(task, src)
+        except (CollectionError, OSError, ValueError) as exc:
+            missing.append(f"{src} 的结果用不了：{exc if isinstance(exc, CollectionError) else type(exc).__name__}")
+    if not valid:
+        raise CollectionError("没有可以入库的候选。" + "。".join(missing))
+    if len(valid) == 2:
+        _, events = _merge(task, valid["bot"], valid["build"])
+    else:
+        (src, (_, rows)), = valid.items()
+        events = [dict(row, ranks={src: rank}) for rank, row in enumerate(rows, 1)]
+    return events, missing
+
+
+def _keep(root, name, directory):
+    """Grok only names the posts. Their text, threads and links are read again before anything is stored."""
+    from .x_found import save
+
+    events, missing = _candidates(root, name)
+    for reason in missing:
+        print(reason + "。先存另一边的", flush=True)
+    if not save(directory, name, events) or missing:
+        raise CollectionError(f"没有全部入库。稍后用 ./news x-discover --save {name} 补，已存的不会重复")
+
+
+def _verify(root, name, timeout):
+    task, dual = _task(root, name)
     sources = _verified_sources(task, name, dual, timeout)
     if dual:
         summary, events = _merge(task, sources["bot"], sources["build"])
@@ -555,13 +594,27 @@ def execute(args):
         _preflight(root)
         print("READY 本机 Webhook、上次核对的例程和 Build 路径检查通过。未联网，未检查在线状态或登录。")
         return 0
-    name = args.once if args.once is not None else args.verify
+    name = next(n for n in (args.once, args.verify, args.save) if n is not None)
     if not re.fullmatch("[a-z0-9][a-z0-9_-]{0,63}", name):
         raise CollectionError("任务名用 1 至 64 个小写字母、数字、短横线或下划线，以字母或数字开头")
     timeout = args.timeout if args.timeout is not None else (1500 if args.once else 0)
     if timeout < 0 or args.once and timeout == 0:
         raise CollectionError("--once 的超时需大于 0 秒，--verify 可为 0 秒")
-    if args.once:
-        timeout = _submit(root, name, timeout)
-    _verify(root, name, timeout)
+    if args.save:
+        _keep(root, name, args.data_dir or DEFAULT_DIR)
+        return 0
+    if not args.once:
+        _verify(root, name, timeout)
+        return 0
+    timeout = _submit(root, name, timeout)
+    try:
+        _verify(root, name, timeout)
+    except CollectionError as problem:
+        # Whatever arrived is still worth keeping. The job itself stays unfinished.
+        try:
+            _keep(root, name, args.data_dir or DEFAULT_DIR)
+        except CollectionError as exc:
+            raise CollectionError(f"{problem}\n{exc}") from exc
+        raise
+    _keep(root, name, args.data_dir or DEFAULT_DIR)
     return 0

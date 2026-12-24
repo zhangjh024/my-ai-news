@@ -11,7 +11,9 @@ import sys
 from threading import Lock, Thread
 from urllib.parse import parse_qsl, urlsplit
 
-from . import catalog, judge, news_text, official_review, paper_prompts, paper_review, reader_zh
+from . import catalog, judge, news_text, official_review, paper_prompts, paper_review, reader_zh, wechat_review
+from . import community_body, community_review, event_merge, news_chrome, news_review, x_accounts, x_timeline
+from . import web_v2
 from .events import observations, utc_time
 from .http import CollectionError
 from .state import read_database
@@ -19,10 +21,12 @@ from .state import read_database
 STATIC = Path(__file__).with_name("reader")
 ASSETS = {"/": ("index.html", "text/html"), "/reader.js": ("reader.js", "text/javascript"),
           "/papers.js": ("papers.js", "text/javascript"), "/papers.css": ("papers.css", "text/css"),
+          "/events.js": ("events.js", "text/javascript"), "/events.css": ("events.css", "text/css"),
           "/reader.css": ("reader.css", "text/css"), "/mark.svg": ("mark.svg", "image/svg+xml")}
 GROUPS = {"official": "官网", "wechat": "微信公众号", "news": "新闻媒体", "x": "X",
           "code": "GitHub 与 Hugging Face", "community": "社区", "papers": "论文"}
 TIERS = {"selected": "推荐", **{name: name for name in official_review.DECISIONS}}
+NEWS_TIERS = {"selected": "推荐", **{name: name for name in news_review.DECISIONS}}
 PAGE = 50
 
 
@@ -60,9 +64,12 @@ def source_tree(sources):
     for site in news_text.load():
         tier = next((tiers[h.removeprefix("www.")] for h in site.hosts if h.removeprefix("www.") in tiers), "")
         add("news/" + site.id, site.name, "@news", tier)
+    accounts = x_accounts.shown()
     for title, url, tier in _catalog_rows("x"):
         if match := re.fullmatch(r"https://x\.com/(\w+)/?", url):
-            add("x/" + match[1].lower(), title + " · @" + match[1], "@x", tier)
+            account = accounts.get(match[1].lower())
+            add(account.feed if account else "x/" + match[1].lower(), title + " · @" + match[1], "@x", tier)
+    add(x_timeline.OUTSIDE, "名单外发现", "@x")
     add("@github", "GitHub", "@code")
     add("trending", "GitHub Trending", "@github")
     add("github-search", "GitHub 搜索", "@github")
@@ -89,10 +96,11 @@ def source_tree(sources):
 def _judgments(directory):
     path = directory / "screened.sqlite3"
     if not path.is_file():
-        return {}, {}, {}
+        return {}, {}, {}, {}
     with judge.screened(directory, create=False) as db:
         db.execute("BEGIN")
-        return judge._known(db), paper_review.reading_results(db), official_review.results(db)
+        return (judge._known(db), paper_review.reading_results(db), official_review.results(db),
+                wechat_review.results(db))
 
 
 def _paper(index, m, body, metrics, info, detail):
@@ -134,9 +142,8 @@ def _records(db, sources):
     if "channel_bodies" in tables:
         for feed, uid, body in db.execute("SELECT feed,uid,body FROM channel_bodies"):
             bodies[feed, uid] = body
-    # Match judge.materials(): trim only after cutting the exported excerpt.
-    heads = {key: (head, len(text) > judge.LIMIT) for key, text in bodies.items()
-             if (head := text[:judge.LIMIT].strip())}
+    # Match judge.materials(): trim only after cutting the exported excerpt, and read a WeChat article whole.
+    heads = judge.surround(db, {key: cut for key, text in bodies.items() if (cut := judge.excerpt(key[0], text))[0]})
     supplements = judge.supplements(db)
     baseline = {"official/" + feed: seen for feed, seen in db.execute(
         "SELECT source,min(observed) FROM runs WHERE status='baseline' GROUP BY source")}
@@ -180,7 +187,7 @@ def _review(row, stale):
                                        "role", "what", "reason", "need_more")}
     for key in ("facts", "subjects", "points_to"):
         result[key] = json.loads(row[key])
-    return dict(result, stale=stale)
+    return dict(result, stale=stale, **judge.news_details(row))
 
 
 def _stamp(instant):
@@ -219,9 +226,28 @@ class Entry:
         if order in ("newest", "oldest"):
             return day or ("9999-12-31" if order == "oldest" else ""), self.published
         # Within a collection day, prefer valuable, complete and more recent stories.
-        top = self.info.get("official", {}).get("decision") == "重点关注"
+        top = (self.info.get("official", {}).get("decision") == "重点关注"
+               or self.info.get("news_decision") == "重点关注")
         return (self.info["collected_day"], self.info["label"] == "V", top, self.info["level"] == "全文",
                 not self.info["more"], day, self.published, self.collected)
+
+
+@dataclass
+class Told:
+    """An event of the second pass, ready to be listed and searched like an entry."""
+    info: dict
+    story: event_merge.Story
+    paths: set
+    text: str
+    collected: str
+    published: str
+
+    def sort_key(self, order):
+        if order == "collected":
+            return self.collected
+        if order in ("newest", "oldest"):
+            return self.info["day"] or ("9999-12-31" if order == "oldest" else ""), self.published
+        return self.info["collected_day"], self.info["weight"], self.published, self.collected
 
 
 class Library:
@@ -247,14 +273,18 @@ class Library:
         self.latest = ""
         self.has_db = (directory / "news.sqlite3").is_file()
         self.has_body_reviews = False
+        self.x_runs = {}
+        self.told = {}
         if not self.has_db:
             return
-        known, paper_index, screens = _judgments(directory)
+        known, paper_index, screens, whole = _judgments(directory)
         listing = {}
         with read_database(directory) as db:
             officials = official_review.reading_results(db, sources, screens) if screens else {}
-            self.has_body_reviews = bool(db.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='community_bodies'").fetchone())
+            tries, picked = community_body.attempts(db), community_review.sampled(directory)
+            posts, self.x_runs = x_timeline.details(db), x_timeline.standing(db)
+            chrome = news_chrome.metadata(db)
+            news_reviews = news_chrome.readings(db)
             for m, seen, body, metrics, excluded in _records(db, sources):
                 if m.feed not in self.tree:
                     # An archived account or subreddit can outlive its catalog entry.
@@ -269,17 +299,25 @@ class Library:
                 row, stale = judge.current(known, m, self.version) if m.feed != "papers" else (None, False)
                 effective = judge._settled(row, stale)
                 review = _review(row, stale) if row else None
+                if row and row["id"] in whole:
+                    # Only a reading of the whole article keeps the sentence its verdict rests on.
+                    review.update(quote=whole[row["id"]]["quote"], whole=True)
                 label = row["label"] if effective else ""
                 state = "已判断" if label else excluded or ("待重判" if history else "待判断")
                 origin = self.tree[m.feed]["title"] if m.channel == "x" else m.origin
+                if m.feed == x_timeline.OUTSIDE:
+                    origin = "@" + metrics["handle"]
                 day = m.day if excluded != "无日期的基线" else ""
                 # Jike has no separate headline. Its short index label is only a fallback.
                 title = body if m.channel == "jike" and body else m.title
+                if m.channel == "x" and not metrics.get("article"):
+                    # Neither has an X post. Its opening stands in, without the addresses.
+                    title = _preview(re.sub(r"https?://\S+", "", body), m.level, "") or title
                 info = dict(id=m.id, title=title, feed=m.feed, channel=m.channel, origin=origin,
                             collected_day=_collection_day(seen), seen=seen, published=m.published,
                             day=day, basis=m.basis, level=m.level, label=label, state=state,
                             more=bool(effective and row["need_more"]), heat=m.heat)
-                excerpt = m.initial.text if m.initial else body
+                excerpt = title if m.channel == "x" else m.initial.text if m.initial else body
                 if m.channel == "wechat" and "\n" in body:
                     first, rest = body.split("\n", 1)
                     if first.startswith(m.feed.partition("/")[2] + " ") and re.search(r"\d{4}-\d\d-\d\d", first):
@@ -292,21 +330,51 @@ class Library:
                         info["zh_" + field] = translated
                 detail = dict(info, url=m.url, body=body, has_lead=bool(dek),
                               discussion=m.discussion, review=review, fields=metrics, note=m.note)
+                if m.channel == "news":
+                    if effective and review.get("decision"):
+                        info["news_decision"] = detail["news_decision"] = review["decision"]
+                    if source := chrome.get(m.uid):
+                        detail["chrome"] = source
+                        if source["title_zh"]:
+                            info["zh_title"] = detail["zh_title"] = source["title_zh"]
+                    if effective and not stale and row["source"] != "human":
+                        read = news_reviews.get((m.uid, news_chrome.version(m, row)))
+                        if read:
+                            detail["news_review"] = read
+                            if read["access"] == "读到文末":
+                                decision = read["decision"]
+                                info["news_decision"] = detail["news_decision"] = decision
+                                info["label"] = detail["label"] = {"待核对": "?", "略过": "L"}.get(decision, "V")
+                                info["more"] = detail["more"] = decision == "待核对"
+                if m.channel == "x":
+                    info["post"] = x_timeline.badge(metrics)
+                    detail["post"] = posts.get((m.feed, m.uid))
                 if m.readme_at:
                     detail.update(readme_at=m.readme_at, description=m.initial.text)
                 if m.body_at:
                     detail.update(body_kind=m.body_kind, body_source=m.body_source, body_at=m.body_at)
-                if self.has_body_reviews and m.channel in judge.COMMUNITY_REVIEW and effective and row["source"] == "model":
-                    first, outdated = judge.current(known, m.initial or m, self.version)
-                    reviewed = bool(m.body_at and row["material"] == m.digest)
-                    if first and not outdated and (first["label"] in ("V", "?") or (reviewed and first["need_more"])):
-                        info["initial_label"] = detail["initial_label"] = first["label"]
+                if m.channel in judge.COMMUNITY_REVIEW:
+                    place = community_review.standing(known, m, self.version, tries,
+                                                      wanted=(m.feed, m.uid) in picked)
+                    info["reading"] = detail["reading"] = place.stage
+                    if place.stage in (*community_review.UNREAD, "待复核", "已复核"):
+                        # These wanted more than the first pass read. Until a body is read, the first pass stands.
+                        # A long post read as an outline has no first pass, and waits here for its whole text.
+                        reviewed = place.stage == "已复核"
+                        if place.first:
+                            info["initial_label"] = detail["initial_label"] = place.first["label"]
                         info["body_reviewed"] = detail["body_reviewed"] = reviewed
                         info["has_body"] = bool(m.body_at)
+                        if place.problem:
+                            info["body_problem"] = detail["body_problem"] = place.problem
+                            detail["body_problem_detail"] = place.detail
                         if reviewed:
-                            detail["initial_review"] = _review(first, False)
-                            if "community_title" in row.keys() and row["community_title"]:
-                                info["community_title"] = detail["community_title"] = row["community_title"]
+                            detail["initial_review"] = _review(place.first, False)
+                        self.has_body_reviews = True
+                    if place.unverified:
+                        self.has_body_reviews = info["unverified"] = detail["unverified"] = True
+                    if effective and "community_title" in row.keys() and row["community_title"]:
+                        info["community_title"] = detail["community_title"] = row["community_title"]
                 if m.feed in ("trending", "github-search") and not m.note and effective and row["source"] == "model":
                     first, outdated = judge.current(known, m.initial or m, self.version)
                     if first and not outdated and first["label"] in ("V", "?"):
@@ -347,13 +415,97 @@ class Library:
                 text = "\n".join((m.title, origin, body, info["preview"], info.get("zh_title", ""),
                                   info.get("community_title", ""),
                                   info.get("zh_preview", ""), row["what"] if effective else "",
-                                  row["reason"] if effective else "", brief_text)).casefold()
+                                  row["reason"] if effective else "", brief_text,
+                                  " ".join(review.get("check_points", [])) if effective else "",
+                                  detail.get("news_review", {}).get("summary", ""),
+                                  detail.get("news_review", {}).get("analysis", ""))).casefold()
                 collected = _stamp(seen)
                 self.latest = max(self.latest, collected)
                 published = _stamp(m.published) if m.basis in ("发表", "发帖") else ""
                 self.entries[m.id] = Entry(info, detail, path, text, collected, published, original)
         # Whichever listing comes first stands for the article. Prefer the one that was screened.
         self.entries = dict(sorted(self.entries.items(), key=lambda pair: listing.get(pair[0], 0)))
+        self._tell(directory)
+
+    def _tell(self, directory):
+        """Events of the second pass. A selected item no run has placed yet stands alone, so none goes missing."""
+        with judge.screened(directory, create=False) as db:
+            stories = event_merge.stories(db, event_merge.cards(self))
+        kin = Counter(story.parent for story in stories.values() if story.parent)
+        for key, story in stories.items():
+            entries = [self.entries[card.id] for card in story.cards]
+            lead, first = entries[0], min(entries, key=lambda e: e.collected or "9")
+            info = dict(id="event:" + key, event=True, title=story.title, summary=story.summary, count=len(entries),
+                        places=list(dict.fromkeys(card.place for card in story.cards)),
+                        origin=lead.info["origin"], channel=lead.info["channel"], feed=lead.info["feed"],
+                        collected_day=first.info["collected_day"], seen=first.info["seen"],
+                        published=lead.info["published"], day=min(card.day for card in story.cards),
+                        weight=event_merge.weight(story.cards), top=any(card.top for card in story.cards),
+                        pending=story.pending, parent="event:" + story.parent if story.parent else "",
+                        relation=story.relation, related=kin[key], made=story.source)
+            text = "\n".join((story.title.casefold(), story.summary.casefold(), *(entry.text for entry in entries)))
+            self.told[info["id"]] = Told(info, story, {key for entry in entries for key in ("", *entry.path)}, text,
+                                         first.collected, min((e.published for e in entries if e.published), default=""))
+            if len(entries) > 1 or story.parent or kin[key]:
+                for entry in entries:
+                    entry.detail["event"] = dict(id=info["id"], title=story.title, count=len(entries),
+                                                 related=kin[key], relation=story.relation)
+
+    def _events(self, params):
+        """Events in place of items. A related event folds under the one it is about when both are listed."""
+        source, order = params.get("source", ""), params.get("order", "smart")
+        terms = params.get("q", "").casefold().split()
+        start, end = params.get("start", ""), params.get("end", "")
+        offset = max(0, int(params.get("offset", 0)))
+        counts, hits = Counter(), []
+        kind = params.get("event_kind")
+        for told in self.told.values():
+            day = told.info["collected_day"]
+            if (start and day < start) or (end and (not day or day > end)) or not all(q in told.text for q in terms):
+                continue
+            # Filter before counting, folding related events and taking a page.
+            if ((kind == "multiple" and told.info["count"] < 2)
+                    or (kind == "pending" and not told.info["pending"])
+                    or (kind == "ready" and told.info["pending"])
+                    or (kind == "top" and not told.info["top"])):
+                continue
+            counts.update(told.paths)
+            if source in told.paths:
+                hits.append(told)
+        listed = {told.info["id"] for told in hits}
+        flat = params.get("related") == "flat"
+        beside = {}
+        for told in hits:
+            if told.info["parent"] in listed:
+                beside.setdefault(told.info["parent"], []).append(told)
+        rows = []
+        for told in sorted((t for t in hits if t.info["parent"] not in listed), key=lambda t: t.sort_key(order),
+                           reverse=order != "oldest"):
+            near = sorted(beside.get(told.info["id"], ()), key=lambda t: (-t.info["weight"], t.info["id"]))
+            rows.append(dict(told.info, shown=len(near), nested=False))
+            if flat:
+                rows.extend(dict(t.info, shown=0, nested=True) for t in near)
+        return dict(counts=counts, rows=rows, offset=offset, waiting=sum(t.info["pending"] for t in hits),
+                    several=sum(t.info["count"] > 1 for t in hits), items=sum(t.info["count"] for t in hits))
+
+    def event(self, key):
+        """One event with every source it has, and the events that stand beside it."""
+        told = self.told.get(key)
+        if not told:
+            return None
+        members = []
+        for card, adds, basis in told.story.members:
+            entry = self.entries[card.id]
+            members.append(dict(id=card.id, origin=entry.info["origin"], channel=card.channel, feed=card.feed,
+                                role=card.role, title=card.title, original=card.original, summary=card.summary,
+                                adds=adds, joined=basis, url=card.url, discussion=entry.detail.get("discussion", ""),
+                                published=card.published, basis=entry.info["basis"], day=card.day, seen=card.seen,
+                                heat=card.heat, top=card.top, level=entry.info["level"]))
+        near = sorted((t.info for t in self.told.values() if t.info["parent"] == key),
+                      key=lambda info: (-info["weight"], info["id"]))
+        above = self.told.get(told.info["parent"])
+        return dict(told.info, url=told.story.lead.url, members=members, near=near,
+                    above=above.info if above else None)
 
     def _within(self, key, group):
         while key and key != group:
@@ -364,9 +516,19 @@ class Library:
         source = params.get("source", "")
         if source in ("@papers", "papers"):
             return self._papers(params)
-        # Company sites are read by screening tier instead of generic label.
+        if params.get("tab") == "events":
+            # The other tabs keep their own counts, so switching back shows what the numbers promised.
+            result = self.feed({**params, "tab": "screened", "offset": 0, "label": "", "readme": "", "review": ""})
+            told = self._events(params)
+            rows, offset = told.pop("rows"), told.pop("offset")
+            result.update(counts=told.pop("counts"), matched=len(rows), items=rows[offset:offset + PAGE],
+                          tab="events", events=told, tree=result["tree"] if not offset else [])
+            return result
+        # News and company sites each have their own set of tiers.
         official = self._within(source, "@official")
-        if official and params.get("tab") not in ("screened", "raw"):
+        news = self._within(source, "@news")
+        tiers = TIERS if official else NEWS_TIERS if news else None
+        if tiers and params.get("tab") not in ("screened", "raw"):
             result = self.feed({**params, "tab": "screened"})
             return result if result["judged"] else self.feed({**params, "tab": "raw"})
         terms = params.get("q", "").casefold().split()
@@ -377,13 +539,14 @@ class Library:
         comparison = readme or (params.get("review") if screened else None)
         # A comparison can include rejected or unresolved projects. Ordinary views open on V.
         label = params.get("label") if screened else None
-        if official:
-            label = label if label in TIERS else "selected"
+        if tiers:
+            label = label if label in tiers else "selected"
             # Other channels have no tiers. The sidebar still counts what opening them would show.
             wanted = {"V", *(official_review.DECISIONS[:2] if label == "selected" else [label])}
         else:
             if label != "all" and label not in judge.LABELS:
-                label = "all" if comparison in ("all", "changed", "removed", "pending", "done") else "V"
+                label = "all" if comparison in ("all", "changed", "removed", "pending", "done", "failed",
+                                                "unverified") else "V"
             wanted = judge.LABELS if label == "all" else {label}
         order = params.get("order", "smart")
         offset = max(0, int(params.get("offset", 0)))
@@ -405,7 +568,11 @@ class Library:
             raw_match = not params.get("state") or params["state"] == info["state"]
             if source in places and raw_match:
                 total += 1
-            if comparison:
+            if comparison == "unverified":
+                # Read as far as it can be and still not told apart, with or without a second reading.
+                if not info.get("unverified"):
+                    continue
+            elif comparison:
                 first = info.get("initial_label")
                 reviewed = info.get("readme_reviewed" if readme else "body_reviewed")
                 if reviewed is None:
@@ -414,13 +581,16 @@ class Library:
                 recategorized = (reviewed and first == info["label"] == "V" and info.get("initial_category")
                                  and info["initial_category"] != info.get("category"))
                 if not {"all": True, "done": reviewed, "pending": not reviewed, "changed": changed,
-                        "category": recategorized,
+                        "category": recategorized, "failed": info.get("reading") == "正文未取得",
                         "added": changed and info["label"] == "V",
                         "removed": changed and first == "V"}.get(comparison):
                     continue
             tag = info["label"]
             if official and "@official" in places:
                 tag = info["official"]["decision"] if "official" in info else ""
+            if news and "@news" in places and tag:
+                # Manual and legacy decisions have only a general label.
+                tag = info.get("news_decision") or ("普通收录" if tag == "V" else "待核对" if tag == "?" else "略过")
             once = entry.places(seen)
             if source in once and tag:
                 judged += 1
@@ -432,7 +602,7 @@ class Library:
             counts.update(places)
             if source in places:
                 hits.append(entry)
-        if official:
+        if tiers:
             labels["selected"] = sum(labels[name] for name in official_review.DECISIONS[:2])
         hits.sort(key=lambda entry: entry.sort_key(order), reverse=order != "oldest")
         items = []
@@ -443,13 +613,31 @@ class Library:
                 review = entry.detail["review"]
                 info["preview"] = (review["what"] or review["reason"] if review
                                    else info["brief"]["summary_zh"] or info["official"]["note"])
+                if entry.detail.get("news_review", {}).get("access") == "读到文末":
+                    info["preview"] = entry.detail["news_review"]["summary"]
             items.append(info)
-        extra = dict(tiers=TIERS, tab="screened" if screened else "raw") if official else {}
+        extra = dict(tiers=tiers, tab="screened" if screened else "raw") if tiers else {}
+        if self._within(source, "@x") and (collection := self._collection(source)):
+            extra["collection"] = collection
         return dict(extra, tree=list(self.tree.values()) if not offset else [], counts=counts, total=total,
                     judged=judged, labels=labels, names=judge.LABELS, matched=len(hits), label=label,
                     screened_count=judged if label == "all" else labels[label],
+                    events_count=len(self._events(params)["rows"]),
                     items=items, has_db=self.has_db, latest=self.latest, cache_error=self.cache_error,
                     brief_error=self.brief_error, has_body_reviews=self.has_body_reviews)
+
+    def _collection(self, source):
+        """How the last reading of X went, so that an unread account does not pass for a silent one."""
+        runs = {feed: run for feed, run in self.x_runs.items() if source in ("@x", feed)}
+        read = [run for run in runs.values() if run]
+        if not read:
+            return None
+        whole = [run for run in read if run["status"] == "ok"]
+        problems = [dict(name=self.tree[feed]["title"], note=run["note"] if run else "还没有采过")
+                    for feed, run in runs.items() if not run or run["status"] != "ok"]
+        busy = sum(run["accepted"] > 0 for run in whole)
+        text = f"{busy} 个账号有收录，{len(whole) - busy} 个没有新帖" if source == "@x" else whole[0]["note"] if whole else ""
+        return dict(at=max(run["observed"] for run in read), text=text, problems=problems)
 
     def _papers(self, params):
         terms = params.get("q", "").casefold().split()
@@ -570,20 +758,26 @@ class Handler(BaseHTTPRequestHandler):
         if url.path in ASSETS:
             name, mime = ASSETS[url.path]
             return self.send(200, mime, (STATIC / name).read_bytes())
-        if url.path not in ("/api/feed", "/api/item"):
+        if url.path in web_v2.ASSETS:
+            name, mime = web_v2.ASSETS[url.path]
+            return self.send(200, mime, (web_v2.STATIC / name).read_bytes())
+        if url.path not in ("/api/feed", "/api/item", "/api/v2/overview"):
             return self.send(404, "text/plain", b"Not found")
         if self.headers.get("Sec-Fetch-Site") in ("cross-site", "same-site"):
             return self.send(403, "text/plain", b"Forbidden")
         try:
-            params = dict(parse_qsl(url.query, max_num_fields=16))
+            params = dict(parse_qsl(url.query, max_num_fields=20))
             library = self.server.library(params.get("refresh") == "1")
             if url.path == "/api/feed":
                 result = library.feed(params)
+            elif url.path == "/api/v2/overview":
+                result = web_v2.overview(library, self.server.directory)
             else:
-                item = library.entries.get(params.get("id"))
-                if not item:
+                key = params.get("id", "")
+                item = library.entries.get(key)
+                result = library.event(key) if key.startswith("event:") else item.detail if item else None
+                if result is None:
                     return self.send(404, "text/plain", "条目已变化，请刷新列表".encode())
-                result = item.detail
             data = json.dumps(result, ensure_ascii=False).encode()
         except (OSError, sqlite3.Error, ValueError, CollectionError) as exc:
             return self.send(400, "text/plain", f"无法读取本地数据：{exc}".encode())

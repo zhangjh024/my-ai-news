@@ -1,6 +1,6 @@
 # my-ai-news
 
-从官网、GitHub、公众号、社区和论文榜等公开渠道采集 AI 生态动态。用 `./news gather` 统一采集。原有的本地 Markdown 日报仍只覆盖[官网清单](docs/sources/official-sites/official-sites.md)。
+从官网、GitHub、公众号、社区和论文榜等公开渠道采集 AI 生态动态。用 `./news gather` 统一采集，用 [`./news daily run`](#日常运行) 按各渠道的频率把采集、筛选和事件合并连起来跑。原有的本地 Markdown 日报仍只覆盖[官网清单](docs/sources/official-sites/official-sites.md)。
 
 官网不收更新日志和版本说明。新闻和博客中独立发表的产品报道、Gemma 模型发布年表、Claude 系统提示词和 Anthropic 政策页仍在范围内。沿用旧库即可，新日报与按发布日期回看会排除停收的内容。已保存的日报保留出报时的原文，`report --saved` 和 `report --restore` 仍返回历史原版。
 
@@ -33,13 +33,14 @@ trial="$(mktemp -d)"
 
 | 可选项 | 用在哪里 | 怎么准备 |
 |---|---|---|
-| Codex | GitHub 筛选、社区复核、论文和中文提炼默认用它，其他 AI 命令加 `--client codex` 切换 | 安装后运行 `codex login`，用 ChatGPT 订阅登录 |
+| Codex | GitHub 筛选、论文和中文提炼默认用它，其他 AI 命令加 `--client codex` 切换。社区每次都要用 `--client` 指定 | 安装后运行 `codex login`，用 ChatGPT 订阅登录 |
 | Claude Code | 通用筛选和官网初筛默认用它，其他 AI 命令加 `--client claude` 切换 | 安装后运行 `claude auth login`，用 Claude 订阅登录 |
 | Chrome 浏览器 | 由 agent 读取 Linux.do、Product Hunt 和部分新闻网站 | 安装在系统默认位置 |
 | Playwright | 命令里的 `--browser` | 见[可选的 Chrome 读取](#可选的-chrome-读取) |
 | 本地翻译模型 | 阅读页把英文标题和导语译成中文 | 见[中文阅读](#中文阅读) |
-| Grok Build | 用 `--x-build` 和 `x-discover` 采 X | 见[怎么收集 X](docs/sources/x/how-to-collect-x.md#从项目根目录用-grok-build-cli) |
-| Grok Bot（Webhook） | 用 `x-discover` 采 X | 见[一次性配置](docs/sources/x/x-discover.md#一次性配置) |
+| Grok Build | 用 `x-discover` 搜 X 名单外的动态，或在 FxTwitter 用不了时用 `--x-build` 采固定名单 | 见[怎么收集 X](docs/sources/x/how-to-collect-x.md#从项目根目录用-grok-build-cli) |
+| Grok Bot（Webhook） | 用 `x-discover` 搜 X 名单外的动态 | 见[一次性配置](docs/sources/x/x-discover.md#一次性配置) |
+| 公众号本机处理程序 | `wechat-review --client local`，用你自己的接口读公众号全文 | 见[本机程序](docs/sources/wechat/review.md#本机程序) |
 
 有几件事它不检查：
 
@@ -56,17 +57,22 @@ trial="$(mktemp -d)"
 
 在项目根目录运行 `./news web`，打开 [本地阅读页](http://127.0.0.1:8765/)。若要查看前面的试跑目录，运行 `./news web --data-dir "$trial"`。端口被占用时可以加 `--port 8766`，按终端显示的地址打开。按 Ctrl+C 停止。
 
+同一个服务也提供 [新版阅读页](http://127.0.0.1:8765/v2) 和独立的 [今日概览](http://127.0.0.1:8765/v2/overview)。两版共用本机数据，界面和阅读设置分开。已在运行的旧进程需要重启才能提供新路径，也可换端口并行启动。加 `--no-translate` 只用已有译文。
+
+新版在宽屏上默认分栏阅读，窄屏先显示列表。按 `⌘ K` 或 `Ctrl K` 搜新闻，按 `/` 搜信源，按 `J` 和 `K` 翻阅，按 `F` 专注阅读，按 `S` 加入或移出稍后阅读。书签只保存在当前浏览器和端口下。概览按首次入库日统计，待合并消息单列。采集提示按当天的实际检查时间列出未完成的记录，未运行的信源没有检查结果。
+
 - 打开后默认显示全宽列表。点左上角的信源名称打开侧栏，自动定位到当前信源。点箭头展开或收起分类，点名称切换列表。「仅看有内容」只隐藏当前条件下没有消息的信源，不改变列表。
 - 在侧栏里按 `/` 搜索信源，可以一起输入上级和栏目名，比如 `OpenAI 安全`。按 ↓ 定位匹配项，按 Enter 选择。Esc 先清空信源搜索，再关闭侧栏。
 - 切换「原始数据」和「筛选结果」时保留所选信源、日期和关键词。切到「原始数据」时清除判断标签和 GitHub README 复核条件，地址栏同步移除 `label` 和 `readme`。带时区的时间按本机时区显示，只有日期的原文保留信源标注的日期。
 - 「原始数据」默认紧凑模式。有 AI 提炼的条目显示一行中文标题，悬停或用 Tab 键聚焦可看一句话概括。其他条目仍显示导语或正文开头，缺少摘录时显示标题。卡片同时显示信源、标题、判断标签和时间。「筛选结果」默认标准模式，标题下显示判断概括或理由。两个视图可以分别切换密度。
 - 官网和论文不分这两个视图，顶部直接列出初筛分档，见[初筛官网文章](#初筛官网文章)和[采集和阅读每日论文](#采集和阅读每日论文)。
+- 「事件」把各渠道说同一件事的入选消息合成一行，见[合并各渠道的同一件事](#合并各渠道的同一件事)。「原始数据」和「筛选结果」仍然一条一条列，三个视图共用信源、日期和关键词。
 - 「筛选结果」默认展示「有价值」，数字统计全部匹配项，包含尚未加载的条目。可选其他标签或「全部标签」回看已判断内容，数字随所选标签变化。在「原始数据」里可以筛出「待判断」和「待重判」。
 - 切换信源、视图、日期、标签、排序和其他筛选条件后，地址栏随之更新。刷新或复制链接可以恢复当前列表。正文搜索词会出现在链接里，不写入本机阅读偏好。
 - 点一条消息，在右侧查看本地保存的正文或片段、判断理由和事实原句。按 J / K 阅读下一条或上一条。按 Esc 或点关闭按钮返回全宽列表，保留浏览位置。窄屏上点开消息会显示全屏详情。
 - 左右拖动列表和详情之间的分隔线可以调整两边的宽度，浏览器会记住比例。双击分隔线恢复默认。用 Tab 键聚焦分隔线后，按 ← / → 微调，按 Home / End 调到最窄或最宽。
 
-「筛选结果」和「原始数据」显示同一个中文标题。它来自 `judge run` 等初筛命令，公众号优先用读完全文写的标题。
+「筛选结果」和「原始数据」显示同一个中文标题。它来自 `judge run` 等初筛命令，公众号的标题由 [`wechat-review`](#公众号全文处理) 读完全文写出。
 
 页面只在本机提供服务，按只读方式打开 `news.sqlite3` 和 `screened.sqlite3`。刷新不会启动采集或价值判断。没有筛选库时仍可浏览原始数据。
 
@@ -94,32 +100,32 @@ curl -fL https://argos-net.com/v1/translate-en_zh-1_9.argosmodel -o "$model_dir/
 
 ### 手动增量提炼中文标题和概括
 
-日常的中文标题由 [`judge run`](#第一遍判断判断价值写中文标题) 在判断时一起写好。这些命令只补还没有标题的条目，比如七天以前的旧消息。论文、已初筛的官网文章、GitHub 已完成专项分析或命中疑似刷量标记的项目也会跳过。首次启用时，在下一次采集前对已有采集库执行一次 `./news briefs init`，记录现有条目的校验值，跳过历史数据。重复初始化不会覆盖它。使用自定义目录时，每条命令都要加上相同的 `--data-dir`。
+日常的中文标题由 [`judge run`](#第一遍判断判断价值写中文标题) 在判断时一起写好。这些命令只补还没有标题的条目，比如七天以前的旧消息。公众号、论文、已初筛的官网文章、GitHub 已完成专项分析或命中疑似刷量标记的项目也会跳过。首次启用时，在下一次采集前对已有采集库执行一次 `./news briefs init`，记录现有条目的校验值，跳过历史数据。重复初始化不会覆盖它。使用自定义目录时，每条命令都要加上相同的 `--data-dir`。
 
 ```sh
 ./news briefs status
 ./news briefs run
 ```
 
-`status` 只查看待处理数量。`run` 每次处理一批。优先处理其他信源，仍用 Codex 的 GPT-6.3 Astra Medium，每批最多 50 条。只剩公众号时按下方规则处理一批。没有增量时直接退出，不启动模型客户端。采集和刷新页面都不会触发提炼，没有定时任务。
+`status` 只查看待处理数量。`run` 每次处理一批，用 Codex 的 GPT-6.3 Astra Medium，每批最多 50 条。没有增量时直接退出，不启动模型客户端。采集和刷新页面都不会触发提炼，没有定时任务。也可以用 [export 和 import](docs/processing.md#手动增量提炼) 接入其他工具。公众号的标题和概括改由[公众号全文处理](#公众号全文处理)写。
 
-#### 只提炼公众号
-
-```sh
-./news briefs status --channel wechat
-./news briefs run --channel wechat
-```
-
-用[第四版提示词](docs/sources/wechat/briefs-v4.txt)读取订阅保存的全部正文，分批处理本次新增或素材有变化的文章。每批最多 20 篇。加 `--limit 5` 可把本次总量限制在 5 篇。已提炼的文章不会因切换模型而重跑。运行完刷新阅读页即可。
-
-默认使用 Codex 的 GPT-6 Luna Low。安装了[本机公众号提炼程序](docs/processing.md#公众号全文增量提炼)的用户，使用默认数据目录时优先调用该程序。要直接使用自己的订阅，请从下面两条命令中任选一条。
+## 日常运行
 
 ```sh
-./news briefs run --channel wechat --client codex
-./news briefs run --channel wechat --client claude
+./news daily run --dry-run
+./news daily run
+./news daily status
+./news daily todo
 ```
 
-Codex 需要登录 ChatGPT。Claude Code 需要登录 Claude，默认使用 Sonnet High。显式选择客户端后可加 `--model` 和 `--effort`。运行前会核对订阅登录状态，失败时不切换客户端。也可以用 [export 和 import](docs/processing.md#手动增量提炼) 接入其他工具。
+`daily run` 只做到期的事，做完就退出。各渠道多久采一次、每次读多大范围写在 [config/daily.toml](config/daily.toml)，比如 V2EX 每 30 分钟、官网每 6 小时、Reddit 每天回查前 4 个完整日。每天过了两个整点（默认本机时间 7 点和 19 点）后的第一次运行，接着做各渠道的初筛、补正文和复核、事件合并，并更新阅读页的译文。完整说明见[日常运行](docs/daily-run.md)。
+
+- `--dry-run` 只看现在运行会做什么。`status` 看每个任务上次尝试和上次读全的时间、缺口和待办，把失败、部分完成、待人工和确认无新增分开显示。`report` 汇总最近几天的成功率、前后列表重合、复查新增和模型用量。
+- 每个任务是一条现有的采集或筛选命令，在单独的进程里运行，有时限。一个任务失败不影响别的，失败的只补没读到的部分，同一个时段最多再试 2 次。网站要求验证或限流后，6 小时内所有采集任务都不再请求这个网站，其余信源照常采。
+- 集中处理的每一步只用配置里 `[ai]` 给它指定的客户端，失败不换别的。客户端额度用尽或没登录时，用它的步骤停下，已经写入的都在，采集照常，之后自动再试。想临时换一种，加 `--client codex`。
+- Linux.do、Product Hunt、六家媒体补采和要在浏览器里读的正文，程序自己不做，记成待办。`./news daily todo` 列出每一项和做法。遇到人机验证时保留页面、只停那一个网站，见[遇到人机验证](docs/daily-run.md#遇到人机验证)。`./news daily report --last` 看最近一轮每个任务的明细。
+- 现在没有安装定时任务。`./news daily schedule` 生成 launchd 和 cron 的写法，只显示，不安装。
+- 试跑加 `--data-dir 目录`，程序启动的每条命令都会带上它。个人设置写在 `~/.config/my-ai-news/daily.toml`，只写要改的项。
 
 ## 多渠道采集
 
@@ -137,32 +143,56 @@ Codex 需要登录 ChatGPT。Claude Code 需要登录 Claude，默认使用 Sonn
 - `--source` 只限制官网。`--account` 只限制公众号，用清单全名，可重复。
 - 公众号默认采[公众号清单](docs/sources/wechat/wechat.md)里分级为一级和二级的号，目前 140 个，全部采一遍约 7 到 9 分钟。按篇过滤的号等程序能逐篇判断后再加入默认，现在只在用 `--account` 点名时采。清单里有行缺名称、订阅地址不对或分级不明时，整次采集不开始，提示行号。只读公开订阅，不访问微信原文。
 - 公众号订阅里带全文。正文按段落存成纯文本，放在采集库的 `channel_bodies` 表，按 `feed` 和 `uid` 对应 `channel_entries` 里的文章。正文由订阅服务从微信转存，没能和原文核对。图片和视频没有保存。订阅里没有正文的文章，会在采集提示里写明篇数。每篇约 13 KB，按每天约 150 篇算，一年约 0.7 GB。
-- GitHub 使用同一 UTC 日首次保存的快照。新仓库搜索用 GitHub 公开搜索接口取全部结果，结果不到 1000 个时几次请求读完，超过时按建库日期分天查，约 15 次请求、两分钟。接口用不了时改读网页搜索的前几页，`--github-pages` 设页数上限，默认 2 页。全部结果和语言、话题、许可证等字段都存进快照，交给筛选的只有今天第一次出现的仓库，和较前一日新增 star 最多的 20 个。疑似成批刷量的仓库照常交出，带上标记，筛选时归入待核对并写明原因。接口和日榜的原始响应另存在数据目录的 `raw/github/`，14 天后自动删除。
+- GitHub 日榜每次采集都重读，同一个 UTC 日出现过的项目都保留，后来掉出榜单的也在，上榜天数按天计，一天读几次只算一次。新仓库搜索沿用同一 UTC 日首次保存的快照。加 `--github trending` 或 `--github search` 只采其中一样。新仓库搜索用 GitHub 公开搜索接口取全部结果，结果不到 1000 个时几次请求读完，超过时按建库日期分天查，约 15 次请求、两分钟。接口用不了时改读网页搜索的前几页，`--github-pages` 设页数上限，默认 2 页。全部结果和语言、话题、许可证等字段都存进快照，交给筛选的只有今天第一次出现的仓库，和较前一日新增 star 最多的 20 个。疑似成批刷量的仓库照常交出，带上标记，筛选时归入待核对并写明原因。接口和日榜的原始响应另存在数据目录的 `raw/github/`，14 天后自动删除。
 - 可在 `--channel github` 后加 `--check-repo 作者/仓库名`，单独核对本地 Hacker News、V2EX 或 Google AI 开发者论坛主帖直接链接的仓库首页。只看公开项目、编号、简介与 README，不接受任意地址、具体 issue 或跳转。不会自动遍历主帖中的项目。
-- Hacker News 默认回看最近两个完整 UTC 日，按主帖编号更新。加 `--hn-date` 可指定发帖日。V2EX 只读最新主题窗口。
-- Reddit 不直接请求，改读第三方归档 [Arctic Shift](https://github.com/ArthurHeitmann/arctic_shift) 的公开接口，不要账号。默认采[社区清单](docs/sources/communities/communities.md)里地址形如 `https://www.reddit.com/r/名称/` 的行，清单里没有时跳过。也可用 `--channel reddit --subreddit LocalLLaMA` 点名，可重复。默认回看前三个完整 UTC 日，按帖子编号更新，只保留读取时至少 50 分的帖子，加 `--reddit-date` 可指定发帖日。归档里的分数约 36 小时后才更新，较近两天的结果会在后面的运行里补全。只存标题、链接、发帖时间、分数和评论数，不存作者和正文。接口查询超时会等 10 秒重试一次，仍失败就记为缺口。这是个人维护的免费服务，不保证长期可用。
+- Hacker News 默认回看最近两个完整 UTC 日，按主帖编号更新。最近 7 天内没读成功过的日子会一起补读，隔几天才跑一次也不会漏。加 `--hn-date` 可指定发帖日，可重复，也可以是还没结束的当天。V2EX 只读最新主题窗口。两处都随列表保存主帖正文，Hacker News 只有站内帖和带说明的外链帖才有。不保存回复和用户名。
+- Reddit 不直接请求，改读第三方归档 [Arctic Shift](https://github.com/ArthurHeitmann/arctic_shift) 的公开接口，不要账号。默认采[社区清单](docs/sources/communities/communities.md)里地址形如 `https://www.reddit.com/r/名称/` 的行，清单里没有时跳过。也可用 `--channel reddit --subreddit LocalLLaMA` 点名，可重复。默认回看前三个完整 UTC 日，最近 7 天内没读成功过的日子会一起补读，按帖子编号更新，只保留读取时至少 50 分的帖子，加 `--reddit-date` 可指定发帖日，`--reddit-back 4` 改成回看前 4 个完整日。归档里昨天的帖子明显没收全时，会提示归档可能滞后。归档里的分数约 36 小时后才更新，较近两天的结果会在后面的运行里补全。存标题、链接、发帖时间、分数、评论数和主帖正文，不存用户名和评论。接口查询超时会等 10 秒重试一次，仍失败就记为缺口。归档服务本身出错时，这次不再请求其他版块和日期。这是个人维护的免费服务，不保证长期可用。
 - Linux.do 的程序请求会遇到 Cloudflare 验证，所以由能操作本机 Chrome 的 agent 按[采集方法](docs/sources/communities/how-to-collect-linuxdo.md)读“当天热门”并写成 JSON 文件，再用 `--channel linuxdo --linuxdo-file 文件` 校验入库。程序不请求 linux.do，只保留点赞不少于 50 的主题，文件有一处通不过校验就整个拒收。这条渠道依赖 agent 的浏览器控制能力和用户已通过验证的登录状态，不在默认采集里。
 - Product Hunt 和 Arena 的程序请求也会遇到 Cloudflare 验证，做法和 Linux.do 一样：agent 按采集方法读页面写成文件，再用 `--channel producthunt --producthunt-file 文件` 或 `--channel arena --arena-file 文件` 校验入库。Product Hunt 读太平洋时间已结束那天的全部发布榜，只收票数不少于 50 的产品，见[方法](docs/sources/communities/how-to-collect-producthunt.md)。Arena 读文本、WebDev、Agent、文生图、文生视频五个子榜的前 15 名，见[方法](docs/sources/leaderboards/how-to-collect-arena.md)。都不在默认采集里。
-- 用 `--channel forum` 单独采集 Google AI 开发者论坛和 Grok 社区论坛，可用 `--forum google` 或 `--forum grok` 只采一个。Google 论坛只取最新活动页与新帖订阅中编号、链接、标题、分类都吻合的主题，旧帖有新回复和不同语言的标题都会影响覆盖。Grok 论坛读 Announcements、Discussions、Guides、Showcase 四个栏目的订阅，不收 Support、Ideas、账单和扩展认证申请。两个论坛都按原帖时间取日，只保留主帖中直接引用的 GitHub 链接，不读取回复或外链。
+- 用 `--channel forum` 单独采集 Google AI 开发者论坛和 Grok 社区论坛，可用 `--forum google` 或 `--forum grok` 只采一个。Google 论坛只取最新活动页与新帖订阅中编号、链接、标题、分类都吻合的主题，旧帖有新回复和不同语言的标题都会影响覆盖。Grok 论坛读 Announcements、Discussions、Guides、Showcase 四个栏目的订阅，不收 Support、Ideas、账单和扩展认证申请。两个论坛都按原帖时间取日，保存订阅里带的主帖正文和主帖中直接引用的 GitHub 链接，不读取回复或外链。
 - 用 `--channel jike` 单独查即刻的 AI探索站，可用 `--circle 人工智能讨论组` 等清单全名指定圈子。每个圈子只读公开首页，入选帖子保留完整文字、原帖地址和互动计数。阅读页悬停卡片和详情都能看全文。只有摘录的旧帖再次采到时会补存正文。帖子按创建时间取日，首页可能漏帖。
-- 发现 X 英文社区近 48 小时的 AI 动态时，Claude Code、Codex 和终端共用[同一条命令](docs/sources/x/x-discover.md)。`./news x-discover --preview` 查看提示词，`--check` 离线检查。`./news x-discover --once 任务名` 让 Grok Bot 和 Build 各独立搜索一次，按主帖 ID 合并，不写日常库。用 `--verify 任务名` 离线复核。
-- `--channel x` 需明确指定。首次在终端完成 `grok login`，运行 `./news gather --channel x --x-build --x-handle OpenAI` 让 Grok Build CLI 在 Auto 下查上个完整 UTC 日。也可换用 `--x-bot`，需 macOS、Swift、辅助功能权限和已登录的 Grok Bot 专用窗口。用 `./news shortlist --channel x --level all --json` 查看。只收指定账号，未执行全站高赞搜索。[前提、超时恢复和离线导入](docs/sources/x/how-to-collect-x.md#1-用-grok-收集优先)。
+- 发现 X 英文社区近 48 小时的 AI 动态时，Claude Code、Codex 和终端共用[同一条命令](docs/sources/x/x-discover.md)。`./news x-discover --preview` 查看提示词，`--check` 离线检查。`./news x-discover --once 任务名` 让 Grok Bot 和 Build 各独立搜索一次，按主帖 ID 合并，再由 FxTwitter 逐条重读原帖后入库。用 `--verify 任务名` 离线复核，`--save 任务名` 补存。
+- `--channel x` 需明确指定。默认通过第三方免费服务 [FxTwitter](https://docs.fxembed.com/api/twitter/) 读 [X 清单](docs/sources/x/x.md)里的全部账号，不用登录，一轮约 10 分钟，读完一个账号就存一个。它有免费次数限制，每个 IP 每分钟最多 1000 次，一轮用 150 到 200 次。默认往回读 48 小时，停采更久时自动从上次读全的时刻接着读。用 `--x-handle` 点名，`--x-hours` 指定只读多久。收原创、引用、作者自己的线程，以及 200 个字符以上或 1000 赞以上的回复。清单加了账号后运行 `./news x-accounts --fill` 查数字 ID。[收什么、怎么看结果、改名怎么办](docs/sources/x/how-to-collect-x.md#固定名单用-fxtwitter-采)。
+- FxTwitter 用不了时，X 可以退回 Grok。首次在终端完成 `grok login`，运行 `./news gather --channel x --x-build --x-handle OpenAI` 让 Grok Build CLI 在 Auto 下查上个完整 UTC 日。也可换用 `--x-bot`，需 macOS、Swift、辅助功能权限和已登录的 Grok Bot 专用窗口。[前提、超时恢复和离线导入](docs/sources/x/how-to-collect-x.md#1-用-grok-收集退路)。
 - `--channel news` 目前只试读新闻清单中 The Verge 的公开首页主列表。核对可见标题、地址和发布时间，区分报道与快讯，不访问正文和外链。未覆盖其他媒体或站内栏目。
-- 每日论文默认读首页显示的一期。用 `--channel papers --papers-date YYYY-MM-DD` 可补查一个上榜日。页面日期不符会提示缺口，不把跳转后的榜单当成请求日的新一期。
+- Bloomberg、Reuters、WSJ、FT、纽约时报和华盛顿邮报用 `./news news-chrome plan` 查看任务。Codex 和 Claude Code 按[六家媒体补采流程](docs/sources/news/chrome.md)操作获准使用的本机 Chrome，预览后与 RSS、Techmeme 记录合并入库。用 `./news news-chrome status` 核对数量和断点。采集不调用模型，初筛另选一个客户端。
+- 每日论文默认读首页显示的一期。用 `--channel papers --papers-date YYYY-MM-DD` 可补查一个上榜日。加 `--papers-back 2` 会沿页面给出的上一期再重读 2 期，之后遇到本地没存过的期次接着补，一次最多 14 期。页面日期不符会提示缺口，不把跳转后的榜单当成请求日的新一期。
 - 核对论文与新项目时，可在指定 GitHub 或论文渠道后加 `--check-paper-repo 论文编号`。只对本地论文榜和新仓库搜索共同出现的项目，多读一个公开仓库首页。只核对 README 里的论文链接，不请求链接目标或下载代码。仅凭仓库同名不合并。
+- V2EX、两个论坛、即刻、公众号订阅、Hugging Face 博客和 Linux.do 只显示当前列表。这次读到的和上次没有一条相同时，采集提示里会写明，并在采集库的 `channel_gaps` 里记下这段时间，`./news daily status` 能查到。Google 论坛每次只留下订阅里的一小部分，所以按订阅里的全部主题比。
 - 数据写入同一目录的 SQLite。首次入库可能包含历史文章。单个来源失败后继续其他来源，命令以非零状态退出。可用 `--skip-host` 跳过已知受限的主机。采集不生成日报。
 
-## 社区补正文和复核
+## 新闻初筛
 
-社区帖子用 `./news judge run` 初筛后，可以对入选和看不出的帖子做[正文复核](docs/sources/communities/review.md)。采集和复核分步执行。使用试跑库时，给每条命令加上相同的 `--data-dir`。
+采集与筛选可以分开执行。新闻媒体共用[第二版初筛规则](docs/sources/news/screening-v2.txt)，只读已经保存的标题、导语或正文节选。初筛不会自动打开报道。
 
 ```sh
-./news community-review --status
-./news community-review --client codex
+./news news-review --status
+./news news-review --client local --limit 20
+./news judge show --channel news --json
 ./news web
 ```
 
-在[社区筛选结果](http://127.0.0.1:8765/?source=@community&tab=screened)里，打开筛选菜单可查看新入选、移出入选和未完成复核的帖子。需要浏览器核对的主帖可以单独导出任务再导入正文。
+- 每次只选一个客户端。`local` 使用单独安装的本机 API 程序，`codex` 使用 Codex CLI 的 Luna high，`claude` 使用 Claude Code 的 Sonnet 5.6 high。不会在失败时切换客户端。安装和字段约定见[新闻初筛说明](docs/sources/news/review.md)。
+- 默认处理最近 7 个 UTC 日，按发布时间选取，缺失时用首次发现时间。可用 `--since YYYY-MM-DD` 或重复 `--site reuters` 等参数缩小范围。去掉 `--limit` 处理范围内全部待筛新闻。
+- `./news news-text --review --client local` 采集后接着筛选。单独运行 `news-text`、Chrome 补采或 `gather` 只采集。六家媒体也可单独运行 `./news news-chrome screen --client local`。这些入口与 `judge run --channel news` 共用结果。
+- 在 Web「新闻媒体」查看推荐、重点关注、普通收录、略过和原始数据。推荐包含前两档。详情保留原文入口、筛选依据、一手出处和补读问题。六家媒体的下一步见[Chrome 复核](docs/sources/news/chrome.md)。
+
+## 社区帖的初筛、补正文和定案
+
+社区帖由 `./news community-review` 单独处理，`./news judge run` 不处理社区。一条命令依次做规则预筛、初筛、补正文和读正文，做法见[社区帖的初筛、补正文和定案](docs/sources/communities/review.md)。使用试跑库时，给每条命令加上相同的 `--data-dir`。
+
+```sh
+./news community-review --status
+./news community-review --client claude
+./news web
+```
+
+- 调用模型时必须写 `--client`，每次只用这一种，失败就停下，不换别的。`claude` 是 Claude Code 的 Sonnet 5.6 high，`codex` 是 Codex 的 Luna high，`local` 是装在仓库外的本机程序。
+- 初筛和读正文用同一套[判断标准](docs/sources/communities/standard-v1.txt)。初筛已经读到主帖全文的帖子一次完成，只读了标题的入选帖补正文后再读一遍。
+- 默认处理最近七个 UTC 日，更早的帖子加 `--since` 才处理。已有结果不会因为换模型或改提示词而重跑。`--late-since 时间` 另外带上从那个时刻起才入库、但发帖日早于范围的帖子，[日常运行](#日常运行)用它接住晚到的条目。公众号、通用筛选和事件合并也有这个选项。
+- `--status` 按渠道列出各阶段的条数，以及正文没取到的原因。
+
+在[社区筛选结果](http://127.0.0.1:8765/?source=@community&tab=screened)里，打开筛选菜单可查看新入选、移出入选、未完成复核、正文未取得和待核实的帖子。需要浏览器核对的主帖可以单独导出任务再导入正文。
 
 ## 采集和阅读每日论文
 
@@ -173,7 +203,7 @@ Codex 需要登录 ChatGPT。Claude Code 需要登录 Claude，默认使用 Sonn
 ./news web
 ```
 
-前两步只采集 HF 每日论文、查看进度。第三步用已登录的 Codex CLI 读原始摘要做[第六版初筛](docs/sources/papers/screening-v6.txt)，再用第二版提示词解读重点论文。也可加 `--client claude`。已有结果会跳过。要一次采集并处理当期，可用 `./news gather --channel papers --review`。
+前两步只采集 HF 每日论文、查看进度。第三步用已登录的 Codex CLI 读原始摘要做[第六版初筛](docs/sources/papers/screening-v6.txt)，再用第二版提示词解读重点论文。也可加 `--client claude`。已有结果会跳过。默认只处理最新一期，`--since 2026-12-20` 依次处理这天起上榜的每一期，后来才加进旧一期的论文也能筛到。要一次采集并处理当期，可用 `./news gather --channel papers --review`。
 
 打开[论文阅读页](http://127.0.0.1:8765/?source=@papers)。PC 端按 HF 上榜日浏览，点开论文连续阅读，随时查看初筛和原始摘要。历史记录缺摘要时可按上榜日补采。分步运行、指定日期、隔离试跑和人工修正见[论文操作指南](docs/sources/papers/review.md)。
 
@@ -211,6 +241,25 @@ Codex 需要登录 ChatGPT。Claude Code 需要登录 Claude，默认使用 Sonn
 
 重点关注和待核对目前只列出要看原文核对的问题，还不会自动读原文。结果存在 `screened.sqlite3`。
 
+## 公众号全文处理
+
+```sh
+./news gather --channel wechat
+./news wechat-review --status
+./news wechat-review --client codex --limit 8
+./news wechat-review --client codex
+./news web
+```
+
+`wechat-review` 读订阅保存的公众号全文，不截断，一次写完价值判断、中文标题、一句概括、关键事实、筛选理由和原文引文。结果存进 `screened.sqlite3`，在阅读页的微信公众号里查看。详细说明见[公众号全文处理](docs/sources/wechat/review.md)。
+
+- 调用模型时必须用 `--client` 写明这次用哪一种，没有默认值。`claude` 是已登录的 Claude Code（Sonnet 5.6 high），`codex` 是已登录的 Codex CLI（Luna high），`local` 是你装在仓库外的[本机程序](docs/sources/wechat/review.md#本机程序)，接口和密钥由它自己管理。
+- 每次只用指定的一种。它失败时命令停下，不会换成另一种。处理过的文章换哪一种都不会再读。
+- 默认处理最近 7 个 UTC 日发布、还没处理的文章，`--since` 改起始日。已有标题和概括的文章也按这个范围，只补判断，原标题保留。
+- `--status` 只看进度。第一次用先加 `--limit 8` 看一批的效果。每批最多 8 篇，处理完一批存一批，中途停下再运行会接着处理。
+- 没通过校验的文章自动补跑一次。仍不通过时命令返回非零，下次运行再处理。`--failures` 列出每次失败的原因。
+- 没有这三种客户端时，用 `--export` 导出任务文件交给别的 agent，再用 `--import` 导入结果。
+
 ## 用本机代码代理筛选 GitHub 项目
 
 下面的命令依次采集 GitHub、初筛简介、补采并复核 README，随后启动阅读页。
@@ -228,7 +277,7 @@ Codex 需要登录 ChatGPT。Claude Code 需要登录 Claude，默认使用 Sonn
 ./news web
 ```
 
-示例使用已登录的 Codex CLI 或 Claude Code。普通 `gather` 只采集，加 `--review` 只做简介初筛，继续加 `--readme` 才做第二轮。
+示例使用已登录的 Codex CLI 或 Claude Code。普通 `gather` 只采集，加 `--review` 只做简介初筛，继续加 `--readme` 才做第二轮。`github-review` 默认只处理最近一次成功采集的观察日，`--since 2026-12-20` 依次处理这天起的每个观察日。
 
 查看[GitHub 筛选结果](http://127.0.0.1:8765/?source=@github&tab=screened)，详见[操作指南](docs/sources/github-huggingface/review.md)。
 
@@ -256,12 +305,12 @@ Codex 需要登录 ChatGPT。Claude Code 需要登录 Claude，默认使用 Sonn
 ./news web
 ```
 
-`run` 把采集到的条目交给模型逐条判断：属不属于 AI 范围、有没有价值、是一手还是转述、涉及谁、关键事实，同时写好中文标题。处理公众号、新闻、社区、X、Hugging Face 博客和热门模型。[官网](#初筛官网文章)、[GitHub](#用本机代码代理筛选-github-项目)和[论文](#采集和阅读每日论文)用各自的命令。标准见[采集后的统一处理](docs/processing.md)。
+`run` 把采集到的条目交给模型逐条判断：属不属于 AI 范围、有没有价值、是一手还是转述、涉及谁、关键事实，同时写好中文标题。处理新闻、X、Hugging Face 博客和热门模型。[官网](#初筛官网文章)、[GitHub](#用本机代码代理筛选-github-项目)、[论文](#采集和阅读每日论文)、[公众号](#公众号全文处理)和[社区](#社区帖的初筛补正文和定案)用各自的命令。标准见[采集后的统一处理](docs/processing.md)。
 
 - 第一次用先加 `--limit 40` 看看效果，再去掉它跑完。默认处理最近七个 UTC 日，先判最新的，判过的会跳过。
-- 默认用已登录的 Claude Code（Sonnet 5.6 high）。加 `--client codex` 改用 Codex CLI（Astra medium）。
+- 默认用已登录的 Claude Code（Sonnet 5.6 high）。加 `--client codex` 使用 Codex CLI，新闻用 Luna high，其他渠道用 Astra medium。新闻单独按 [V2](#新闻初筛) 分批，`--limit` 仍按总数计算。要用新闻本机 API，指定 `--channel news --client local`。
 - 每 20 条一批，判完一批存一批。中途停下或额度用完，再运行一次会接着判。
-- `--channel` 只判指定渠道，可重复，比如 `--channel news --channel hn`。
+- `--channel` 只判指定渠道，可重复，比如 `--channel news --channel hf-blog`。
 - 命令返回非零时，终端会列出没通过校验的条目和原因，下次运行会再判。
 
 想用别的 agent 判断时，导出素材，让它照[采集后的统一处理](docs/processing.md)写结果文件，再导入。
@@ -273,11 +322,39 @@ Codex 需要登录 ChatGPT。Claude Code 需要登录 Claude，默认使用 Sonn
 ```
 
 - 采集库只读。判断结果写进同一数据目录下的 `screened.sqlite3`，被略过的条目也留一行，带标签和理由。
-- `run` 和 `export` 只处理还没有判断的条目。明显的招聘、促销帖和疑似成批刷量的仓库由规则直接记下，不交给模型。导出文件含公众号和新闻正文，要放在仓库以外。
+- `run` 和 `export` 只处理还没有判断的条目。明显的招聘、促销帖和疑似成批刷量的仓库由规则直接记下，不交给模型。公众号默认不导出，点名 `--channel wechat` 时才导出，用来人工修订。导出文件含公众号和新闻正文，要放在仓库以外。
 - `import` 逐行校验：编号是这次导出的，标签和角色在约定范围内，事实的原句和链接都能在素材里找到。通不过的行拒收并说明原因，命令返回非零。
 - 条目的素材或适用标准变了，条目会重新判断或导出，旧判断留着。第 3 版只扩大[新闻收录范围](docs/sources/news/how-to-collect-news.md#新闻收录范围)，其他渠道的第 2 版判断继续有效。人改过的判断不会被模型的盖掉。
 - 榜单快照和首次建库带进来、没有发布日期的官网历史条目都不导出。
-- 还没做的：补材料、跨平台合并成事件、在 `shortlist` 里显示判断结果。
+- 还没做的：补材料、在 `shortlist` 里显示判断结果。
+
+## 合并各渠道的同一件事
+
+```sh
+./news events status
+./news events run --client claude
+./news events show --several --limit 20
+./news web
+```
+
+同一件事被官网、公众号、X、新闻和社区都报道时，`events run` 把它们合成一个事件，每个出处都留着。它只读各渠道初筛已经写好的中文标题、概括和事实，不重读正文，不重判价值，所以要先跑完初筛再跑它。标准和步骤见[采集后的统一处理](docs/processing.md#第二遍合成事件)。
+
+- 调用模型时必须用 `--client` 指定一种：`claude` 是 Sonnet 5.6 high，`codex` 是 Astra medium，`local` 是装在仓库外的本机程序。
+- 相同原文的条目直接归到一起，不问模型。其余的先让模型通读标题找出可能的同一件事，再逐组看卡片定案。没有任何相近条目的直接单独成事件，不花额度。
+- 归过事件的条目不再交给模型。之后每次运行只处理新入选的条目，后来的报道会归到已有事件上，没有新条目时不调用模型。
+- 默认处理最近七个 UTC 日，`--since` 和 `--through` 改范围。第一次用可以加 `--limit 100` 看看效果。
+- `--no-sweep` 跳过通读标题，省一些额度，但各家措辞不同的同一件事会漏。`--offline` 完全不调用模型，只按相同原文合并。
+- 独立的评测、评论、后续、第三方接入和发布前的爆料不并进原事件，各自成事件并标出关联。
+- 合错了用 `./news events split 条目编号` 拆出来，漏合了用 `./news events merge 事件编号 事件编号` 合上。编号见 `events show`，条目编号要加 `--json` 才显示。人工改过的，之后的运行不会改回去。
+- 中途失败或额度用完时，已经合好的事件都在，没归入的条目下次运行再处理。
+
+在阅读页点「事件」看合并后的结果：
+
+- 每行是一个事件，显示主出处、事件标题、出处数量、涉及的渠道和概括。按首次入库日排，同一天里重点关注、跨渠道多、出处多的在前。
+- 点开事件，右侧列出全部出处，主出处在最前。每个出处有自己的中文标题、角色、时间和原文链接，模型写的"补充"是这个出处多出来的信息。点出处标题看它自己的详情，再点顶部的"返回事件"回来。
+- 关联事件默认收在它围绕的那件事下面，行里显示"相关 N"，详情底部列出来。点「展开关联事件」把它们列在主事件下方。
+- 在「原始数据」和「筛选结果」里点开一条消息，如果它属于多出处事件或有关联事件，标题上方会有一行链接通到那个事件。
+- 还没运行 `events run` 的入选消息各自单独显示，标"未合并"，顶部提示还有多少条。
 
 ## 收集和看官网日报
 
@@ -314,6 +391,8 @@ Codex 需要登录 ChatGPT。Claude Code 需要登录 Claude，默认使用 Sonn
 
 ## 按时段运行
 
+这是只管官网和 Markdown 日报的旧入口。要按各渠道的频率采集全部渠道，用[日常运行](#日常运行)。
+
 ```sh
 ./news run --dry-run --interval 6 --hour 8
 ./news run --interval 6 --hour 8
@@ -336,7 +415,7 @@ Codex 需要登录 ChatGPT。Claude Code 需要登录 Claude，默认使用 Sonn
 ./news trending --on 2026-12-12
 ```
 
-首次调用 `trending` 时读取公开的全语言日榜，按 UTC 观察日存入本地库，再输出 Markdown。当天重复调用沿用首次保存的快照。`--on` 只查询已有记录。两种命令都支持 `--data-dir`，回看时将示例日期换成实际采集日。
+首次调用 `trending` 时读取公开的全语言日榜，按 UTC 观察日存入本地库，再输出 Markdown。当天重复调用沿用已有的记录，不再请求。`gather` 和日常运行则每次重读，把当天出现过的仓库合在一起，这里会显示当天读了几次、几个仓库后来掉出榜单。`--on` 只查询已有记录。两种命令都支持 `--data-dir`，回看时将示例日期换成实际采集日。
 
 快照按网页顺序列出所有候选，保留总 star、网页标的当日新增、语言、fork 数和在本地快照中出现的天数。原始页面另存在数据目录的 `raw/github/`，14 天后自动删除。还需按[新项目发现方法](docs/sources/github-huggingface/discover-new-projects.md)核对项目用途和可信度。`run` 不会自动读取日榜，候选也不会进入官网日报。
 

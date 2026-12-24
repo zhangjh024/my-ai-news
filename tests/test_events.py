@@ -38,6 +38,13 @@ class TestEventIdentity(TestCase):
                 ref("terminal-bench", home, uid="model-A"), ref("terminal-bench", home, uid="model-B")]
         self.assertEqual(len(group(rows)), len(rows))
 
+    def test_launches_listed_under_one_product_page_stay_apart(self):
+        page = "https://www.producthunt.com/products/google"
+        rows = [ref("producthunt", page, "Gemini Live 1", "2026-12-17/google", listed="2026-12-17"),
+                ref("producthunt", page, "Gemini Helium", "2026-12-21/google", listed="2026-12-21"),
+                ref("hn", page, "Google on Product Hunt", "9")]
+        self.assertEqual(len(group(rows)), 3)
+
     def test_exact_repo_id_handles_renames_but_not_reused_names_or_distinct_events(self):
         root = "https://github.com/"
         old = ref("trending", root + "Org/Old", repo="Org/Old", repo_id=10)

@@ -130,25 +130,63 @@ def parse_daily(data: bytes) -> list[Repository]:
     return repos
 
 
-def capture(db: sqlite3.Connection, client: Client, now: datetime) -> date:
-    """Store one complete observation per UTC day, never append to a partial list."""
+def capture(db: sqlite3.Connection, client: Client, now: datetime, *, again: bool = True) -> date:
+    """Read the board and keep every repository it listed during the UTC day.
+
+    The board changes within a day, so one reading misses what came and went. The rows of a day are
+    replaced as a whole: what the board lists now comes first, in its order, then what an earlier
+    reading of the same day listed, as it was last seen. A reading that cannot be checked changes nothing.
+    again=False leaves a day that already has a reading as it is, without a request.
+    """
     observed = now.astimezone(timezone.utc)
-    day = observed.date()
-    if not db.execute("SELECT 1 FROM github_trending WHERE day=?", (day.isoformat(),)).fetchone():
-        stamp = observed.isoformat(timespec="seconds")
-        data = client.get(URL)
-        root = raw_files.root_of(db, "github")
-        raw_files.Keep(root, day, "trending").save(data, stamp, url=URL)
-        repos = parse_daily(data)
-        with db:
-            db.executemany("""
-                INSERT INTO github_trending(day, observed, rank, repo, stars, today, repo_id, description,
-                                            language, forks)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, [(day.isoformat(), stamp, rank, r.name, r.stars, r.today, r.repo_id, r.description,
-                   r.language, r.forks) for rank, r in enumerate(repos, 1)])
-        raw_files.prune(root, day)
+    day, stamp = observed.date(), observed.isoformat(timespec="seconds")
+    if not again and db.execute("SELECT 1 FROM github_trending WHERE day=?", (day.isoformat(),)).fetchone():
+        return day
+    data = client.get(URL)
+    root = raw_files.root_of(db, "github")
+    raw_files.Keep(root, day, "trending").save(data, stamp, url=URL)
+    repos = parse_daily(data)
+    earlier = db.execute("SELECT * FROM github_trending WHERE day=? ORDER BY rank", (day.isoformat(),)).fetchall()
+    by_id = {row["repo_id"]: row for row in earlier if row["repo_id"] is not None}
+    by_name = {row["repo"].lower(): row for row in earlier}
+    rows, again = [], set()
+    for repo in repos:
+        old = by_id.get(repo.repo_id) if repo.repo_id is not None else None
+        if old is None:
+            old = by_name.get(repo.name.lower())
+            # One name with two numbers is two repositories. The one listed now takes the name.
+            if old is not None and None not in (old["repo_id"], repo.repo_id):
+                old = None
+        if old is not None:
+            again.add(old["rank"])
+        rows.append((old["observed"] if old is not None else stamp, repo.name, repo.stars, repo.today, repo.repo_id,
+                     repo.description, repo.language, repo.forks, stamp,
+                     old["readings"] + 1 if old is not None else 1, 1))
+    listed = {repo.name.lower() for repo in repos}
+    rows += [(old["observed"], old["repo"], old["stars"], old["today"], old["repo_id"], old["description"],
+              old["language"], old["forks"], old["seen"] or old["observed"], old["readings"], 0)
+             for old in earlier if old["rank"] not in again and old["repo"].lower() not in listed]
+    with db:
+        db.execute("DELETE FROM github_trending WHERE day=?", (day.isoformat(),))
+        db.executemany("""
+            INSERT INTO github_trending(day, rank, observed, repo, stars, today, repo_id, description,
+                                        language, forks, seen, readings, listed)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, [(day.isoformat(), rank, *row) for rank, row in enumerate(rows, 1)])
+    raw_files.prune(root, day)
     return day
+
+
+def days_listed(db: sqlite3.Connection, day: date) -> dict[int, int]:
+    """On how many UTC days up to this one each repository of the day was on the board, by repository ID.
+
+    However often a day is read, it counts once.
+    """
+    return dict(db.execute("""
+        SELECT repo_id, count(DISTINCT day) FROM github_trending
+        WHERE day<=? AND repo_id IN (SELECT repo_id FROM github_trending WHERE day=? AND repo_id IS NOT NULL)
+        GROUP BY repo_id
+    """, (day.isoformat(), day.isoformat())))
 
 
 def render_daily(db: sqlite3.Connection, day: date) -> str:
@@ -171,8 +209,14 @@ def render_daily(db: sqlite3.Connection, day: date) -> str:
     """, (day.isoformat(), day.isoformat())).fetchall() if columns else []
     if not rows:
         raise CollectionError(f"{day} 没有 GitHub 日榜快照")
+    # Snapshots from before the board was read several times a day have none of these columns.
+    seen = max(row["seen"] or row["observed"] if "seen" in columns else row["observed"] for row in rows)
+    gone = sum(not row["listed"] for row in rows) if "listed" in columns else 0
+    readings = max(row["readings"] for row in rows) if "readings" in columns else 1
     lines = [f"# GitHub Trending 日榜 · {day}", "",
-             f"[公开榜单]({URL}) · 观察时间 {rows[0]['observed']} · 共 {len(rows)} 个仓库。",
+             f"[公开榜单]({URL}) · 观察时间 {seen} · 共 {len(rows)} 个仓库。",
+             *([f"当天读了 {readings} 次。{gone} 个仓库后来掉出榜单，按最后一次上榜时的数字列在后面。"]
+               if readings > 1 else []),
              "", "观察日按 UTC 记录。当日新增取自榜单，上榜天数只统计截至当天已有的本地快照。",
              "优先按仓库编号统计，缺少编号时按仓库全名匹配。已知同名对应不同编号时，不合并身份不明的历史记录。",
              "这些是待筛选线索，尚未核实 AI 相关性、项目质量和 star 真实性。",

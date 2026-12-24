@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from my_ai_news import brief_clients, briefs, gather, news_text, reader_zh, web, wechat_briefs
+from my_ai_news import brief_clients, briefs, gather, news_text, reader_zh, web
 from my_ai_news.state import database
 
 WHEN = "2026-01-02T07:00:00+00:00"
@@ -90,12 +90,12 @@ class BriefTests(TestCase):
             db.execute("INSERT INTO channel_bodies VALUES ('jike/测试','one',?,1)", ("长帖" * 1500,))
         original = (self.root / "news.sqlite3").read_bytes()
         self.assertIn("未覆盖", self.invoke("init"))
-        self.assertIn("新增 7 条，素材变化 1 条", self.invoke("status"))
+        # The WeChat article waits for wechat-review, which reads it whole.
+        self.assertIn("新增 6 条，素材变化 1 条", self.invoke("status"))
         self.invoke("export")
         task = self.load_task()
         self.assertIn("没有相关专业背景", task["instructions"])
         self.assertNotIn("{{文章内容}}", task["instructions"])
-        # General and WeChat tasks must not share an editing prompt.
         self.assertEqual(len(task["items"]), 7)
         self.assertEqual(len({r["id"] for r in task["items"]}), 7)
         self.assertFalse(any("每日论文" in r["source"] for r in task["items"]))
@@ -107,14 +107,10 @@ class BriefTests(TestCase):
         self.assertIn("未重复处理", self.invoke("run"))
         self.write_result(answer(task))
         self.assertIn("已写入 7 条", self.apply())
-        self.invoke("export")
-        task = self.load_task()
-        self.assertEqual(len(task["items"]), 1)
-        self.assertEqual(task["instructions"], wechat_briefs.PROMPT.read_text().strip())
-        self.write_result(answer(task))
-        self.assertIn("已写入 1 条", self.apply())
+        self.assertIn("未调用模型", self.invoke("export"))
+        self.assertFalse(self.task.exists())
         library = web.Library(self.root)
-        self.assertEqual(library.feed({"briefs": "1"})["total"], 8)
+        self.assertEqual(library.feed({"briefs": "1"})["total"], 7)
         official, = library.feed({"source": "@official"})["items"]
         self.assertEqual(official["brief"]["kind"], "书目信息")
         self.assertIn("未调用模型", self.invoke("run"))
@@ -130,7 +126,7 @@ class BriefTests(TestCase):
         self.cache.write_text(json.dumps(existing))
         self.invoke("init")
         self.insert("linuxdo")
-        self.insert("wechat/test")
+        self.insert("v2ex")
         with patch.object(brief_clients, "codex", side_effect=answer) as call:
             self.assertIn("另有 1 条", self.invoke("run", "--limit", "1"))
             self.assertIn("已写入 1 条", self.invoke("run"))
@@ -230,7 +226,7 @@ class BriefTests(TestCase):
     def test_subscription_runner_only_sends_the_selected_batch(self):
         self.news("Not for export")
         self.invoke("init")
-        self.insert("wechat/test")
+        self.insert("hn")
 
         def fake(cmd, **kwargs):
             if cmd == ["codex", "login", "status"]:
@@ -257,232 +253,7 @@ class BriefTests(TestCase):
             db.execute("INSERT INTO channel_bodies VALUES (?,'one',?,1) "
                        "ON CONFLICT(feed,uid) DO UPDATE SET body=excluded.body", (feed, body))
 
-    def test_wechat_full_export_does_not_include_other_sources_or_repeat_after_edit(self):
-        self.wechat("初始化之前", "wechat/旧闻")
-        self.invoke("init")
-        self.news("Other article")
-        body = "开头" * 2500 + "末尾有资格限制"
-        self.wechat(body)
-        self.assertIn("新增 1 条", self.invoke("status", "--channel", "wechat"))
-        self.invoke("export", "--channel", "wechat")
-        task = self.load_task()
-        self.assertIn("普通读者", task["instructions"])
-        for kind in ("小说和虚构故事", "新闻合集", "活动预告"):
-            self.assertIn(kind, task["instructions"])
-        item, = task["items"]
-        self.assertEqual(item["text"], body)
-        self.assertNotIn("truncated", item)
-        self.assertNotIn("Other article", self.task.read_text())
-        self.write_result(answer(task))
-        self.assertIn("已写入 1 条", self.apply())
-        before = self.cache.read_bytes()
-        self.wechat(body, views=400)
-        for opt in ([], ["--client", "codex"], ["--client", "claude"]):
-            self.assertIn("未调用模型", self.invoke("run", "--channel", "wechat", *opt))
-        self.assertEqual(before, self.cache.read_bytes())
-        self.assertIn("新增 1 条", self.invoke("status"))
-        self.wechat(body + "已修改")
-        self.assertIn("素材变化 1 条", self.invoke("status", "--channel", "wechat"))
-        self.invoke("export", "--channel", "wechat")
-        task2 = self.load_task()
-        self.assertNotEqual(task2["items"][0]["id"], item["id"])
-        self.assertEqual(task2["items"][0]["text"], body + "已修改")
-        self.wechat(body + "又变了")
-        self.write_result(answer(task2))
-        self.assertIn("跳过 1 条", self.apply())
-        self.assertEqual(before, self.cache.read_bytes())
-        self.process.assert_not_called()
-
-    def test_wechat_batches_are_bounded_and_keep_long_article_whole(self):
-        self.invoke("init")
-        for n in range(23):
-            self.wechat("很短的文章", f"wechat/测试{n}")
-        with patch.object(brief_clients, "codex", side_effect=answer) as call:
-            self.invoke("run", "--channel", "wechat", "--limit", "21")
-            self.assertEqual([len(c.args[0]["items"]) for c in call.call_args_list], [20, 1])
-            self.assertEqual(call.call_args.args[1:], ("gpt-6-luna", "low"))
-            self.assertIn("新增 2 条", self.invoke("status"))
-            self.invoke("run", "--channel", "wechat", "--client", "codex",
-                        "--model", "test-model", "--effort", "medium")
-            self.assertEqual(call.call_args.args[1:], ("test-model", "medium"))
-            body = "长" * 60000
-            self.wechat(body + "甲", "wechat/长一")
-            self.wechat(body + "乙", "wechat/长二")
-            call.reset_mock()
-            self.invoke("run", "--channel", "wechat")
-            self.assertEqual({c.args[0]["items"][0]["text"] for c in call.call_args_list},
-                             {body + "甲", body + "乙"})
-            self.assertEqual(call.call_count, 2)
-            self.assertIn("新增 0 条，素材变化 0 条", self.invoke("status"))
-
-    def test_wechat_only_title_then_body(self):
-        self.invoke("init")
-        self.wechat("作者 2026-12-17 16:30 广东\n阅读原文")
-        with patch.object(brief_clients, "codex", side_effect=answer):
-            self.invoke("run", "--channel", "wechat")
-        cached, = reader_zh.read_briefs(self.root).values()
-        self.assertEqual(cached["title_zh"], "原标题")
-        self.assertIn("正文", cached["summary_zh"])
-        self.wechat("作者 2026-12-17 16:30 广东\n已经有了正文。\n阅读原文")
-        self.assertIn("素材变化 1 条", self.invoke("status", "--channel", "wechat"))
-
-    def test_wechat_retries_only_omissions_and_wrong_ids(self):
-        self.invoke("init")
-        for n in range(4):
-            self.wechat("正文", f"wechat/{n}")
-        original = []
-
-        def missing(task, *settings):
-            if original:
-                self.assertEqual(task["items"], original[1:3])
-                return answer(task)
-            original.extend(task["items"])
-            rows = answer(task)["items"]
-            rows[2]["id"] = "wrong"
-            del rows[1]
-            return {"items": rows}
-
-        with patch.object(brief_clients, "claude", side_effect=missing) as call:
-            self.invoke("run", "--channel", "wechat", "--client", "claude")
-            self.assertEqual(call.call_count, 2)
-        self.assertEqual(len(reader_zh.read_briefs(self.root)), 4)
-        self.assertIn("未调用模型", self.invoke("run"))
-
-    def test_wechat_persistent_failure_keeps_good_rows_for_next_run(self):
-        self.invoke("init")
-        self.wechat("第一篇")
-        self.wechat("第二篇", "wechat/第二")
-        def broken(task, *settings):
-            output = answer(task)
-            output["items"][0]["summary_zh"] = ""
-            return output
-        with patch.object(brief_clients, "codex", side_effect=broken) as call:
-            with self.assertRaisesRegex(ValueError, "补跑后"):
-                self.invoke("run", "--channel", "wechat")
-            self.assertEqual([len(c.args[0]["items"]) for c in call.call_args_list], [2, 1])
-        self.assertEqual(len(reader_zh.read_briefs(self.root)), 1)
-        self.assertIn("新增 1 条", self.invoke("status"))
-
-    def test_wechat_claude_structured_subscription_and_no_fallback(self):
-        self.invoke("init")
-        self.wechat("正文")
-        self.news("Other article")
-        auth = dict(loggedIn=True, authMethod="claude.ai", subscriptionType="pro", apiProvider="firstParty")
-
-        def fake(cmd, **kwargs):
-            self.assertNotIn("ANTHROPIC_API_KEY", kwargs["env"])
-            self.assertNotIn("ANTHROPIC_BASE_URL", kwargs["env"])
-            if "auth" in cmd:
-                return CompletedProcess(cmd, 0, json.dumps(auth), "")
-            self.assertEqual(cmd[:6], ["claude", "-p", "--model", "sonnet", "--effort", "high"])
-            for flag in ("--restricted", "--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands"):
-                self.assertIn(flag, cmd)
-            self.assertEqual(cmd[cmd.index("--tools") + 1], "")
-            self.assertEqual(json.loads(cmd[cmd.index("--json-schema") + 1]), brief_clients.schema())
-            self.assertNotIn("Other article", kwargs["input"])
-            value = {"structured_output": answer(json.loads(kwargs["input"]))}
-            return CompletedProcess(cmd, 0, json.dumps(value), "")
-
-        self.process.side_effect = fake
-        with patch.dict(brief_clients.os.environ, ANTHROPIC_API_KEY="unused", ANTHROPIC_BASE_URL="unused"):
-            self.invoke("run", "--channel", "wechat", "--client", "claude")
-            self.wechat("更新")
-            auth["authMethod"] = "apiKey"
-            with self.assertRaisesRegex(ValueError, "订阅"):
-                self.invoke("run", "--channel", "wechat", "--client", "claude")
-        self.assertEqual(self.process.call_count, 3)
-        self.assertEqual(len(reader_zh.read_briefs(self.root)), 1)
-        self.assertIn("新增 1 条，素材变化 1 条", self.invoke("status"))
-
-    def test_local_reader_opt_in_and_explicit_clients(self):
-        self.invoke("init")
-        with (patch("my_ai_news.state.DEFAULT_DIR", self.root),
-              patch.object(brief_clients, "local_reader", return_value=Path("/test/reader")) as lookup,
-              patch.object(brief_clients, "local") as read):
-            self.invoke("run", "--channel", "wechat")
-            lookup.assert_not_called()
-            self.wechat("第一版")
-            read.side_effect = lambda path, task: (answer(task), "示例模型", {"input_tokens": 99, "output_tokens": 11})
-            self.assertIn("共 110 token", self.invoke("run", "--channel", "wechat"))
-            self.assertEqual(read.call_count, 1)
-            self.wechat("第二版")
-            with patch.object(brief_clients, "claude", side_effect=answer):
-                self.invoke("run", "--channel", "wechat", "--client", "claude")
-            lookup.assert_called_once()
-            self.wechat("第三版")
-            read.side_effect = ValueError("调用失败")
-            with self.assertRaisesRegex(ValueError, "调用失败"):
-                self.invoke("run", "--channel", "wechat")
-            self.assertIn("素材变化 1 条", self.invoke("status"))
-        self.process.assert_not_called()
-
-    def test_reordered_wechat_results_are_not_attached_to_the_wrong_story(self):
-        self.invoke("init")
-        self.wechat("甲")
-        self.wechat("乙", "wechat/另一个号")
-
-        def reversed_rows(task, *settings):
-            return {"items": answer(task)["items"][::-1]}
-
-        with patch.object(brief_clients, "codex", side_effect=reversed_rows):
-            with self.assertRaisesRegex(ValueError, "顺序"):
-                self.invoke("run", "--channel", "wechat")
-        self.assertFalse(self.cache.exists())
-        self.assertIn("新增 2 条", self.invoke("status", "--channel", "wechat"))
-
-    def test_wechat_parallel_failure_and_revision_do_not_repeat_successes(self):
-        self.invoke("init")
-        for suffix in ("甲", "乙", "丙"):
-            self.wechat(suffix, "wechat/" + suffix)
-
-        def read(path, task):
-            item, = task["items"]
-            if item["text"] == "乙":
-                raise ValueError("临时失败")
-            if item["text"] == "丙":
-                self.wechat("丙的更正", "wechat/丙")
-            return answer(task), "示例", {}
-
-        with (patch("my_ai_news.state.DEFAULT_DIR", self.root),
-              patch.object(wechat_briefs, "MAX_ARTICLES", 1),
-              patch.object(brief_clients, "local_reader", return_value=Path("/test/reader")),
-              patch.object(brief_clients, "local", side_effect=read)):
-            with self.assertRaisesRegex(ValueError, "临时失败"):
-                self.invoke("run", "--channel", "wechat")
-        self.assertEqual(len(reader_zh.read_briefs(self.root)), 1)
-        self.invoke("export", "--channel", "wechat")
-        self.assertEqual({r["text"] for r in self.load_task()["items"]}, {"乙", "丙的更正"})
-
-    def test_wechat_executable_and_offline_task_contract(self):
-        self.invoke("init")
-        self.wechat("测试文章")
-        script = self.root / ".config" / "my-ai-news" / "briefs" / "wechat"
-        script.parent.mkdir(parents=True)
-        script.write_text("dummy")
-
-        def fake(cmd, **kwargs):
-            self.assertEqual(cmd, [str(script)])
-            self.assertNotIn("OPENAI_API_KEY", kwargs["env"])
-            task = json.loads(kwargs["input"])
-            self.assertEqual(task["instructions"], wechat_briefs.PROMPT.read_text().strip())
-            output = dict(answer(task), model="测试模型",
-                          usage=dict(input_tokens=9, output_tokens=1, estimated_nano_usd=1000))
-            return CompletedProcess(cmd, 0, json.dumps(output), "")
-
-        with patch("my_ai_news.state.DEFAULT_DIR", self.root), patch.object(Path, "home", return_value=self.root):
-            script.chmod(0o777)
-            with self.assertRaisesRegex(ValueError, "可执行"):
-                self.invoke("run", "--channel", "wechat")
-            self.process.assert_not_called()
-            script.chmod(0o700)
-            self.process.side_effect = fake
-            result = self.invoke("run", "--channel", "wechat")
-            self.assertIn("共 10 token", result)
-            self.assertIn("$0.000001", result)
-            self.invoke("run", "--channel", "wechat")
-            self.process.assert_called_once()
-
-    def test_other_sources_still_use_the_general_model_and_truncation(self):
+    def test_wechat_is_left_to_wechat_review_and_others_keep_the_general_model_and_truncation(self):
         self.invoke("init")
         self.news("甲" * 3500)
         self.wechat("乙" * 3500)
@@ -490,12 +261,14 @@ class BriefTests(TestCase):
             self.invoke("run")
             task, model, effort = call.call_args.args
             self.assertEqual((model, effort), ("gpt-6.3-astra", "medium"))
+            self.assertEqual(len(task["items"]), 1)
             self.assertTrue(task["items"][0]["truncated"])
             self.assertEqual(task["items"][0]["text"], "甲" * 2000)
-            self.invoke("run")
-            task, model, effort = call.call_args.args
-            self.assertEqual((model, effort), ("gpt-6-luna", "low"))
-            self.assertEqual(task["items"][0]["text"], "乙" * 3500)
-            self.assertNotIn("truncated", task["items"][0])
-        with self.assertRaisesRegex(ValueError, "--channel"):
-            self.invoke("run", "--client", "claude")
+            self.assertIn("未调用模型", self.invoke("run"))
+            self.assertEqual(call.call_count, 1)
+        self.assertIn("新增 0 条，素材变化 0 条", self.invoke("status"))
+        self.assertEqual(len(reader_zh.read_briefs(self.root)), 1)
+        for action in ("status", "run", "export"):
+            with self.assertRaisesRegex(ValueError, "wechat-review"):
+                self.invoke(action, "--channel", "wechat")
+        self.process.assert_not_called()

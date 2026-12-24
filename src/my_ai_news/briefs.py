@@ -1,15 +1,15 @@
 """Manual Chinese reading briefs, independent of collection and screening."""
 
+import argparse
 from collections import Counter
 import fcntl
-from functools import partial
 import json
 import os
 from pathlib import Path
 import re
 from tempfile import NamedTemporaryFile
 
-from . import agent_files, brief_clients, reader_zh, wechat_briefs
+from . import agent_files, brief_clients, reader_zh
 
 BASELINE = "reader-briefs-baseline.json"
 TASK = "reader-briefs-task.json"
@@ -24,7 +24,7 @@ def add_commands(commands):
     for name, help_text in (
         ("init", "只记录当前素材校验值，不补跑历史条目"),
         ("status", "只读查看新增、变化和待导入数"),
-        ("run", "仅在有增量时生成标题和概括，公众号可以选择客户端"),
+        ("run", "仅在有增量时生成一批标题和概括"),
         ("export", "导出一批给其他客户端手动处理，不调用模型"),
         ("import", "校验手动导出的结果并更新阅读页"),
         ("cancel", "取消未完成的手动导出，条目仍待处理"),
@@ -32,14 +32,10 @@ def add_commands(commands):
         action = actions.add_parser(name, help=help_text)
         action.add_argument("--data-dir", type=Path, help="与阅读页使用同一数据目录")
         if name in ("status", "run", "export"):
-            action.add_argument("--channel", choices=["wechat"], help="只处理微信公众号")
+            # Kept only to point an old habit at the command that replaced it.
+            action.add_argument("--channel", choices=["wechat"], help=argparse.SUPPRESS)
         if name in ("run", "export"):
-            action.add_argument("--limit", type=int, help="限制本次篇数。公众号专用 run 默认分批处理全部增量")
-        if name == "run":
-            action.add_argument("--client", choices=["codex", "claude"], help="为 --channel wechat 选择订阅客户端")
-            action.add_argument("--model", help="覆盖指定客户端的公众号模型")
-            action.add_argument("--effort", choices=["low", "medium", "high", "xhigh", "max"],
-                                help="覆盖指定客户端的推理强度")
+            action.add_argument("--limit", type=int, help="限制本批条数，最多 50")
         if name == "import":
             action.add_argument("file", type=Path, help="模型返回的 JSON 文件")
             action.add_argument("--model", required=True, help="实际使用的模型和推理强度")
@@ -82,22 +78,22 @@ def _baseline(directory):
     return data["materials"], data["stale"]
 
 
-def _pending(directory, channel=None):
+def _pending(directory):
     # The baseline never advances. Only a successfully saved brief supersedes it.
     baseline, stale = _baseline(directory)
     cache = reader_zh.read_briefs(directory)
     changes = {}
     counts = Counter()
     for key, (digest, detail) in _snapshot(directory).items():
-        if detail["channel"] == "papers" or "screening" in detail:
-            continue  # Papers and screened official articles get their Chinese title and summary there.
-        if channel and detail["channel"] != channel:
+        if detail["channel"] in ("papers", "wechat") or "screening" in detail:
+            # Papers and screened official articles get their Chinese title and summary there.
+            # A WeChat article is titled from its whole text by wechat-review.
             continue
         if detail["channel"] == "github" and (detail["note"] or "category" in detail):
             # Never send a flagged project or a GitHub reading already in SQLite to briefs again.
             continue
-        if detail["channel"] != "wechat" and "brief" in detail:
-            continue  # The first pass wrote this title. WeChat titles come from the full article instead.
+        if "brief" in detail:
+            continue  # The first pass wrote this title.
         cached = cache.get(key, {}).get("digest")
         # Even an already stale brief at initialization must not trigger a backfill.
         if cached == digest or (baseline.get(key) == digest and (not cached or cached == stale.get(key))):
@@ -110,8 +106,6 @@ def _pending(directory, channel=None):
 
 def _material(token, detail):
     from .judge import LIMIT
-    if detail["channel"] == "wechat":
-        return wechat_briefs.material(token, detail)
     kind = KINDS.get(detail["feed"], detail["level"])
     body = detail["body"]
     title = detail["title"]
@@ -174,8 +168,6 @@ def _write(directory, task, output, model):
             raise ValueError("导出素材与阅读页不一致，请核对任务文件")
         result = dict(digest=digest, model=model, title_zh=row["title_zh"].strip(),
                       summary_zh=row["summary_zh"].strip())
-        if material["material"] == wechat_briefs.TITLE_ONLY:
-            result.update(title_zh=detail["title"], summary_zh="订阅没有提供可读正文，仅保留原标题。")
         if kind := KINDS.get(detail["feed"]):
             result["kind"] = kind
         cache[detail["id"]] = result
@@ -207,14 +199,11 @@ def execute(args):
     from .state import DEFAULT_DIR
     directory = args.data_dir or DEFAULT_DIR
     task_path = directory / TASK
-    channel = getattr(args, "channel", None)
+    if getattr(args, "channel", None):
+        raise ValueError("公众号改用 ./news wechat-review，读完全文一次写完判断、标题和概括")
     if args.action == "status":
-        _, counts, _ = _pending(directory, channel)
-        note = ""
-        if task_path.exists():
-            task = _outstanding(task_path)
-            if not channel or task["instructions"] == wechat_briefs.PROMPT.read_text(encoding="utf-8").strip():
-                note = f"。手动导出待回填 {len(task['items'])} 条"
+        _, counts, _ = _pending(directory)
+        note = f"。手动导出待回填 {len(_outstanding(task_path)['items'])} 条" if task_path.exists() else ""
         return _status(counts) + note
     if not (directory / "news.sqlite3").is_file():
         raise ValueError("没有采集库，请核对数据目录")
@@ -243,35 +232,14 @@ def execute(args):
             result = _apply(directory, task, output, args.model)
             task_path.unlink()
             return result
-        if args.action == "run":
-            if args.client and not channel:
-                raise ValueError("--client 仅用于 --channel wechat")
-            if (args.model or args.effort) and not args.client:
-                raise ValueError("覆盖模型或推理强度时请指定 --client")
-            if args.model is not None and not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,79}", args.model):
-                raise ValueError("模型名称无效")
-        if args.limit is not None and (args.limit < 1 or (not channel and args.limit > MAX_BATCH)):
-            raise ValueError("公众号篇数应为正整数，通用模式每批为 1 到 50 条")
+        if args.limit is not None and not 1 <= args.limit <= MAX_BATCH:
+            raise ValueError("每批为 1 到 50 条")
         if task_path.exists():
             return f"已导出过一批，未重复处理。请先用 briefs import 导入或 briefs cancel 取消。文件在 {task_path}"
-        changes, counts, _ = _pending(directory, channel)
+        changes, counts, _ = _pending(directory)
         if not changes:
             return "没有新增或素材变化，未调用模型"
-
-        # Keep the general command to one batch. Never send a WeChat article through
-        # the generic 2,000-character prompt, even if both kinds are pending.
-        others = {k: row for k, row in changes.items() if row[1]["channel"] != "wechat"}
-        if others:
-            task = _task(others, args.limit or MAX_BATCH)
-        else:
-            tasks = wechat_briefs.batches(changes, args.limit)
-            if args.action == "run":
-                if not channel:
-                    tasks = iter([next(tasks)])
-                result = wechat_briefs.run(args, tasks, directory.resolve() == DEFAULT_DIR.resolve(),
-                                           partial(_write, directory), _rows)
-                return _status(counts) + "。" + result
-            task = next(tasks)
+        task = _task(changes, args.limit or MAX_BATCH)
         count = len(task["items"])
         message = f"{_status(counts)}。本批 {count} 条，另有 {len(changes)-count} 条待处理。"
         if args.action == "export":

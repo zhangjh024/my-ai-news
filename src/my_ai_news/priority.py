@@ -7,6 +7,7 @@ from statistics import median
 import unicodedata
 
 from .events import Event, _launch, _utc_day
+from .x_timeline import OUTSIDE
 
 LEVELS = {"priority": "优先", "keep": "保留", "review": "待核对", "skip": "略过"}
 _AI_BENCHMARK = re.compile(r"\b(?:SWE[- ]?bench|Terminal[- ]Bench|HumanEval)\b", re.I)
@@ -145,6 +146,12 @@ def classify(event: Event, *, edition=None) -> Choice:
         if re.search(r"\b(appeal|suspension|suspended|billing|account|auth loop)\b", title, re.I):
             return choice("skip", "开发者论坛的个人账号、账单或登录求助")
         return choice("review", "开发者论坛讨论，未核实具体影响或发布")
+    if channel == "x":
+        # Someone or a search picked this author, and a title here is only the opening of a post.
+        whose = "名单外账号的帖子，Grok 搜到" if ref.feed == OUTSIDE else "清单账号的帖子"
+        if ai and not _UNCERTAIN.search(title) and (_CHANGE.search(title) or _RESEARCH.search(title)):
+            return choice("keep", whose + "，开头提到 AI 发布、技术或研究，未独立核实")
+        return choice("review", whose + "，单凭开头看不出具体事件，待判断")
     if channel == "producthunt":
         if not (ai or "Artificial Intelligence" in item.metrics.get("tags", ())):
             return choice("skip", "Product Hunt 当日榜上的产品，分类和简介没有 AI 线索")

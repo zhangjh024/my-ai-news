@@ -23,6 +23,11 @@ _LOG_NAME = re.compile(r"(?<![a-z])(?:change[\s_-]*logs?|release[\s_-]+notes?)(?
                        r"|更新日志|变更日志|版本说明|发布说明", re.I)
 
 
+def titled(feed: str) -> bool:
+    """Whether a title can label an entry as a change log. A paper only mentions one, and a post on X has no title."""
+    return feed != "papers" and not feed.startswith("x/")
+
+
 def is_changelog(title: str, url: str, tags=()) -> bool:
     """Explicit labels and log routes only. A version number is not a log."""
     if _LOG_NAME.search(title) or any(_LOG_NAME.fullmatch(tag.strip()) for tag in tags):

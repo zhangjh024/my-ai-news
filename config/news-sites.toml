@@ -21,7 +21,7 @@ name = "Bloomberg"
 hosts = ["www.bloomberg.com"]
 text = "none"
 access = "程序被挡"
-note = "AI 栏目页和文章页都返回 403，程序只靠 Techmeme 的标题和摘录。2026-12-19 起日常改用本机 Mac 的 Chrome 读 AI 栏目页，不在这个程序里，见 docs/sources/news/how-to-collect-news.md"
+note = "AI 栏目页和文章页曾返回 403，程序只读 Techmeme 的标题和摘录。另用 ./news news-chrome 补采列表，复核重点和待核对项，见 docs/sources/news/chrome.md"
 
 [[site]]
 id = "reuters"
@@ -29,7 +29,7 @@ name = "Reuters"
 hosts = ["www.reuters.com"]
 text = "none"
 access = "程序被挡"
-note = "AI 栏目页返回 401，程序只靠 Techmeme 的标题和摘录。2026-12-19 起日常另用本机 Mac 的 Chrome 读 AI 栏目页的列表，文章页在 Chrome 里显示访问暂时受限，不开，不在这个程序里，见 docs/sources/news/how-to-collect-news.md"
+note = "AI 栏目页曾返回 401，程序只读 Techmeme 的标题和摘录。另用 ./news news-chrome 补采列表，复核重点和待核对项，见 docs/sources/news/chrome.md"
 
 [[site]]
 id = "wsj"
@@ -40,7 +40,7 @@ listing_kind = "feed"
 ai_listing = false
 text = "none"
 access = "硬付费墙"
-note = "robots.txt 对不具名的程序写的是 Disallow: /，文章页也返回 401。订阅只有一句摘要。2026-12-19 起日常另用本机 Mac 的 Chrome 读全文，不在这个程序里，见 docs/sources/news/how-to-collect-news.md"
+note = "程序按网站访问规则只读订阅的标题与摘要。另用 ./news news-chrome 补采列表，复核重点和待核对项，见 docs/sources/news/chrome.md"
 
 [[site]]
 id = "ft"
@@ -50,7 +50,7 @@ listing = "https://www.ft.com/artificial-intelligence?format=rss"
 listing_kind = "feed"
 text = "none"
 access = "程序被挡"
-note = "文章页返回 403。订阅只有一句导语。2026-12-19 起日常另用本机 Mac 的 Chrome 读全文，不在这个程序里，见 docs/sources/news/how-to-collect-news.md"
+note = "文章页曾返回 403，程序读订阅的标题和导语。另用 ./news news-chrome 补采列表，复核重点和待核对项，见 docs/sources/news/chrome.md"
 
 [[site]]
 id = "nyt"
@@ -61,7 +61,7 @@ listing_kind = "feed"
 ai_listing = false
 text = "none"
 access = "程序被挡"
-note = "文章页返回 403。订阅有一两句摘要。2026-12-19 起日常另用本机 Mac 的 Chrome 读 AI 栏目页的列表，文章页在 Chrome 里被当成机器人，不开，不在这个程序里，见 docs/sources/news/how-to-collect-news.md"
+note = "文章页曾返回 403，程序读订阅的标题和摘要。另用 ./news news-chrome 补采列表，复核重点和待核对项，见 docs/sources/news/chrome.md"
 
 [[site]]
 id = "cnbc"
@@ -162,7 +162,7 @@ listing_kind = "feed"
 ai_listing = false
 text = "none"
 access = "程序被挡"
-note = "文章页请求超时。程序只读科技订阅的标题和导语。另用本机 Chrome 补栏目、核对日期页和抽读少量正文，见 docs/sources/news/how-to-collect-news.md#the-washington-post-采集流程"
+note = "文章页曾超时，程序读科技订阅的标题和导语。另用 ./news news-chrome 补采列表，复核重点和待核对项，见 docs/sources/news/chrome.md"
 
 [[site]]
 id = "techmeme"

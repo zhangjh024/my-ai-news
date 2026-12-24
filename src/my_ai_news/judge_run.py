@@ -7,7 +7,7 @@ import json
 import re
 import sys
 
-from . import brief_clients, judge, state
+from . import brief_clients, judge, news_review, state
 from .brief_clients import InvalidOutput
 from .http import CollectionError
 from .paper_prompts import TEXT, _array, _object
@@ -67,14 +67,24 @@ def _check(record, row):
     return judge._check(row, {record["id"]: record})
 
 
-def _run(db, pending, version, client, later):
+def _run(db, pending, version, client, read, *, news=False):
     items = {m.id: m for m in pending}
-    records = [m.record() for m in pending]
+    records = [news_review.record(m) if news else m.record() for m in pending]
+    if news:
+        db.executescript(news_review.TABLES)
+    name = "新闻 V2" if news else "通用筛选"
+    models = news_review.MODELS if news else MODELS
+    model_name = "本机 API" if client == "local" else " ".join(models[client])
+    print(f"{name} 使用 {model_name} 判断 {len(records)} 条，分 {-(-len(records) // BATCH)} 批。"
+          "中途停下也会保留已判断的。", file=sys.stderr, flush=True)
     tasks = (dict(items=records[n:n + BATCH]) for n in range(0, len(records), BATCH))
     labels, problems, done = Counter(), {}, 0
 
+    def checked_row(record, row):
+        return news_review.check(items[record["id"]], record, row) if news else _check(record, row)
+
     def check(task, result):
-        _check(task["items"][0], result["items"][0])
+        checked_row(task["items"][0], result["items"][0])
 
     def write(task, result, model):
         nonlocal done
@@ -82,9 +92,15 @@ def _run(db, pending, version, client, later):
         # The digest of what was read is stored too, so an item collected again meanwhile only becomes stale.
         with db:
             for record, row in zip(task["items"], result["items"], strict=True):
-                checked = _check(record, row)
-                judge._store(db, judge._snapshot(items[record["id"]]), version, "model", model, stamp, None, checked)
-                labels[checked["label"]] += 1
+                checked = checked_row(record, row)
+                item = items[record["id"]]
+                if news:
+                    news_review.store(db, item, checked, model, stamp)
+                    labels[checked["decision"]] += 1
+                    labels["需补读"] += checked["need_more"]
+                else:
+                    judge._store(db, judge._snapshot(item), version, "model", model, stamp, None, checked)
+                    labels[checked["label"]] += 1
                 problems.pop(record["id"], None)
         done += len(task["items"])
         print(f"已判断 {done}/{len(records)}", file=sys.stderr, flush=True)
@@ -92,40 +108,52 @@ def _run(db, pending, version, client, later):
 
     def note(task, issues, model, attempt):
         problems.update((item["id"], issues[item["id"]]) for item in task["items"] if item["id"] in issues)
+        if news:
+            stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            with db:
+                db.executemany("INSERT INTO news_validation_errors VALUES (?, ?, ?, ?, ?, ?, ?)",
+                               [(stamp, key, items[key].digest, judge.NEWS_STANDARD, model, attempt, str(error))
+                                for key, error in issues.items()])
 
     failed = None
     try:
-        summary = brief_clients.run_batches(tasks, _reader(client), WORKERS, write, check, "通用筛选",
+        summary = brief_clients.run_batches(tasks, read, WORKERS, write, check, name,
                                             defer_invalid=True, on_invalid=note)
     except brief_clients.InvalidItems as exc:
         failed = summary = str(exc)
-    lines = [summary, "本次判断：" + ("，".join(f"{name} {labels[k]}" for k, name in judge.LABELS.items() if labels[k])
-                                or "无")]
-    if later:
-        lines.append(f"还有 {later} 条没判断，去掉 --limit 可以接着跑完。")
+    names = {k: k for k in (*news_review.DECISIONS, "需补读")} if news else judge.LABELS
+    lines = [summary, "本次判断：" + ("，".join(f"{name} {labels[k]}" for k, name in names.items() if labels[k]) or "无")]
     lines += [f"  没通过校验：{items[key].title}（{key}） {issue}" for key, issue in problems.items()]
     if failed:
-        raise ValueError("\n".join(lines))
+        # Every batch was tried. Only rows that failed their checks are left, which is no reason to stop what follows.
+        raise brief_clients.InvalidItems("\n".join(lines))
     return "\n".join(lines)
 
 
-def execute(directory, *, since=None, channels=None, client=None, limit=None):
+def execute(directory, *, since=None, channels=None, client=None, limit=None, news_sites=None, late_since=None):
+    """late_since also takes what only came in since that moment, however old its own day is."""
     if limit is not None and limit < 1:
         raise ValueError("--limit 必须为正整数")
-    if own := [f"./news {judge.DEDICATED[c]}" for c in dict.fromkeys(channels or ()) if c in judge.DEDICATED]:
-        raise ValueError("官网、GitHub 和论文有单独的初筛命令，请用 " + "、".join(own))
+    if own := dict.fromkeys(f"./news {judge.DEDICATED[c]}" for c in channels or () if c in judge.DEDICATED):
+        raise ValueError("官网、GitHub、论文、公众号和社区有单独的命令，请用 " + "、".join(own))
     client = client or DEFAULT
+    if client == "local" and set(channels or ()) != {"news"}:
+        raise ValueError("judge run 使用 --client local 时请单独指定 --channel news")
     version = judge.standard()
     start, end = judge._window(datetime.now(timezone.utc), since)
     with state.read_database(directory) as raw:
-        rows = [m for m in judge.materials(raw, [], start, end, channels) if m.channel not in judge.DEDICATED]
+        also = judge.late(raw, late_since, start) if late_since else ()
+        if news_sites is not None:
+            rows = news_review.articles(raw, start, end, news_sites, also=also)
+        else:
+            rows = list(judge.materials(raw, [], start, end, channels, skip=judge.DEDICATED, also=also, ready=True))
     with (directory / ".judge.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise ValueError("已有通用筛选任务在运行") from exc
         with judge.screened(directory) as db:
-            pending, ruled, settled = judge.waiting(rows, judge._known(db), version)
+            pending, ruled, settled = judge.waiting(rows, judge._known(db), version, news_v2=True)
             stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
             with db:
                 for item, rule in ruled:
@@ -134,10 +162,29 @@ def execute(directory, *, since=None, channels=None, client=None, limit=None):
             pending.sort(key=lambda m: m.id)
             pending.sort(key=lambda m: m.day, reverse=True)
             total, pending = len(pending), [m.initial or m for m in pending[:limit]]
-            head = (f"标准版本 {version}，范围 {start} 至 {end} UTC。"
+            scope = "新闻 V2" if channels == ["news"] else f"标准版本 {version}，新闻单独用 V2"
+            head = (f"{scope}，范围 {start} 至 {end} UTC。"
                     f"已有判断 {settled} 条，规则预筛 {len(ruled)} 条，待判断 {total} 条。")
             if not pending:
                 return head + "未调用模型。"
-            print(f"{head}\n本次用 {' '.join(MODELS[client])} 判断 {len(pending)} 条，"
-                  f"分 {-(-len(pending) // BATCH)} 批。中途停下也会保留已判断的。", file=sys.stderr, flush=True)
-            return _run(db, pending, version, client, total - len(pending))
+            print(head, file=sys.stderr, flush=True)
+            # One global limit and lock, but never mix two rubrics in the same prompt.
+            # Resolve both prompts and clients before spending any quota.
+            jobs = []
+            for news in (True, False):
+                batch = [m for m in pending if (m.channel == "news") == news]
+                if batch:
+                    jobs.append((batch, news_review.reader(client) if news else _reader(client), news))
+            reports, left = [], False
+            for batch, read, news in jobs:
+                try:
+                    reports.append(_run(db, batch, version, client, read, news=news))
+                except brief_clients.InvalidItems as exc:
+                    # A news report that keeps failing its check must not keep the other channels from being read.
+                    reports.append(str(exc))
+                    left = True
+            if total > len(pending):
+                reports.append(f"还有 {total - len(pending)} 条没判断，去掉 --limit 可以接着跑完。")
+            if left:
+                raise ValueError("\n".join(reports))
+            return "\n".join(reports)

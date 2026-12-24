@@ -8,7 +8,7 @@ import re
 import unicodedata
 from urllib.parse import urlsplit
 
-from .catalog import is_changelog
+from .catalog import is_changelog, titled
 from .discussions import _repository
 from .gather import Signal
 from .items import canonical
@@ -138,8 +138,10 @@ def observations(db, sources, snapshots=None):
         item = Signal(**json.loads(row["item"]))
         feed = row["feed"]
         # Dropped on 2026-12-14; rows saved by older runs stay out of results.
-        if feed == "weekly" or (feed != "papers" and is_changelog(item.title, item.url)):
+        if feed == "weekly" or (titled(feed) and is_changelog(item.title, item.url)):
             continue
+        if item.metrics.get("replaced_by"):
+            continue  # Its author edited the post. The newer version is an entry of its own.
         if feed == "skills" and (match := matched.get((item.uid, item.metrics["origin"].casefold()))):
             item.metrics["same_day_rank"] = dict(repo_id=match[0], day=match[1])
         if feed.startswith("github/"):
@@ -152,6 +154,8 @@ def observations(db, sources, snapshots=None):
                 item.metrics["repo_check"] = {k: proof[k] for k in ("repo_id", "href", "observed")}
         label = labels.get(feed, feed.replace("wechat/", "公众号 · ").replace("jike/", "即刻 · ")
                            .replace("reddit/", "Reddit · r/"))
+        if feed.startswith("x/"):
+            label = "X · @" + (item.metrics.get("handle") or feed.removeprefix("x/"))
         prior = ""
         if snapshots:
             # A name can be reused. Only stable project or paper IDs count.
@@ -188,7 +192,13 @@ def _introduced_project(ref, checked):
     return None
 
 
-def _identity(ref, repo_ids, ranked, checked):
+def _sole_page(ref):
+    """The one page a post points to. With several pages, or only a homepage, it names no single event."""
+    pages = {canonical(url).partition("#")[0] for url in ref.item.metrics.get("links", ())}
+    return pages.pop() if len(pages) == 1 else ""
+
+
+def _identity(ref, repo_ids, ranked, checked, published=frozenset()):
     item = ref.item
     if ref.feed in ("terminal-bench", "arena"):
         return ("benchmark", item.uid)
@@ -205,11 +215,23 @@ def _identity(ref, repo_ids, ranked, checked):
             return ("repo-id", str(next(iter(ids))))
     if ref.channel == "wechat":
         return ("wechat", item.uid)
+    if ref.feed == "producthunt":
+        # A product page lists every launch of its maker. Only the listing of a day names one of them.
+        return ("entry", ref.feed, item.uid)
     if ref.feed in ("v2ex", "forum/google") and (name := _introduced_project(ref, checked)):
         ids = repo_ids[name]
         if len(ids) == 1:
             return ("repo-id", str(next(iter(ids))))
     link = canonical(ref.original or item.url)
+    if ref.channel == "x" and (page := _sole_page(ref)):
+        # Only join what the library already holds. A link alone does not start a group.
+        target, pid = _repository(page), paper_id(page)
+        ids = repo_ids.get(target[0], set()) if target and target[1] == "项目" else set()
+        if len(ids) == 1:
+            return ("repo-id", str(next(iter(ids))))
+        key = ("paper", pid) if pid else ("url", page)
+        if key in published:
+            return key
     if pid := paper_id(link):
         return ("paper", pid)
     target = _repository(link)
@@ -232,7 +254,8 @@ def _order(ref):
     # headline, link and metric on the underlying observations.
     order = {"official": 0, "hf-blog": 1, "papers": 2, "github": 3, "wechat": 4, "news": 4}
     derivative = ref.feed == "models" and ref.item.metrics["group"] != ref.item.uid
-    return (bool(ref.item.metrics.get("review")), order.get(ref.channel, 5),
+    # A post on X only points to the page it is grouped with, so it never speaks for the others.
+    return (ref.channel == "x", bool(ref.item.metrics.get("review")), order.get(ref.channel, 5),
             ref.feed == "official/openai-community", derivative,
             ref.channel == "github" and ref.item.metrics.get("homepage") is not True,
             bool(ref.original and canonical(ref.original) != canonical(ref.item.url)),
@@ -256,7 +279,12 @@ def group(records, repo_ids=None):
                 ranked.add((name, ref.day))
     groups = defaultdict(list)
     for ref in records:
-        groups[_identity(ref, ids, ranked, checked)].append(ref)
+        if ref.channel != "x":
+            groups[_identity(ref, ids, ranked, checked)].append(ref)
+    published = frozenset(groups)
+    for ref in records:
+        if ref.channel == "x":
+            groups[_identity(ref, ids, ranked, checked, published)].append(ref)
     _join_paper_projects(groups, ids)
     return [Event(key, sorted(items, key=_order)) for key, items in groups.items()]
 
@@ -276,7 +304,8 @@ def _join_paper_projects(groups, ids):
         if not proof or ids[name] != {proof["repo_id"]}:
             continue
         repo_key = ("repo-id", str(proof["repo_id"]))
-        project = groups.get(repo_key, [])
+        # A post that links to the repository follows it, whatever its own date.
+        project = [r for r in groups.get(repo_key, []) if r.channel != "x"]
         slug = name.split("/")[-1]
         if not re.match(re.escape(slug) + r"\s*[:：]", paper.item.title, re.I):
             continue

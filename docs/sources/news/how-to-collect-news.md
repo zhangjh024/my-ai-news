@@ -1,7 +1,7 @@
 # 怎么收集新闻
 
 > 什么时候用：每次收集 [news.md](news.md) 里的网站时。
-> [清单](news.md)里的采集流程链接通向各站的日常步骤。栏目方案、程序当前入口和 Chrome 抽读能力分开记录。采集频率、Chrome 任务安排和跨站合并规则仍待定。
+> [清单](news.md)里的采集流程链接通向各站的日常步骤。栏目方案、程序当前入口和 Chrome 抽读能力分开记录。已确定的[日常采集安排](../../decisions/general.md#2026-12-23-统一日常运行流程)和[跨站事件合并规则](../../decisions/general.md#2026-12-23-跨平台事件合并先通读标题再看卡片定案)见跨平台决定记录。
 > 原因和当时的数据见 [决定记录](../../decisions/news.md)。
 
 ## 新闻收录范围
@@ -16,7 +16,7 @@
 6. AI 热潮带来的全球资金流向变化，包括投资者转向 AI 以外的市场。
 7. AI 对其他行业的影响，包括成本、价格、需求、就业和经营变化。
 
-筛标题时也按这个范围收。标题已经说清变化就保留，即使主角是基金、车企或电力公司。有关联但材料不足的先记为待核实。与 AI 无关的普通行情仍跳过。收录后再按[统一处理](../../processing.md#各渠道要注意的)判断信息量和优先级。
+采集时按这个范围保留原始记录。标题已经说清变化就保留，即使主角是基金、车企或电力公司。有关联但材料不足的先记为待核实。与 AI 无关的普通行情仍跳过。入库后用[新闻 V2 初筛](review.md)判断是否推荐。例行招聘、普通融资和自动驾驶本身通常略过，仍可查原始记录。
 
 ## 怎么打开页面
 
@@ -48,18 +48,18 @@
 
 **什么时候用**
 
-日常只用本机 Mac 上用户的 Chrome 补采下面 6 家媒体。其余 9 个信源不用用户的 Chrome。
+日常用获准的本机 Chrome 补采下面 6 家媒体。先执行 `./news news-chrome plan`，按[共享流程](chrome.md)预览、去重入库、记录断点和复核。其余 9 个信源不用用户的 Chrome。
 
 | 网站 | 在 Chrome 里打开的栏目页 | 读什么 |
 |---|---|---|
 | Bloomberg | [AI](https://www.bloomberg.com/ai)、[Technology](https://www.bloomberg.com/technology)、[Markets](https://www.bloomberg.com/markets) | AI 和 Technology 收全列表，Markets 先收标题再筛选，最后用 Google News 查漏。见[采集流程](#bloomberg-采集流程) |
 | The Wall Street Journal | [AI](https://www.wsj.com/tech/ai)、[Tech](https://www.wsj.com/tech?page=1)、[Business](https://www.wsj.com/business?page=1)、[Markets & Finance](https://www.wsj.com/finance?page=1)、[Politics](https://www.wsj.com/politics?page=1) | AI 和 Tech 收全列表，其余三个栏目先收标题再筛选。用 [News Archive](https://www.wsj.com/news/archive/years) 扫全站，最后用 Google News 查漏。见[采集流程](#wsj-采集流程) |
 | Financial Times | [AI](https://www.ft.com/artificial-intelligence)、[Technology](https://www.ft.com/technology)、[Companies](https://www.ft.com/companies)、[Markets](https://www.ft.com/markets)、[US politics & policy](https://www.ft.com/us-politics-policy) | AI 和 Technology 收全列表，其余三个栏目先收标题和导语再筛选。用 [News Feed](https://www.ft.com/news-feed) 扫全站，最后用 Google News 查漏。见[采集流程](#ft-采集流程) |
-| The Washington Post | [Artificial Intelligence](https://www.washingtonpost.com/technology/innovations/)、[Technology](https://www.washingtonpost.com/business/technology/)、[Business](https://www.washingtonpost.com/business/)、[Politics](https://www.washingtonpost.com/politics/)、[Site Map](https://www.washingtonpost.com/sitemap/) | AI 和 Technology 收全列表，补商业、政治、国际、美国新闻和评论。按日核对，抽读少量文章，最后查 Google News。见[采集流程](#the-washington-post-采集流程) |
+| The Washington Post | [Artificial Intelligence](https://www.washingtonpost.com/technology/innovations/)、[Technology](https://www.washingtonpost.com/business/technology/)、[Business](https://www.washingtonpost.com/business/)、[Politics](https://www.washingtonpost.com/politics/)、[Site Map](https://www.washingtonpost.com/sitemap/) | AI 和 Technology 收全列表，补商业、政治、国际、美国新闻和评论。按日核对，复核重点和待核对项，最后查 Google News。见[采集流程](#the-washington-post-采集流程) |
 | Reuters | [AI](https://www.reuters.com/technology/artificial-intelligence/)、[Technology](https://www.reuters.com/technology/)、[Legal](https://www.reuters.com/legal/)、[Business](https://www.reuters.com/business/) | AI 和 Technology 收全列表，Legal 和 Business 先收标题再筛选，最后用 Google News 查漏。见[采集流程](#reuters-采集流程) |
-| The New York Times | [AI](https://www.nytimes.com/spotlight/artificial-intelligence)、[Technology](https://www.nytimes.com/section/technology)、[Business](https://www.nytimes.com/section/business)、[Politics](https://www.nytimes.com/section/politics)、[New York](https://www.nytimes.com/section/nyregion) | AI 和 Technology 收全列表，其余三个栏目先收标题、导语和主题标签再筛选。用 [Site Map](https://www.nytimes.com/sitemap/) 扫全站，最后用 Google News 查漏。暂不开文章页。见[采集流程](#nyt-采集流程) |
+| The New York Times | [AI](https://www.nytimes.com/spotlight/artificial-intelligence)、[Technology](https://www.nytimes.com/section/technology)、[Business](https://www.nytimes.com/section/business)、[Politics](https://www.nytimes.com/section/politics)、[New York](https://www.nytimes.com/section/nyregion) | AI 和 Technology 收全列表，其余三个栏目先收标题、导语和主题标签再筛选。用 [Site Map](https://www.nytimes.com/sitemap/) 扫全站，最后用 Google News 查漏。见[采集流程](#nyt-采集流程) |
 
-- "少量"是指每天只读值得读的几篇，不把列表上的都读一遍。读几篇、怎么挑还没定。
+- 先用标题和可见导语初筛。重点关注和待核对的报道再打开原文，普通收录保留直达链接，不按数量分配名额。
 - 这 6 家原来由程序读的订阅和 Techmeme 首页照旧读。
 
 **前提**
@@ -105,20 +105,20 @@
 | Fortune | 全文 | 程序读 AI 栏目和日期路径的文章页。按 [Fortune 采集流程](#fortune-采集流程) 补无日期链接、商业报道、评论和简报，按日核对档案 | 全文 |
 | Axios | 全文 | 程序读精选订阅。按 [Axios 采集流程](#axios-采集流程)补采栏目、Pro Deals 和 Local，用 National、All 和 Google News 查漏 | 全文，订阅里自带；文章页被挡 |
 | MIT Technology Review | 全文 | 程序读 AI 订阅首页。按 [MIT Technology Review 采集流程](#mit-technology-review-采集流程) 核对网页、分主题和全站分页，拆开 The Download 的短讯 | 全文，订阅里自带 |
-| The Wall Street Journal | 全文；12-14 有一次只显示开头两段 | 程序读科技订阅和 Techmeme 首页。本机 Chrome 按 [WSJ 采集流程](#wsj-采集流程)补采列表，选少量文章核实正文 | 标题和导语；robots.txt 不让程序读文章页 |
-| Financial Times | 全文，栏目页和文章页都先过二十多秒的自动检查 | 程序读 AI 订阅和 Techmeme 首页。本机 Chrome 按 [FT 采集流程](#ft-采集流程)补采列表，选少量文章核实正文 | 标题和导语；文章页被挡 |
-| The Washington Post | 全文 | 程序读科技订阅。用本机 Chrome 按 [The Washington Post 采集流程](#the-washington-post-采集流程) 补栏目、按日查档、抽读少量正文，再用 Google News 查漏 | 标题和导语；文章页请求超时 |
-| Reuters | 栏目列表可读。文章页曾显示“访问暂时受限” | 程序照旧读 Techmeme 首页。本机 Chrome 按[路透社采集流程](#reuters-采集流程)补采列表，暂不开文章页 | Techmeme 上的标题和原文第一句 |
-| The New York Times | 栏目列表可读。文章页曾显示“怀疑你是机器人”，12-14 是全文 | 程序读科技订阅和 Techmeme 首页。本机 Chrome 按 [NYT 采集流程](#nyt-采集流程)补采列表，暂不开文章页 | 标题和导语，文章页被挡 |
+| The Wall Street Journal | 全文；12-14 有一次只显示开头两段 | 程序读科技订阅和 Techmeme 首页。本机 Chrome 按 [WSJ 采集流程](#wsj-采集流程)补采列表，复核重点和待核对项 | 标题和导语；robots.txt 不让程序读文章页 |
+| Financial Times | 全文，栏目页和文章页都先过二十多秒的自动检查 | 程序读 AI 订阅和 Techmeme 首页。本机 Chrome 按 [FT 采集流程](#ft-采集流程)补采列表，复核重点和待核对项 | 标题和导语；文章页被挡 |
+| The Washington Post | 全文 | 程序读科技订阅。用本机 Chrome 按 [The Washington Post 采集流程](#the-washington-post-采集流程) 补栏目、按日查档、复核重点和待核对项，再用 Google News 查漏 | 标题和导语；文章页请求超时 |
+| Reuters | 栏目列表可读。文章页曾显示“访问暂时受限” | 程序照旧读 Techmeme 首页。本机 Chrome 按[路透社采集流程](#reuters-采集流程)补采列表，复核重点和待核对项 | Techmeme 上的标题和原文第一句 |
+| The New York Times | 栏目列表可读。文章页曾显示“怀疑你是机器人”，12-14 是全文 | 程序读科技订阅和 Techmeme 首页。本机 Chrome 按 [NYT 采集流程](#nyt-采集流程)补采列表，复核重点和待核对项 | 标题和导语，文章页被挡 |
 | Bloomberg | 有时只显示开头，有时稍等后能读到文末。栏目或 RSS 都可能要求手动验证 | 程序照旧读 Techmeme 首页。用本机 Chrome 按[彭博采集流程](#bloomberg-采集流程)补采 | Techmeme 上的标题和原文第一句 |
 | Nikkei Asia | 只有第一段 | 程序读 AI 栏目和文章开头。按 [Nikkei Asia 采集流程](#nikkei-asia-采集流程) 补产业、市场、经贸和政策，用每日头条查漏 | 多数文章只有第一段 |
 
 按目前的分工，15 个信源分成两组。
 
 - 9 个信源不用用户的 Chrome，包括 Techmeme、程序试读拿到全文的 7 家，以及通常只有开头的 Nikkei Asia。
-- 6 家媒体加用 Chrome。WSJ、FT 和 The Washington Post 核对所选文章的全文，Reuters 和 The New York Times 只读列表，Bloomberg 收列表并核对所选文章的可读范围。
+- 6 家媒体加用 Chrome 补采列表。复核重点和待核对项时，逐篇记录实际可读范围。
 
-上述试读中，Reuters、The New York Times 和 Nikkei Asia 都没拿到全文。Bloomberg 的结果因页面状态而异。
+12 月 19 日试读时，Reuters、The New York Times 和 Nikkei Asia 都没拿到全文。[12 月 23 日复测](../../research/browser-collection.md#2026-12-23-reuters-与纽约时报正文复测)时，前两家各 3 篇能读到文末。Bloomberg 的结果因页面状态而异。
 
 ## Bloomberg 采集流程
 
@@ -137,7 +137,7 @@
 
 ## Reuters 采集流程
 
-在用户本机的 Chrome 中按顺序收集。四个栏目和 Google News 查同一时段。首次按指定范围收，之后收上次成功采集以来的新稿和更新。路透社暂时只读栏目列表，不打开文章页。`./news news-text` 仍通过 Techmeme 首页补充线索，不会自动执行以下步骤。
+在用户本机的 Chrome 中按顺序收集。四个栏目和 Google News 查同一时段。首次按指定范围收，之后收上次成功采集以来的新稿和更新。路透社初筛后按[共享流程](chrome.md)复核重点和待核对项。`./news news-text` 仍通过 Techmeme 首页补充线索，不会自动执行以下步骤。
 
 1. **[AI](https://www.reuters.com/technology/artificial-intelligence/) 收全列表。** 收下时段内所有报道的标题、路透原文链接、发现栏目和页面显示的时间。有可见导语就一并参考。
 2. **[Technology](https://www.reuters.com/technology/) 同样收全列表。** 和 AI 合并后再筛选。保留标题没写 AI 的芯片、数据中心和行业应用线索。按实际发现的栏目记录，即使链接以 `/legal/` 或 `/world/` 开头也要收。
@@ -167,7 +167,7 @@
 
 - 有分页的栏目从最新一页往前翻，滚动到日期显示，直到覆盖本轮起点或列表结束。中断时记下栏目、页码或档案日期，恢复后接着收。
 - 用原文链接的 [`article_key`](../../../src/my_ai_news/article.py) 去重，保留所有发现入口。同一篇改标题时更新原记录。不同链接报道同一事件的，留到后续按事件合并。
-- 合并后按[本机 Chrome 的规矩](#用用户自己的-chrome)选少量文章核实。正文能读到文末才记为全文，只看到开头或导语就按实际范围记录。遇到手动验证，保留原页请用户操作，先做其他工作，验证后从中断处继续。
+- 合并后按[本机 Chrome 的规矩](#用用户自己的-chrome)复核重点和待核对项。正文能读到文末才记为全文，只看到开头或导语就按实际范围记录。遇到手动验证，保留原页请用户操作，先做其他工作，验证后从中断处继续。
 
 ## FT 采集流程
 
@@ -176,7 +176,7 @@
 1. **[AI](https://www.ft.com/artificial-intelligence) 收全列表。** 看页首、`Opinion & Analysis` 和 `More Artificial intelligence`。标明报道、评论、访谈、播客等类型。专题合集保留作入口，另找其中的单篇原文。
 2. **[Technology](https://www.ft.com/technology) 同样收全列表。** 看头条、新闻、评论、推荐区和 `More Technology`，和 AI 合并后再筛选。标题和导语都没写 AI 的条目也先留。进科技主栏目，别只看范围较窄的 `Technology sector`。
 3. **[Companies](https://www.ft.com/companies) 先收标题和导语再筛选。** 按[新闻收录范围](#新闻收录范围)看企业应用、融资并购、IPO、估值、财报、股权、高管和组织调整、自动驾驶商业进展。留意 AI 对其他行业的成本、需求和就业的影响。
-4. **[Markets](https://www.ft.com/markets) 先收标题和导语再筛选。** 收 AI 相关的个股、板块和指数行情、资本市场分析、算力建设融资及资金流向，包括资金转向 AI 以外的市场。市场复盘、投资策略和资产配置专栏即使没提 AI，也结合栏目标签和涉及的公司选几篇核实正文。有关联但材料不足的先记为待核实。
+4. **[Markets](https://www.ft.com/markets) 先收标题和导语再筛选。** 收 AI 相关的个股、板块和指数行情、资本市场分析、算力建设融资及资金流向，包括资金转向 AI 以外的市场。市场复盘、投资策略和资产配置专栏即使没提 AI，也结合栏目标签和涉及的公司找出需要核实的报道。有关联但材料不足的先记为待核实。
 5. **[US politics & policy](https://www.ft.com/us-politics-policy) 先收标题和导语再筛选。** 关注 AI 政策、芯片出口管制、听证会、司法调查和自动驾驶监管。标题只提官员或公司高管时，结合导语确认议题。
 6. **用 [News Feed](https://www.ft.com/news-feed) 扫全站。** 从最新一页往前翻，扫完本轮时段的全部标题和可见导语。对照前五个栏目，补收其他栏目和专题里的相关内容。来信、播客等另标类型，同一期播客和文字稿关联起来。
 7. **最后用 [Google News](https://news.google.com/) 查漏。** 限定本轮日期和 `site:ft.com`，分模型、芯片与数据中心、资金与自动驾驶、行业影响等主题搜索，例如 `site:ft.com (Anthropic OR Nvidia OR "data centres")`、`site:ft.com ("AI stocks" OR "AI jobs" OR "self-driving")`。核对 FT 原文和日期，与栏目、News Feed 和程序结果对照，只补遗漏或更新。仅有搜索标题时记为待核实。
@@ -185,11 +185,11 @@
 
 - 按栏目下方最新列表的日期点 `Next page`，直到覆盖本轮起点或列表结束。头条和推荐区没有日期时，用 News Feed 或原文核实。中断时记下入口、页码和最后核对的文章。
 - 按 FT 原文链接的 [`article_key`](../../../src/my_ai_news/article.py) 去重。跨页、跨栏目重复的文章只留一条，保留各发现入口。改题或更新时补到原记录，同一事件的不同报道留到后续合并。
-- 按[本机 Chrome 的规矩](#用用户自己的-chrome)选少量文章核实正文。遇到自动检查先等原页加载，需要手动验证时保留原页请用户操作，先做其他工作。验证后从中断处继续，按实际可读范围记录。
+- 按[本机 Chrome 的规矩](#用用户自己的-chrome)复核重点和待核对项。遇到自动检查先等原页加载，需要手动验证时保留原页请用户操作，先做其他工作。验证后从中断处继续，按实际可读范围记录。
 
 ## NYT 采集流程
 
-在用户本机 Chrome 中按以下顺序收集《纽约时报》。所有入口按纽约时间查同一时段，首次按指定范围收，之后收上次成功采集以来的新稿和更新。每条记下标题、原文链接、发现入口和页面显示的时间。暂不开文章页。`./news news-text` 仍读 Technology 订阅和 Techmeme 首页，不会自动执行以下步骤。
+在用户本机 Chrome 中按以下顺序收集《纽约时报》。所有入口按纽约时间查同一时段，首次按指定范围收，之后收上次成功采集以来的新稿和更新。每条记下标题、原文链接、发现入口和页面显示的时间。初筛后按[共享流程](chrome.md)复核重点和待核对项。`./news news-text` 仍读 Technology 订阅和 Techmeme 首页，不会自动执行以下步骤。
 
 1. **[AI](https://www.nytimes.com/spotlight/artificial-intelligence) 收全列表。** 看页首推荐、ChatGPT 等专题卡片和 `Latest`，收下时段内全部候选。有导语和主题标签就一并记录。
 2. **[Technology](https://www.nytimes.com/section/technology) 同样收全列表。** 与 AI 合并后再按[新闻收录范围](#新闻收录范围)筛选。保留标题和导语都没写 AI 的候选，不能只用程序按关键词筛过的结果。

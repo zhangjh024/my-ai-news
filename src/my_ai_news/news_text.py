@@ -62,7 +62,8 @@ CREATE TABLE IF NOT EXISTS news_articles (
     declared_words INTEGER,
     links TEXT NOT NULL DEFAULT '[]',
     related TEXT NOT NULL DEFAULT '{}',
-    note TEXT NOT NULL DEFAULT ''
+    note TEXT NOT NULL DEFAULT '',
+    tries INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS news_pages (
     key TEXT NOT NULL,
@@ -71,7 +72,29 @@ CREATE TABLE IF NOT EXISTS news_pages (
     page BLOB NOT NULL,
     PRIMARY KEY (key, fetched)
 );
+-- One row for every reading of a site's listing. keys holds the addresses the listing showed,
+-- kept only for the latest reading, so the next one can tell whether the two overlap.
+CREATE TABLE IF NOT EXISTS news_listings (
+    id INTEGER PRIMARY KEY,
+    site TEXT NOT NULL,
+    observed TEXT NOT NULL,
+    status TEXT NOT NULL,
+    listed INTEGER NOT NULL,
+    fresh INTEGER NOT NULL,
+    saved INTEGER NOT NULL,
+    fetched INTEGER NOT NULL,
+    waiting INTEGER NOT NULL,
+    overlap INTEGER,
+    keys TEXT NOT NULL,
+    note TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS news_listing_sites ON news_listings(site, id);
 """
+LISTED = "栏目页"  # What a page site's article is saved from until its own page has been read.
+TRIES = 3  # Failed readings of one article page before it is left as the listing showed it.
+WAIT_DAYS = 7  # Nor is a page asked for once the listing named it this long ago.
+COOLING = timedelta(hours=6)  # How long a site that turned the program away is left alone.
+OK, FAILED, BLOCKED, PAGES_BLOCKED, RESTING = "ok", "error", "blocked", "pages-blocked", "cooling"
 _LISTINGS = ("", "feed", "page", "techmeme")
 _TEXTS = ("page", "feed", "none")
 _FIELDS = {"id", "name", "hosts", "listing", "listing_kind", "links", "ai_listing", "text", "extract",
@@ -126,10 +149,16 @@ class SiteResult:
     non_ai: int = 0
     fresh: int = 0
     records: list[Record] = field(default_factory=list)
+    supplements: list[Record] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)
     clusters: list[reader.Listed] = field(default_factory=list)
     error: str = ""
     notes: list[str] = field(default_factory=list)
+    candidates: list[Record] = field(default_factory=list)  # Every new article of a page site, as listed.
+    missed: list[str] = field(default_factory=list)  # Pages asked for that could not be read this time.
+    keys: tuple[str, ...] = ()  # Every address the listing showed, whatever was kept of it.
+    status: str = OK
+    fetched: int = 0
 
 
 def load(path: Path = CONFIG) -> list[Site]:
@@ -234,7 +263,23 @@ def _from_page(site: Site, key: str, item: reader.Listed, data: bytes) -> Record
                   declared_words=art.declared_words, links=art.links, page=reader.trim(data, site.withheld))
 
 
-def read_site(site: Site, known: frozenset[str], limit: int, pause: float = 3.0) -> SiteResult:
+def _keys(urls) -> tuple[str, ...]:
+    found = {}
+    for url in urls:
+        try:
+            found[reader.article_key(url)] = None
+        except ValueError:
+            continue
+    return tuple(found)
+
+
+def read_site(site: Site, known: frozenset[str], limit: int, pause: float = 3.0, *,
+              held: tuple = (), pages: bool = True) -> SiteResult:
+    """Read one listing, then a few of the article pages it names.
+
+    held are the (key, listed item) pairs an earlier reading saved without their page. pages=False
+    leaves every article page alone, as after the site turned the program away not long ago.
+    """
     result = SiteResult(site)
     if not site.listing:
         result.notes.append("没有入口，只靠 Techmeme")
@@ -250,12 +295,14 @@ def read_site(site: Site, known: frozenset[str], limit: int, pause: float = 3.0)
             listed = reader.read_techmeme(data)
     except (CollectionError, Restricted, ValueError, etree.LxmlError) as exc:
         result.error = f"入口没读到：{exc}"
+        result.status = BLOCKED if isinstance(exc, Restricted) else FAILED
         return result
     result.listed = len(listed)
     if site.listing_kind == "techmeme":
         result.clusters = listed
+        result.keys = _keys(cluster.url for cluster in listed)
         return result
-    rows, seen = [], set()
+    rows, seen = [], {}
     for item in listed:
         try:
             key = reader.article_key(item.url)
@@ -263,26 +310,35 @@ def read_site(site: Site, known: frozenset[str], limit: int, pause: float = 3.0)
             continue
         if urlsplit(key).hostname not in site.hosts or key in seen:
             continue
-        seen.add(key)
+        seen[key] = None
         if not site.ai_listing and not AI.search(f"{item.title} {item.summary}"):
             result.non_ai += 1
             continue
         rows.append((key, item))
+    result.keys = tuple(seen)
     fresh = [(key, item) for key, item in rows if key not in known]
     result.fresh = len(fresh)
     if site.text != "page":
         via = "订阅全文" if site.text == "feed" else ("订阅摘要" if site.listing_kind == "feed" else "栏目页")
         result.records = [_from_listing(site, key, item, via) for key, item in fresh]
+        if site.text == "none" and site.listing_kind == "feed":
+            result.supplements = [_from_listing(site, key, item, via) for key, item in rows if key in known]
+        return result
+    # Everything new is kept as the listing shows it before a single page is asked for. A later
+    # listing may no longer name it. The pages follow a few at a time, the newest first.
+    result.candidates = [_from_listing(site, key, item, LISTED) for key, item in fresh]
+    if not pages:
+        result.notes.append("文章页前不久被挡，这次只存栏目页上的信息")
         return result
     rules: dict[str, robotparser.RobotFileParser | None] = {}
-    for key, item in fresh[:limit]:
+    for key, item in [*fresh, *held][:limit]:
         host = urlsplit(key).hostname
         if host not in rules:
             rules[host] = _robots(host)
             if rules[host] is None:
                 result.notes.append(f"{host} 的 robots.txt 没读到，按配置继续")
         if rules[host] is not None and not rules[host].can_fetch(UA_TOKEN, key):
-            record = _from_listing(site, key, item, "栏目页")
+            record = _from_listing(site, key, item, LISTED)
             record.note = "robots.txt 不允许读文章页"
             result.records.append(record)
             continue
@@ -291,14 +347,18 @@ def read_site(site: Site, known: frozenset[str], limit: int, pause: float = 3.0)
         except Restricted as exc:
             result.failed.append(f"{key}：{exc}")
             result.notes.append("文章页被挡，本轮停止读这一家")
+            result.status = PAGES_BLOCKED
             break
         except CollectionError as exc:
             result.failed.append(f"{key}：{exc}")
+            result.missed.append(key)
             continue
         try:
             result.records.append(_from_page(site, key, item, data))
+            result.fetched += 1
         except (ValueError, etree.LxmlError) as exc:
             result.failed.append(f"{key}：页面解析失败 {exc}")
+            result.missed.append(key)
     return result
 
 
@@ -364,22 +424,106 @@ def _counts(records: list[Record]) -> str:
     return "，".join(parts) or "无"
 
 
-def collect(db: sqlite3.Connection, sites: list[Site], *, all_sites: list[Site], limit: int,
-            keep_days: int, now: datetime | None = None, pause: float = 3.0) -> str:
+def prepare(db: sqlite3.Connection) -> None:
     db.executescript(SCHEMA)
+    if "tries" not in {row[1] for row in db.execute("PRAGMA table_info(news_articles)")}:
+        db.execute("ALTER TABLE news_articles ADD COLUMN tries INTEGER NOT NULL DEFAULT 0")
+
+
+def _unread(db, ids, now: datetime, columns="key"):
+    """Articles of these page sites that a listing named and whose own page is still to be read."""
+    marks = ",".join("?" * len(ids))
+    since = (now - timedelta(days=WAIT_DAYS)).isoformat(timespec="seconds")
+    return db.execute(f"""
+        SELECT {columns} FROM news_articles
+        WHERE via=? AND note='' AND tries<? AND first_seen>=? AND site IN ({marks})
+        ORDER BY first_seen DESC, key
+    """, (LISTED, TRIES, since, *ids)).fetchall()
+
+
+def unread(db: sqlite3.Connection, now: datetime | None = None, sites: list[Site] | None = None) -> set[str]:
+    """Articles whose page is still to be read. A judgment made from the listing alone would only be made again."""
+    if "tries" not in {row[1] for row in db.execute("PRAGMA table_info(news_articles)")}:
+        return set()
+    ids = [site.id for site in sites or load() if site.text == "page"]
+    return {row[0] for row in _unread(db, ids, now or datetime.now(timezone.utc))}
+
+
+def collect(db: sqlite3.Connection, sites: list[Site], *, all_sites: list[Site], limit: int,
+            keep_days: int, now: datetime | None = None, pause: float = 3.0,
+            cooling: timedelta = COOLING) -> str:
+    prepare(db)
     now = now or datetime.now(timezone.utc)
     stamp = now.isoformat(timespec="seconds")
     known = frozenset(row[0] for row in db.execute("SELECT key FROM news_articles"))
+    held = {site.id: [(row["key"], reader.Listed(row["url"], row["title"], row["dek"], published=row["published"]))
+                      for row in _unread(db, [site.id], now, "key,url,title,dek,published")]
+            for site in sites if site.text == "page"}
+    # A site that turned the program away is left alone for a while, whoever asks.
+    blocked = {site: status for site, status, at in db.execute(
+        "SELECT site, status, max(observed) FROM news_listings WHERE status IN (?,?) GROUP BY site",
+        (BLOCKED, PAGES_BLOCKED)) if datetime.fromisoformat(at) > now - cooling}
+    before = {site: set(json.loads(keys)) for site, keys in db.execute("""
+        SELECT site, keys FROM news_listings WHERE id IN (
+            SELECT max(id) FROM news_listings WHERE status IN (?,?) GROUP BY site)
+    """, (OK, PAGES_BLOCKED))}
+
+    def read(site):
+        if blocked.get(site.id) == BLOCKED and site.listing:
+            return SiteResult(site, status=RESTING, error="入口前不久被挡，这次没有请求")
+        return read_site(site, known, limit, pause, held=tuple(held.get(site.id, ())),
+                         pages=blocked.get(site.id) != PAGES_BLOCKED)
+
     with ThreadPoolExecutor(max_workers=8) as pool:
-        results = list(pool.map(lambda s: read_site(s, known, limit, pause), sites))
-    lines, tail = [], []
+        results = list(pool.map(read, sites))
+    lines, tail, saved, waiting = [], [], {}, {}
     with db:
         for result in results:
-            for record in result.records:
+            site = result.site
+            # A page read in this run replaces what its listing said. Whatever is not read stays as listed.
+            saved[site.id] = {record.key: record for record in [*result.candidates, *result.records]}
+            for record in [*result.candidates, *result.records]:
                 _save(db, record, stamp)
+            db.executemany("UPDATE news_articles SET tries=tries+1 WHERE key=?", [(key,) for key in result.missed])
+            if result.supplements:
+                from .news_chrome import add_feed_info
+                add_feed_info(db, site, result.supplements)
+            if site.text == "page":
+                db.execute("UPDATE news_articles SET note=? WHERE site=? AND via=? AND note='' AND tries>=?",
+                           (f"文章页 {TRIES} 次没读到，只有栏目页上的信息", site.id, LISTED, TRIES))
+                db.execute("UPDATE news_articles SET note=? WHERE site=? AND via=? AND note='' AND first_seen<?",
+                           (f"栏目页列出后 {WAIT_DAYS} 天没读到文章页", site.id, LISTED,
+                            (now - timedelta(days=WAIT_DAYS)).isoformat(timespec="seconds")))
+                waiting[site.id] = len(_unread(db, [site.id], now))
         for result in results:
             if result.clusters:
                 tail.append(_techmeme(db, all_sites, result.clusters, stamp))
+        for result in results:
+            site = result.site
+            if not site.listing:
+                continue
+            listing = result.status in (OK, PAGES_BLOCKED)
+            # Only a listing can be compared with the one before. Two that share nothing may have a hole between them.
+            overlap = (int(bool(before[site.id].intersection(result.keys)))
+                       if listing and result.keys and before.get(site.id) else None)
+            if overlap == 0:
+                result.notes.append("和上次读到的列表没有重合，中间可能有没看到的")
+            if result.clusters:
+                # Techmeme's own finds are filed under the publishers they belong to.
+                result.fresh = db.execute("SELECT count(*) FROM news_articles WHERE via='Techmeme' AND first_seen=?",
+                                          (stamp,)).fetchone()[0]
+                saved[site.id] = dict.fromkeys(range(result.fresh))
+            db.execute("""
+                INSERT INTO news_listings (site, observed, status, listed, fresh, saved, fetched, waiting, overlap,
+                                           keys, note)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (site.id, stamp, result.status, result.listed, result.fresh, len(saved[site.id]), result.fetched,
+                  waiting.get(site.id, 0), overlap, json.dumps(result.keys if listing else ()),
+                  result.error or "；".join(dict.fromkeys(result.notes))))
+            if listing:
+                db.execute("UPDATE news_listings SET keys='[]' WHERE site=? AND id<? AND status IN (?,?)",
+                           (site.id, db.execute("SELECT max(id) FROM news_listings WHERE site=?",
+                                                (site.id,)).fetchone()[0], OK, PAGES_BLOCKED))
         cutoff = (now - timedelta(days=keep_days)).isoformat(timespec="seconds")
         removed = db.execute("DELETE FROM news_pages WHERE fetched < ?", (cutoff,)).rowcount
     for result in results:
@@ -393,10 +537,13 @@ def collect(db: sqlite3.Connection, sites: list[Site], *, all_sites: list[Site],
         if not site.listing:
             lines.append(head + "；".join(result.notes))
             continue
+        kept = list(saved[site.id].values())
         text = f"入口 {result.listed} 条"
         if result.non_ai:
             text += f"（按 AI 关键词粗筛去掉 {result.non_ai} 条）"
-        text += f"，新的 {result.fresh} 条，本次存 {len(result.records)} 条：{_counts(result.records)}"
+        text += f"，新的 {result.fresh} 条，本次存 {len(kept)} 条：{_counts(kept)}"
+        if waiting.get(site.id):
+            text += f"；还有 {waiting[site.id]} 篇的文章页留到下次读"
         if result.failed:
             text += f"；失败 {len(result.failed)} 篇"
         if result.notes:
@@ -475,6 +622,8 @@ def export(db: sqlite3.Connection, since: str = "") -> str:
 def main(args, parser) -> int:
     from .state import DEFAULT_DIR, database, read_database
 
+    if bool(args.client) != args.review:
+        parser.error("采集后接着初筛请同时指定 --review 和 --client")
     sites = load()
     problems = check(sites)
     if problems:
@@ -502,4 +651,7 @@ def main(args, parser) -> int:
             print(replay(db, chosen), end="")
         else:
             print(collect(db, chosen, all_sites=sites, limit=args.limit, keep_days=args.keep_pages_days), end="")
+    if args.review:
+        from .judge_run import execute
+        print(execute(directory, channels=["news"], client=args.client, news_sites=[s.id for s in chosen]))
     return 0

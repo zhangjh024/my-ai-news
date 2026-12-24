@@ -87,6 +87,32 @@ def block_text(fragment) -> str:
     return "\n".join(line for line in lines if line)
 
 
+MEDIA = ("[图片]", "[视频]")  # What a reader is told stands where a post had a picture or a video.
+
+
+def post_text(fragment) -> str:
+    """A community post as its author wrote it. Quoted posts and link cards are dropped.
+
+    A picture or video leaves a marker, so a reader knows something there could not be read.
+    """
+    for node in fragment.xpath('.//aside | .//div[@class="meta"] | .//img[contains(concat(" ",@class," ")," emoji ")]'):
+        node.drop_tree()
+    for node in fragment.xpath(".//img | .//video | .//iframe"):
+        node.tail = f" {MEDIA[node.tag != 'img']} " + (node.tail or "")
+        node.drop_tree()
+    return block_text(fragment)
+
+
+def post_from_html(value: str) -> str:
+    """post_text for the HTML a list or feed carries for one post."""
+    if not value or not value.strip():
+        return ""
+    try:
+        return post_text(html.fragment_fromstring(value, create_parent=True))
+    except (etree.ParserError, ValueError):
+        return ""
+
+
 def feed_page(source: Source, data: bytes, *,
               inspect_entry: Callable[[Item, str, str], None] | None = None) -> Page:
     parser = etree.XMLParser(resolve_entities=False, load_dtd=False, no_network=True)

@@ -1,5 +1,5 @@
 from contextlib import redirect_stdout, redirect_stderr
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from io import StringIO
 import json
 from pathlib import Path
@@ -47,11 +47,28 @@ class ArchiveTests(TestCase):
         self.assertEqual((query["subreddit"], query["after"], query["before"], query["sort"]),
                          ([NAME], [str(START)], [str(START + 86400)], ["asc"]))
         self.assertNotIn("author", query["fields"][0])
-        self.assertNotIn("selftext", query["fields"][0])
+        self.assertIn("selftext", query["fields"][0])
         self.assertEqual(a.thread, f"https://www.reddit.com/r/{NAME}/comments/a1/")
         self.assertEqual((a.link, c.link, d.link), ("", "", ""))
         self.assertEqual(b.link, "https://github.com/Org/Tool?utm_source=reddit")
         self.assertEqual(a.created, datetime(2026, 3, 9, 0, 1, tzinfo=timezone.utc))
+
+    def test_the_author_text_is_kept_readable_and_a_post_without_words_says_what_it_shows(self):
+        page = f"https://www.reddit.com/r/{NAME}/comments/a1/x/"
+        for text, url, wanted in (
+                ("It&amp;s\\_fast &gt; *old*\n\n&#x200B;\n\n\\`run\\`", page, "It&s_fast > *old*\n\n\n\n`run`"),
+                ('![img](abc "caption")\n\nSee https://preview.redd.it/a.png?width=9&amp;s=1 and <https://i.redd.it/b.png>',
+                 page, "[图片]\n\nSee [图片] and [图片]"),
+                ("Demo:\nhttps://reddit.com/link/a1/video/xyz/player", page, "Demo:\n[视频]"),
+                ("Notes on it", "https://github.com/Org/Tool", "Notes on it"),
+                ("", "https://i.redd.it/a.png", "[图片]"), ("", "https://www.reddit.com/gallery/a1", "[图片]"),
+                ("", "https://v.redd.it/abc", "[视频]"), (None, "https://github.com/Org/Tool", ""), ("", page, ""),
+                ("[removed]", "https://i.redd.it/a.png", ""), ("[deleted]", page, "")):
+            with self.subTest(text=text, url=url):
+                post, = reddit.posts(client(reply(row(1, selftext=text, url=url))), NAME, DAY)
+                self.assertEqual(post.text, wanted)
+        with self.assertRaises(CollectionError):
+            reddit.posts(client(reply(row(1, selftext=["x"]))), NAME, DAY)
 
     def test_full_pages_continue_from_the_last_second_without_repeats(self):
         first = [row(n) for n in range(100)]
@@ -130,23 +147,26 @@ class GatherTests(TestCase):
         self.client.assert_not_called()
         self.assertEqual(list(self.root.iterdir()), [])
 
-    def test_keep_hot_posts_refresh_scores_and_never_store_authors_or_text(self):
+    def test_keep_hot_posts_with_their_text_refresh_scores_and_never_store_authors(self):
         tool = row(2, url="https://github.com/Org/Tool", title="Show: an open source AI agent")
         quiet = row(3, score=49)
         plain = row(4, title="Weekend thread")
         self.client.return_value.get.side_effect = [
-            reply(row(1, author="profile-name", selftext="profile-text"), tool, quiet, plain),
-            reply(row(1, score=300), tool, dict(quiet, score=51), plain)]
+            reply(row(1, author="profile-name", selftext="What I tried"), tool, dict(quiet, selftext="Too quiet"), plain),
+            reply(row(1, score=300, selftext="What I tried"), tool, dict(quiet, score=51), plain)]
         args = ("--channel", "reddit", "--subreddit", NAME, "--reddit-date", str(DAY))
         code, out, _ = self.call(*args)
         self.assertEqual(code, 0)
         self.assertIn(f"reddit/{NAME} 保留 3，本入口首次入库 3", out)
         self.assertIn("当天 4 帖", out)
+        self.assertIn("保存 1 帖的主帖正文", out)
         self.assertIn("本入口首次入库 1", self.call(*args)[1])
         self.assertTrue(all(c.args[0].startswith(reddit.API) for c in self.client.return_value.get.call_args_list))
         with read_database(self.root) as db:
             rows = [r[0] for r in db.execute("SELECT item FROM channel_entries ORDER BY uid")]
-            self.assertFalse(any("profile-" in r for r in rows))
+            self.assertFalse(any("profile-" in r or "What I tried" in r for r in rows))
+            self.assertEqual([tuple(r) for r in db.execute("SELECT uid,body,run FROM channel_bodies")],
+                             [("a1", "What I tried", 1)])
             first, second = json.loads(rows[0]), json.loads(rows[1])
             self.assertEqual(first["metrics"], dict(points=300, comments=5, subreddit=NAME))
             self.assertEqual(first["url"], first["via"])
@@ -180,3 +200,26 @@ class GatherTests(TestCase):
         self.assertEqual(code, 0)
         self.assertIn("reddit 社区清单里还没有 subreddit，本次跳过", out)
         self.assertFalse(any(c.args[1].startswith("reddit/") for c in collect.call_args_list))
+
+    def test_a_failing_archive_is_asked_once_and_the_missed_days_come_later(self):
+        today = datetime.now(timezone.utc).date()
+
+        def answer(url, **_):
+            query = parse_qs(urlsplit(url).query)
+            return reply(row(1, subreddit=query["subreddit"][0], created_utc=int(query["after"][0]) + 60))
+
+        get = self.client.return_value.get
+        get.side_effect = answer
+        old = ("--channel", "reddit", "--subreddit", NAME, "--reddit-date", str(today - timedelta(days=6)))
+        self.assertEqual(self.call(*old)[0], 0)
+        get.reset_mock()
+        get.side_effect = CollectionError("HTTP 500")
+        code, _, err = self.call("--channel", "reddit", "--subreddit", NAME, "--subreddit", "OpenAI")
+        self.assertEqual((code, get.call_count), (1, 1))
+        self.assertIn("剩下 7 次读取这次不再请求", err)
+        get.reset_mock()
+        get.side_effect = answer
+        self.assertEqual(self.call("--channel", "reddit", "--subreddit", NAME)[0], 0)
+        with read_database(self.root) as db:
+            read = {r[0] for r in db.execute("SELECT query_day FROM channel_runs WHERE status='ok'")}
+        self.assertEqual(read, {str(today - timedelta(days=n)) for n in (1, 2, 3, 4, 5, 6)})

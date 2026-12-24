@@ -1,0 +1,710 @@
+"""The collecting half of the daily routine: what each task runs, and what the libraries say it achieved."""
+
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+import json
+import os
+from pathlib import Path
+import re
+import stat
+
+from . import daily
+from .daily import COMPLETE, Outcome, library, slot, stamp
+
+OUTSIDE = "x/outside-list"
+# How the collectors say that a site was not asked at all: it was named on the command line, or it had
+# turned the same command away a moment earlier.
+NAMED, EARLIER = "按指定跳过", "同域名本轮已遇到访问限制"
+ELSEWHERE = ("已有 X 采集在运行",)  # How a collector says another copy of itself is at work.
+SIMPLE = {
+    "v2ex": (["gather", "--channel", "v2ex"], "v2ex"),
+    "forum-google": (["gather", "--channel", "forum", "--forum", "google"], "forum/google"),
+    "forum-grok": (["gather", "--channel", "forum", "--forum", "grok"], "forum/grok"),
+    "models": (["gather", "--channel", "models"], "models"),
+    "trending": (["gather", "--channel", "github", "--github", "trending"], "trending"),
+    "github-search": (["gather", "--channel", "github", "--github", "search"], "github-search"),
+    "hf-blog": (["gather", "--channel", "hf-blog"], "hf-blog"),
+}
+# What a person or a browser agent is told for each browser task, and where the method is written down.
+BROWSER = {
+    "linuxdo": ("在本机 Chrome 读 Linux.do 当天热门，写成文件后用 ./news gather --channel linuxdo --linuxdo-file 文件 入库",
+                "docs/sources/communities/how-to-collect-linuxdo.md"),
+    "producthunt": ("在本机 Chrome 读 Product Hunt 的全部发布榜，每天一个文件，"
+                    "用 ./news gather --channel producthunt --producthunt-file 文件 入库",
+                    "docs/sources/communities/how-to-collect-producthunt.md"),
+    "news-chrome": ("按 ./news news-chrome plan 列出的栏目，在本机 Chrome 补采六家媒体，预览、入库后用 "
+                    "./news news-chrome mark 记进度", "docs/sources/news/chrome.md"),
+    "news-review": ("按 ./news news-chrome queue 列出的报道，在本机 Chrome 读原文，写好复核文件后用 "
+                    "./news news-chrome review 文件 记下结果", "docs/sources/news/chrome.md"),
+    "community-bodies": ("清单里的社区帖正文程序读不到，要在浏览器里读，写成文件后用 "
+                         "./news community-review --bodies 文件 --client 客户端 导入并复核",
+                         "docs/sources/communities/review.md"),
+}
+
+
+@dataclass
+class Reading:
+    """One source as the logs show it after a command: a feed, an official source, a news site."""
+    name: str
+    status: str  # ok, partial, error or resting
+    note: str = ""
+    day: str = ""
+    new: int = 0
+    host: str = ""  # The site that said no in this very reading. Empty when it was only passed over.
+    again: str = ""  # What to name when asking for it once more.
+    held: bool = False  # A site that said no stands in the way. Asking before its rest is over gains nothing.
+    until: str = ""  # When that rest is over, if known.
+
+    @property
+    def key(self):
+        return self.again or self.name
+
+
+@dataclass
+class Step:
+    """One command, and which of the readings it leaves belong to which task."""
+    tasks: dict
+    argv: list
+    watch: str
+    timeout: float
+    unit: str = "个入口"
+    after: list = field(default_factory=list)  # Commands that follow whether or not the first one succeeded.
+    # For each task, the sources the command sets out to read, by the name a reading of them goes under.
+    # One that leaves no reading when the command is cut short was never reached, and counts as unread.
+    expect: dict = field(default_factory=dict)
+    beyond: tuple = ()  # Tasks whose command finds more to read than can be listed beforehand.
+
+
+def _flat(option, values):
+    return [part for value in values for part in (option, str(value))]
+
+
+def named(kind, only=()) -> list:
+    """The names under which a command files what it reads: accounts, handles, source ids, sites, circles, boards.
+
+    only narrows them to what a retry asks for. Nothing when the list itself cannot be read: the command
+    then says why, and nothing is expected of it beforehand.
+    """
+    from .http import CollectionError
+    try:
+        if kind == "wechat":
+            from . import wechat
+            # A reading goes under the first name the list gives a feed, whatever name it was asked by.
+            return list((wechat.subscriptions(only) if only else wechat.default_subscriptions()).values())
+        if kind == "x":
+            from . import x_accounts
+            return [account.handle for account in x_accounts.chosen(only)]
+        if kind == "official":
+            return list(only) or [source.id for source in daily.catalog.load() if source.rule]
+        if kind == "news":
+            from . import news_text
+            return [site.id for site in news_text.load() if site.listing and (not only or site.id in only)]
+        if kind == "jike":
+            from . import jike
+            return jike.listed()
+        if kind == "reddit":
+            from . import reddit
+            return reddit.subreddits(())
+    except (CollectionError, ValueError, OSError):
+        return []
+    raise ValueError(kind)
+
+
+def missed_days(directory, feed, today, back):
+    from .gather import _missed
+    with library(directory) as raw:
+        if not daily._has(raw, "channel_runs"):
+            return []
+        return _missed(raw, feed, today, back)
+
+
+def steps(ctx, due, again):
+    """The commands for what is due. Tasks of one source that are due together share one command.
+
+    again holds, for a task tried before in this slot, what that attempt left unread. Only that is asked for.
+    """
+    tasks, left, made = ctx.config.tasks, list(due), []
+    limit = lambda *names: max(tasks[name].timeout for name in names)
+
+    def take(*names):
+        found = [name for name in names if name in left]
+        for name in found:
+            left.remove(name)
+        return found
+
+    while left:
+        # Until nothing is left: a task whose companion is only retried in part is not taken along,
+        # and gets a command of its own on the next turn.
+        name = left[0]
+        if name in SIMPLE:
+            argv, feed = SIMPLE[name]
+            made.append(Step({take(name)[0]: lambda r, feed=feed: r.name == feed}, list(argv), "channel", limit(name),
+                             expect={name: [feed]}))
+        elif name in ("news", "techmeme"):
+            if "news" in left:
+                only = again.get("news", ())
+                found = take("news") + ([] if only and "techmeme" not in only else take("techmeme"))
+                argv = ["news-text", "--limit", str(tasks["news"].options.get("pages", 5)), *_flat("--site", only)]
+            else:
+                only, found, argv = (), take("techmeme"), ["news-text", "--site", "techmeme"]
+            parts = {"news": lambda r: r.name != "techmeme", "techmeme": lambda r: r.name == "techmeme"}
+            expect = {"news": [site for site in named("news", only) if site != "techmeme"],
+                      "techmeme": named("news", ["techmeme"])}
+            made.append(Step({key: parts[key] for key in found}, argv, "news", limit(*found), "家",
+                             expect={key: expect[key] for key in found}))
+        elif name in ("wechat", "wechat-frequent"):
+            often = set(named("wechat", tasks["wechat-frequent"].options["accounts"]))
+            if "wechat" in left:
+                # A second try for a few accounts says nothing about the frequent ones, which then get a call of their own.
+                only = again.get("wechat", ())
+                found = take("wechat") + ([] if only else take("wechat-frequent"))
+            else:
+                found = take("wechat-frequent")
+                only = again.get("wechat-frequent") or sorted(tasks["wechat-frequent"].options["accounts"])
+            asked = named("wechat", only)
+            parts = {"wechat": lambda r: True, "wechat-frequent": lambda r: r.key in often}
+            expect = {"wechat": asked, "wechat-frequent": [account for account in asked if account in often]}
+            made.append(Step({key: parts[key] for key in found}, ["gather", "--channel", "wechat", *_flat("--account", only)],
+                             "channel:wechat/", limit(*found), "个号", expect={key: expect[key] for key in found}))
+        elif name in ("hn", "hn-recheck"):
+            today = ctx.now.date()
+            found, days = take("hn", "hn-recheck"), []
+            if "hn" in found:
+                days += again.get("hn") or [today]
+            if "hn-recheck" in found:
+                back = tasks["hn-recheck"].options.get("days", [1, 2, 3, 6])
+                # The regular days, then any day of the last week that no reading covered after it had ended.
+                days += again.get("hn-recheck") or [*(today - timedelta(days=n) for n in back),
+                                                    *missed_days(ctx.directory, "hn", today, 0)]
+            days = list(dict.fromkeys(str(day) for day in days))
+            parts = {"hn": lambda r, d=str(today): r.day == d, "hn-recheck": lambda r, d=str(today): r.day != d}
+            expect = {"hn": [day for day in days if day == str(today)],
+                      "hn-recheck": [day for day in days if day != str(today)]}
+            made.append(Step({key: parts[key] for key in found}, ["gather", "--channel", "hn", *_flat("--hn-date", days)],
+                             "channel:hn", limit(*found), "个发帖日", expect={key: expect[key] for key in found}))
+        elif name in ("papers", "papers-recheck"):
+            found = take("papers-recheck", "papers")
+            argv = ["gather", "--channel", "papers"]
+            if "papers-recheck" in found:
+                argv += ["--papers-back", str(tasks["papers-recheck"].options.get("back", 2))]
+            # The newest edition is read either way, and the walk back starts from it. Which editions
+            # come before it only the site says, so nothing can be expected of them beforehand.
+            parts = {"papers": lambda r: not r.day, "papers-recheck": lambda r: True}
+            made.append(Step({key: parts[key] for key in found}, argv, "channel:papers", limit(*found), "期",
+                             expect={key: ["papers"] for key in found}, beyond=("papers-recheck",)))
+        elif name == "jike":
+            circles = named("jike")
+            made.append(Step({take(name)[0]: lambda r: True}, ["gather", "--channel", "jike", *_flat("--circle", circles)],
+                             "channel:jike/", limit(name), "个圈子", expect={name: ["jike/" + circle for circle in circles]}))
+        elif name == "official":
+            only = again.get(name, ())
+            argv = ["gather", "--channel", "official", *_flat("--source", only)]
+            if tasks[name].options.get("browser"):
+                argv.append("--browser")
+            made.append(Step({take(name)[0]: lambda r: True}, argv, "official", limit(name), "个来源",
+                             expect={name: named("official", only)}))
+        elif name == "x":
+            only = again.get(name, ())
+            argv = ["gather", "--channel", "x", *_flat("--x-handle", only)]
+            made.append(Step({take(name)[0]: lambda r: r.name != OUTSIDE}, argv, "channel:x/", limit(name), "个账号",
+                             expect={name: named("x", only)}))
+        elif name == "reddit":
+            back = tasks[name].options.get("back", 4)
+            argv = ["gather", "--channel", "reddit", "--reddit-back", str(back)]
+            asked = [f"{board} {ctx.now.date() - timedelta(days=n)}" for board in named("reddit")
+                     for n in range(1, back + 1)]
+            # The command itself adds the days of the last week that were never read.
+            made.append(Step({take(name)[0]: lambda r: True}, argv, "channel:reddit", limit(name), "次读取",
+                             expect={name: asked}, beyond=(name,)))
+        elif name == "x-discover":
+            made.append(_discover(ctx, take(name)[0], limit(name)))
+        else:
+            left.remove(name)  # Nothing here knows how to collect it.
+    return made
+
+
+def discover_root():
+    from .state import DEFAULT_DIR
+    return DEFAULT_DIR / "x-discover"
+
+
+def _discover(ctx, name, timeout):
+    """One search a day under one name. A name that was used already is only checked and saved, never sent again."""
+    job = f"daily-{slot(ctx.now, ctx.config.tasks[name].every, ctx.config.tasks[name].offset):%Y%m%d}"
+    if (discover_root() / (job + ".job")).exists():
+        return Step({name: lambda r: True}, ["x-discover", "--verify", job, "--timeout", "600"], "channel:x/",
+                    timeout, "个账号", after=[["x-discover", "--save", job]])
+    return Step({name: lambda r: True}, ["x-discover", "--once", job], "channel:x/", timeout, "个账号")
+
+
+def marks(directory) -> dict:
+    """Where every log stands before a command, so that only what it adds is read afterwards."""
+    found = dict(channel=0, official=0, listing=0, gap=0)
+    with library(directory) as raw:
+        for key, table in (("channel", "channel_runs"), ("official", "runs"), ("listing", "news_listings"),
+                           ("gap", "channel_gaps")):
+            if daily._has(raw, table):
+                found[key] = raw.execute(f"SELECT coalesce(max(id), 0) FROM {table}").fetchone()[0]
+    return found
+
+
+def _handles():
+    from . import x_accounts
+    return {account.feed: account.handle for account in x_accounts.shown().values()}
+
+
+def _stopped(reading, observed, idle, rest) -> Reading:
+    """Tell a site that said no in this reading from one that was passed over because it had said so before.
+
+    Only the first is news, and only it starts a rest. Either way nothing is gained by asking again soon.
+    """
+    host, reading.host = reading.host, ""
+    if NAMED in reading.note:
+        reading.status, reading.held, reading.until = "resting", True, idle.get(host, "")
+    elif EARLIER in reading.note:
+        reading.status, reading.held = "resting", True
+    elif host:
+        reading.host, reading.held = host, True
+        reading.until = stamp(datetime.fromisoformat(observed).astimezone() + rest)
+    return reading
+
+
+def readings(directory, mark, watch, idle=None, rest=timedelta(hours=6)) -> list[Reading]:
+    """What a command left in the logs. A source read twice in one command is judged by its last reading.
+
+    idle holds the sites the command was told to pass over, and until when each is being left alone.
+    """
+    found, idle = {}, idle or {}
+    with library(directory) as raw:
+        if watch.startswith("channel") and daily._has(raw, "channel_runs"):
+            prefix = watch.partition(":")[2]
+            handles = _handles() if prefix == "x/" else {}
+            for row in raw.execute("SELECT * FROM channel_runs WHERE id>? ORDER BY id", (mark["channel"],)):
+                feed = row["feed"]
+                if prefix and not feed.startswith(prefix):
+                    continue
+                new = raw.execute("SELECT count(*) FROM channel_entries WHERE feed=? AND first_run=?",
+                                  (feed, row["id"])).fetchone()[0]
+                status = row["status"] if row["status"] in ("ok", "partial") else "error"
+                note = row["note"] if row["status"] != "running" else "采集中断，没有读完"
+                before = found.get((feed, row["query_day"]))
+                again = (feed.partition("/")[2] if feed.startswith("wechat/") else handles.get(feed, "")
+                         if prefix == "x/" else f"{feed.partition('/')[2]} {row['query_day']}"
+                         if feed.startswith("reddit/") else row["query_day"])
+                found[feed, row["query_day"]] = _stopped(
+                    Reading(feed, status, note, row["query_day"], new + (before.new if before else 0),
+                            row["stopped_host"], again), row["observed"], idle, rest)
+            # Once a site has said no, a command gives everything it has left the same answer without asking.
+            said = {reading.note: reading.until for reading in found.values() if reading.host}
+            for reading in found.values():
+                if reading.status == "error" and not reading.held and reading.note in said:
+                    reading.status, reading.held, reading.until = "resting", True, said[reading.note]
+        elif watch == "official" and daily._has(raw, "runs"):
+            stops = dict(raw.execute("SELECT run, host FROM access_stops")) if daily._has(raw, "access_stops") else {}
+            for row in raw.execute("SELECT * FROM runs WHERE id>? ORDER BY id", (mark["official"],)):
+                new = raw.execute("SELECT count(*) FROM changes WHERE run=? AND kind='new'", (row["id"],)).fetchone()[0]
+                status = {"baseline": "ok", "ok": "ok", "partial": "partial"}.get(row["status"], "error")
+                note = row["note"] if row["status"] != "running" else "采集中断，没有读完"
+                found[row["source"], ""] = _stopped(
+                    Reading(row["source"], status, note, "", new, stops.get(row["id"], ""), row["source"]),
+                    row["observed"], idle, rest)
+        elif watch == "news" and daily._has(raw, "news_listings"):
+            from .news_text import BLOCKED, COOLING, PAGES_BLOCKED, RESTING
+            for row in raw.execute("SELECT * FROM news_listings WHERE id>? ORDER BY id", (mark["listing"],)):
+                status = {"ok": "ok", PAGES_BLOCKED: "partial", RESTING: "resting"}.get(row["status"], "error")
+                reading = Reading(row["site"], status, row["note"], "", row["fresh"], "", row["site"])
+                if row["status"] in (BLOCKED, PAGES_BLOCKED, RESTING):
+                    # The news reader keeps a rest of its own for each site, and passes the site over until then.
+                    last = raw.execute("SELECT max(observed) FROM news_listings WHERE site=? AND status IN (?,?)",
+                                       (row["site"], BLOCKED, PAGES_BLOCKED)).fetchone()[0]
+                    reading.held = True
+                    reading.until = stamp(datetime.fromisoformat(last) + COOLING) if last else ""
+                found[row["site"], ""] = reading
+    return list(found.values())
+
+
+def gaps(directory, mark, watch) -> list[tuple[str, str]]:
+    """Stretches a reading could not vouch for, as (source, what happened) pairs."""
+    found = []
+    with library(directory) as raw:
+        if watch.startswith("channel") and daily._has(raw, "channel_gaps"):
+            prefix = watch.partition(":")[2]
+            found += [(row["feed"], f"{row['kind']}：{row['note']}") for row in raw.execute(
+                "SELECT * FROM channel_gaps WHERE id>? ORDER BY id", (mark["gap"],))
+                if not prefix or row["feed"].startswith(prefix.rstrip("/"))]
+        elif watch == "news" and daily._has(raw, "news_listings"):
+            found += [(row["site"], "列表断档：" + row["note"]) for row in raw.execute(
+                "SELECT * FROM news_listings WHERE id>? AND overlap=0 ORDER BY id", (mark["listing"],))]
+    return found
+
+
+def summarize(found, holes, unit="个入口") -> Outcome:
+    """One task's readings as one ending. Four things are kept apart: nothing new, something left out,
+    nothing read at all, and a site that is being left alone."""
+    good = [r for r in found if r.status == "ok"]
+    bad = [r for r in found if r.status in ("partial", "error")]
+    resting = [r for r in found if r.status == "resting"]
+    new = sum(r.new for r in found)
+    if not bad and not resting:
+        status = "ok" if new else "empty"
+    elif good or any(r.status == "partial" for r in bad):
+        status = "partial"
+    else:
+        status = "error" if bad else "resting"
+    note = (f"读全 {len(good)}/{len(found)} {unit}" if len(found) > 1
+            else {"ok": "读全", "partial": "没读全", "error": "没读到", "resting": "前不久被挡，这次没有请求"}[found[0].status])
+    note += f"，新增 {new} 条" if new else "，没有新增"
+    if resting and len(found) > 1:
+        note += f"，其中 {len(resting)} 个因为网站前不久挡住了程序、这次没有请求"
+    hosts = {}
+    for reading in found:
+        if reading.host:
+            hosts[reading.host] = max(hosts.get(reading.host, ""), reading.until)
+    if hosts:
+        note += f"，被 {'、'.join(sorted(hosts))} 挡住，暂时不再请求"
+    if holes:
+        note += f"，{len(holes)} 处可能有缺口"
+    left = bad + resting
+    held = [reading for reading in left if reading.held]
+    return Outcome(status, new, note, failed=_told(left),
+                   unfinished=list(dict.fromkeys(reading.key for reading in left)),
+                   rested=list(dict.fromkeys(reading.key for reading in held)),
+                   resume=min((reading.until for reading in held if reading.until), default=""),
+                   hosts=hosts, gaps=[list(hole) for hole in holes])
+
+
+def _told(left) -> list:
+    """(what, why) for every source that was not read. Many that share a reason share a line."""
+    label = lambda reading: f"{reading.name} {reading.day}".strip()
+    if len(left) <= 12:
+        return [(label(reading), reading.note) for reading in left]
+    by = {}
+    for reading in left:
+        by.setdefault(reading.note, []).append(label(reading))
+    return [("、".join(names[:6]) + (f" 等 {len(names)} 个" if len(names) > 6 else ""), why)
+            for why, names in by.items()]
+
+
+def _last_line(text):
+    """Commands end on what went wrong. The lines before it are progress."""
+    lines = [line.strip() for line in text.strip().splitlines() if line.strip()]
+    return lines[-1][:300] if lines else ""
+
+
+def perform(ctx, step, idle=None) -> dict:
+    """Run one step and say how each of its tasks ended.
+
+    idle holds the sites that said no a while ago. The collector is told to pass them over, so that one
+    site keeps back only what is its own. The news reader keeps such a rest itself, site by site.
+    """
+    idle = idle or {}
+    mark = marks(ctx.directory)
+    ran = ctx.start(step.argv + (_flat("--skip-host", idle) if step.argv[0] == "gather" else []), timeout=step.timeout)
+    for argv in step.after:
+        more = ctx.start(argv, timeout=step.timeout)
+        ran = daily.Ran(ran.code or more.code, ran.out + more.out, ran.err + more.err, ran.seconds + more.seconds,
+                        ran.timed_out or more.timed_out, ran.argv)
+    found = readings(ctx.directory, mark, step.watch, idle, ctx.config.host_rest)
+    holes = gaps(ctx.directory, mark, step.watch)
+    minutes = int(step.timeout // 60)
+    results = {}
+    # Another command is at the same source. Whatever turned up in the logs meanwhile is that one's doing.
+    busy = bool(ran.code) and not ran.timed_out and any(text in ran.err for text in (daily.BUSY, *ELSEWHERE))
+    for name, mine in step.tasks.items():
+        own = [] if busy else [r for r in found if mine(r)]
+        if own and (ran.timed_out or ran.code):
+            # The command did not get to the end of its list. What it never reached is as unread as what failed.
+            read = {r.key for r in own}
+            why = f"超过 {minutes} 分钟命令被结束，没有轮到它" if ran.timed_out else "命令提前结束，没有轮到它"
+            own += [Reading(key, "error", why, again=key) for key in step.expect.get(name, ()) if key not in read]
+        if own:
+            names = {r.name for r in own}
+            outcome = summarize(own, [hole for hole in holes if hole[0] in names or hole[0] == name
+                                      or (name == "reddit" and hole[0] == "reddit")], step.unit)
+            # A task that shares a command is not cut short when all it set out to read is there and good.
+            whole = bool(step.expect.get(name)) and name not in step.beyond and outcome.status in COMPLETE
+            if ran.timed_out and not whole:
+                outcome.status, outcome.note = "timeout", f"超过 {minutes} 分钟被结束。" + outcome.note
+            elif ran.code and outcome.status in COMPLETE and (name == "x-discover" or name in step.beyond):
+                # All it left is good, and still it says something went wrong. What that was cannot be
+                # told from a list made beforehand, so the task is not taken for done.
+                outcome.status = "partial"
+                outcome.note += "。命令报告有没做完的：" + (_last_line(ran.err) or f"以状态 {ran.code} 结束")
+        elif ran.timed_out:
+            outcome = Outcome("timeout", note=f"超过 {minutes} 分钟被结束，没有留下记录")
+        elif busy:
+            outcome = Outcome("busy", note="另一个任务正在采同一个来源或正在写采集库，这次没有采")
+        elif ran.code:
+            outcome = Outcome("error", note=_last_line(ran.err) or f"命令以状态 {ran.code} 结束，没有留下记录")
+        else:
+            # A command that ends well and leaves no reading had nothing to read.
+            outcome = Outcome("empty", note="没有留下读取记录")
+        if name == "x" and (match := re.search(r"请求 (\d+) 次，其中重试 (\d+) 次", ran.out)):
+            outcome.extra.update(requests=int(match[1]), retried=int(match[2]))
+        results[name] = (outcome, ran)
+    return results
+
+
+# ---------------------------------------------------------------- what only a browser can read
+
+def agent(config):
+    """The program that may be handed browser work, or None. Only one the user installed on purpose."""
+    path = Path(config.agent).expanduser() if config.agent else daily.AGENT
+    try:
+        info = path.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        if config.agent:
+            raise ValueError(f"[browser] 的 agent 指向的 {path} 不存在") from None
+        return None
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022
+            or not os.access(path, os.X_OK)):
+        raise ValueError(f"浏览器 agent 程序 {path} 必须归当前用户所有、可执行，且不可由其他用户写入")
+    return path
+
+
+def wanted(ctx, name, start, released="") -> tuple[bool, dict]:
+    """Whether what a browser task asks for is in the library already, and if not, what is still missing.
+
+    released is when a person last said the checks met so far had been passed.
+    """
+    began = stamp(start)
+    with library(ctx.directory) as raw:
+        if name == "linuxdo":
+            last = raw.execute("SELECT observed FROM channel_runs WHERE feed='linuxdo' AND status='ok' "
+                               "ORDER BY id DESC LIMIT 1").fetchone() if daily._has(raw, "channel_runs") else None
+            detail = dict(last=last[0] if last else "", page="https://linux.do/top?period=daily",
+                          new=_arrived(raw, "linuxdo", began))
+            return bool(last and last[0] >= began), detail
+        if name == "producthunt":
+            from .producthunt import PACIFIC, source
+            ended = ctx.now.astimezone(PACIFIC).date() - timedelta(days=1)
+            read = {}
+            if daily._has(raw, "channel_entries"):
+                read = dict(raw.execute("""
+                    SELECT json_extract(e.item,'$.metrics.listed'), max(r.observed) FROM channel_entries e
+                    JOIN channel_runs r ON r.id=e.last_run WHERE e.feed='producthunt' GROUP BY 1"""))
+            days = [ended - timedelta(days=n) for n in range(ctx.config.tasks[name].options.get("back", 1) + 1)]
+            if read:
+                # Days nobody read since the last one that was, a week at most. An archive lets them be caught up.
+                newest = max(read)
+                days += [day for day in (ended - timedelta(days=n) for n in range(len(days), 8))
+                         if str(day) > newest]
+            missing = [day for day in days if read.get(str(day), "") < began]
+            return not missing, dict(days=[str(day) for day in sorted(missing)],
+                                     pages=[source(day) for day in sorted(missing)],
+                                     new=_arrived(raw, "producthunt", began))
+        if name == "news-chrome":
+            from . import news_chrome
+            progress = news_chrome._progress(raw) if raw is not None else {}
+            left, stuck = [], []
+            for site, sections in news_chrome.entries().items():
+                for section in (*sections, "search"):
+                    row = progress.get((site, section))
+                    if row and row["state"] == "done" and row["at"] >= began:
+                        continue
+                    left.append(f"{site}/{section}")
+                    if row and row["state"] == "blocked" and row["at"] > released:
+                        stuck.append(f"{site}/{section}：{row['cursor']}")
+            new = raw.execute("SELECT count(*) FROM news_articles WHERE via='本机 Chrome' AND first_seen>=?",
+                              (began,)).fetchone()[0] if daily._has(raw, "news_articles") else 0
+            return not left, dict(sections=left, blocked=stuck, new=new)
+    raise ValueError(f"{name} 不是浏览器任务")
+
+
+def stuck_now(directory, released="") -> list:
+    """The news sections that met a check since a person last said the checks were passed."""
+    from . import news_chrome
+    with library(directory) as raw:
+        progress = news_chrome._progress(raw) if raw is not None else {}
+    return [f"{site}/{section}：{row['cursor']}" for (site, section), row in sorted(progress.items())
+            if row["state"] == "blocked" and row["at"] > released]
+
+
+def _arrived(raw, feed, since) -> int:
+    """Entries of a feed that were first stored since that moment."""
+    if not daily._has(raw, "channel_entries"):
+        return 0
+    return raw.execute("SELECT count(*) FROM channel_entries e JOIN channel_runs r ON r.id=e.first_run "
+                       "WHERE e.feed=? AND r.observed>=?", (feed, since)).fetchone()[0]
+
+
+def todo(db, key, title, detail, at, *, state=None, page=None, note=None):
+    """Open a to-do, or bring an open one up to date. A blocked one stays blocked until someone resumes it."""
+    row = db.execute("SELECT * FROM todos WHERE key=?", (key,)).fetchone()
+    if row and row["state"] != "done":
+        state = state or row["state"]
+        with db:
+            db.execute("UPDATE todos SET title=?, state=?, updated=?, detail=?, page=coalesce(?, page), "
+                       "note=coalesce(?, note) WHERE key=?",
+                       (title, state, at, json.dumps(detail, ensure_ascii=False), page, note, key))
+        return state
+    with db:
+        db.execute("""INSERT INTO todos (key, title, state, opened, updated, detail, page, note)
+                      VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET title=excluded.title,
+                      state=excluded.state, opened=excluded.opened, updated=excluded.updated, closed='',
+                      detail=excluded.detail, page=excluded.page, note=excluded.note""",
+                   (key, title, state or "open", at, at, json.dumps(detail, ensure_ascii=False), page or "", note or ""))
+    return state or "open"
+
+
+def close(db, key, at):
+    with db:
+        db.execute("UPDATE todos SET state='done', closed=?, updated=? WHERE key=? AND state!='done'", (at, at, key))
+
+
+def hand_over(ctx, path, key, title, detail) -> daily.Ran:
+    """Give one piece of browser work to the user's own agent program. It gets the task on standard input,
+    and what it did is read back from the libraries afterwards, not from what it says."""
+    task = dict(task=key, title=title, guide=BROWSER[key][1], detail=detail, data_dir=str(ctx.directory),
+                repository=str(daily.catalog.ROOT), rules="AGENTS.md 的“本机浏览器采集”一节")
+    # The agent needs the user's own environment to find its browser. API keys are never part of that.
+    environment = {name: value for name, value in os.environ.items()
+                   if not name.startswith(("OPENAI_", "ANTHROPIC_", "CLAUDE_CODE_", "CODEX_API_"))}
+    try:
+        return daily._spawn([str(path)], ctx.config.agent_timeout, environment, ctx.echo,
+                            given=json.dumps(task, ensure_ascii=False), cwd=str(daily.catalog.ROOT))
+    except OSError as exc:
+        # A file that is there and marked as a program can still be none, a script without its first line say.
+        return daily.Ran(126, err=f"浏览器 agent 程序启动不了：{exc}")
+
+
+def _read_in(detail, text) -> Outcome:
+    new = detail.get("new", 0)
+    return Outcome("ok" if new else "empty", new, f"{text}，新增 {new} 条" if new else f"{text}，没有新增")
+
+
+def _waiting(row, detail) -> str:
+    """Why this work has to wait for a person, or nothing.
+
+    Someone saying so counts until they take it back. A section that met a check stops its own site only:
+    the work as a whole waits when no other site is left to go on with.
+    """
+    if row and row["state"] == "blocked" and row["page"]:
+        return row["note"] or "等人在浏览器里完成验证"
+    stuck = detail.get("blocked", ())
+    sites = {section.split("/")[0] for section in detail.get("sections", ())}
+    if stuck and sites <= {entry.split("/")[0] for entry in stuck}:
+        return "；".join(stuck)
+    return ""
+
+
+def browse(ctx, db, name, start, helper) -> Outcome | None:
+    """One browser task. Returns how it stands now, or None when nothing changed since the last look.
+
+    The program never touches a browser. Work goes to the user's agent program at most once in a slot,
+    and never while it is waiting for a person.
+    """
+    title, _ = BROWSER[name]
+    row = db.execute("SELECT * FROM todos WHERE key=?", (name,)).fetchone()
+    released = row["resumed"] if row else ""
+    done, detail = wanted(ctx, name, start, released)
+    state = daily._state(db, name)
+    seen = state["outcome"] if state["slot"] == stamp(start) else ""  # How this slot's last look ended.
+    if done:
+        close(db, name, stamp(ctx.clock()))
+        return _read_in(detail, "浏览器读到的内容已经入库")
+    if held := _waiting(row, detail):
+        # A site asked for a person. Nothing is sent to it again until someone says the page is readable.
+        todo(db, name, title, detail, stamp(ctx.clock()), state="blocked", note=held)
+        return None if seen == "blocked" else Outcome("blocked", note=held)
+    # A block that was read off the sections lifts itself once they have moved on.
+    todo(db, name, title, detail, stamp(ctx.clock()), state="open", note="")
+    if helper and not (row and row["state"] != "done" and row["handed"] >= stamp(start)):
+        with db:
+            db.execute("UPDATE todos SET handed=? WHERE key=?", (stamp(ctx.clock()), name))
+        ran = hand_over(ctx, helper, name, title, detail)
+        row = db.execute("SELECT * FROM todos WHERE key=?", (name,)).fetchone()
+        done, detail = wanted(ctx, name, start, released)
+        at = stamp(ctx.clock())
+        if done:
+            close(db, name, at)
+            return _read_in(detail, "浏览器 agent 读到的内容已经入库")
+        if held := _waiting(row, detail):
+            todo(db, name, title, detail, at, state="blocked", note=held)
+            return Outcome("blocked", note=held)
+        todo(db, name, title, detail, at)
+        if ran.timed_out:
+            return Outcome("timeout", note=f"浏览器 agent 超过 {int(ctx.config.agent_timeout // 60)} 分钟被结束，还没做完")
+        if ran.code:
+            return Outcome("error", note=f"浏览器 agent 以状态 {ran.code} 结束。{_last_line(ran.err)}")
+        return Outcome("partial", note="浏览器 agent 运行过了，还有没读到的，见 ./news daily todo")
+    if seen and seen != "blocked":
+        return None
+    return Outcome("todo", note="等人或有浏览器能力的 agent 来做，见 ./news daily todo")
+
+
+def collect(ctx, db, tick, *, chosen=(), force=False, within=None) -> list[tuple[str, Outcome]]:
+    """Do every collecting task that is due, the most frequent first. One that fails leaves the others alone.
+
+    within is how many seconds a round may take. What would not fit is left for the next call, so that
+    the lists that turn over fastest are never kept waiting by a long task.
+    """
+    config, results = ctx.config, []
+    order = sorted((task for task in config.tasks.values() if not chosen or task.id in chosen),
+                   key=lambda task: task.every)
+    due, waiting, again, starts = [], [], {}, {}
+    for task in order:
+        place, start, state = daily.standing(db, task, ctx.now, config)
+        starts[task.id] = start
+        if place == "off" and not (chosen and force):
+            continue
+        if task.browser:
+            # Looked at on every call until it is done: someone else does the work, and may finish any time.
+            if place != "done" or force:
+                waiting.append(task.id)
+        elif place == "due" or force:
+            due.append(task.id)
+            if state["slot"] == stamp(start) and state["outcome"] in ("partial", "timeout", "error",
+                                                                      "resting") and not force:
+                # Only what the last attempt left unread is asked for again.
+                again[task.id] = json.loads(state["unfinished"])
+    began = ctx.clock()
+    if idle := daily.resting(db, began):
+        ctx.say("这些网站前不久挡住了程序，到时间之前所有任务都不请求它们：" + "、".join(
+            f"{host}（{daily.moment(until).astimezone():%m-%d %H:%M} 前）" for host, until in idle.items()))
+    queue, retried = steps(ctx, due, again), set()
+    while queue:
+        step = queue.pop(0)
+        spent = (ctx.clock() - began).total_seconds()
+        # A step that would overrun waits for the next round, unless this round has only just begun:
+        # one too long for any round must still get its turn.
+        if within and spent > within / 5 and spent + _usual(db, list(step.tasks)) > within:
+            for name in step.tasks:
+                results.append((name, Outcome("deferred", note=f"这一轮已经用了 {int(spent // 60)} 分钟，留到下一轮")))
+                ctx.say(f"· {config.tasks[name].title}：{daily.NAMES['deferred']}")
+            continue
+        ctx.say("· " + "、".join(config.tasks[name].title for name in step.tasks))
+        at = ctx.clock()
+        ended = perform(ctx, step, daily.resting(db, at))
+        if any(outcome.status == "busy" for outcome, _ in ended.values()) and id(step) not in retried:
+            # Whoever holds the library is usually done within minutes. Once more at the end of this round.
+            retried.add(id(step))
+            queue.append(step)
+            ctx.say("    采集库正被另一个任务使用，这一轮最后再试一次")
+            continue
+        for name, (outcome, ran) in ended.items():
+            if outcome.status != "busy":
+                for host, until in outcome.hosts.items():
+                    daily.rest(db, host, until, stamp(at), name, outcome.note)
+                daily._settle(db, tick, name, at, ran.seconds / len(ended), outcome, starts[name], config, ran)
+            results.append((name, outcome))
+            ctx.say(f"    {config.tasks[name].title}：{daily.NAMES[outcome.status]}。{outcome.note}")
+    helper = agent(config) if waiting else None
+    for name in waiting:
+        outcome = browse(ctx, db, name, starts[name], helper)
+        if outcome is None:
+            continue
+        daily._settle(db, tick, name, ctx.clock(), 0, outcome, starts[name], config)
+        results.append((name, outcome))
+        ctx.say(f"· {config.tasks[name].title}：{daily.NAMES[outcome.status]}。{outcome.note}")
+    return results
+
+
+def _usual(db, names) -> float:
+    """How long these tasks took the last time they went well. Unknown ones count as a minute."""
+    total = 0.0
+    for name in names:
+        row = db.execute("SELECT seconds FROM attempts WHERE task=? AND outcome IN ('ok','empty') "
+                         "ORDER BY id DESC LIMIT 1", (name,)).fetchone()
+        total += row[0] if row else 60.0
+    return total

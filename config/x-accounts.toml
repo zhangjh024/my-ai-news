@@ -1,0 +1,67 @@
+# X 固定名单的数字 ID。FxTwitter 按 ID 读时间线。按用户名查 ID 经常返回 404，所以存在这里。
+# 收哪些账号以 docs/sources/x/x.md 为准，这个文件只补 ID。
+#
+# 新增账号或账号改名：先改 x.md，再运行 ./news x-accounts --fill。改名后 ID 不变，程序按旧 ID 认出新名字。
+# checked 是写入时核对过用户名和 ID 对得上的日期（UTC）。
+# 有的账号还有 feed，是它在采集库里用的名字，一般是改名前的旧名。删掉会让以前存的内容接不上。
+# x.md 里已经没有的账号，程序不删它这一行。它可能是改了名，旧 ID 还要用来认人。
+
+[accounts]
+OpenAI = { id = "4398626122", checked = 2026-12-23 }
+OpenAIDevs = { id = "1633874951508721686", checked = 2026-12-23 }
+ChatGPT = { id = "1714438092655149056", checked = 2026-12-23 }
+AnthropicAI = { id = "1353836358901501952", checked = 2026-12-23 }
+claudeai = { id = "1943306828697550848", checked = 2026-12-23 }
+ClaudeDevs = { id = "2024518793679294464", checked = 2026-12-23 }
+GoogleAI = { id = "33838201", checked = 2026-12-23 }
+GoogleDeepMind = { id = "4783690002", checked = 2026-12-23 }
+GeminiApp = { id = "1806359170830172162", checked = 2026-12-23 }
+GoogleLabs = { id = "163975783", checked = 2026-12-23 }
+antigravity = { id = "1965856473084473347", checked = 2026-12-23 }
+SpaceXSI = { id = "1661523610111193088", checked = 2026-12-23 }
+build = { id = "1695890961094909952", checked = 2026-12-23 }
+AIatMeta = { id = "1034844617261248512", checked = 2026-12-23 }
+Alibaba_Qwen = { id = "1753339277386342400", checked = 2026-12-23 }
+deepseek_ai = { id = "1714580962569588736", checked = 2026-12-23 }
+MistralAI = { id = "1667249535519805451", checked = 2026-12-23 }
+MSFTResearch = { id = "21457289", checked = 2026-12-23 }
+NVIDIAAI = { id = "740238495952736256", checked = 2026-12-23 }
+huggingface = { id = "778764142412984320", checked = 2026-12-23 }
+perplexity_ai = { id = "1599587232175849472", checked = 2026-12-23 }
+llama_index = { id = "1604278358296055808", checked = 2026-12-23 }
+arena = { id = "1641378826537295874", checked = 2026-12-23 }
+ArtificialAnlys = { id = "1743487864934162432", checked = 2026-12-23 }
+sama = { id = "1605", checked = 2026-12-23 }
+thenanyu = { id = "16950370", checked = 2026-12-23 }
+trq212 = { id = "352806502", checked = 2026-12-23 }
+_catwu = { id = "974757274206978049", checked = 2026-12-23 }
+steipete = { id = "25401953", checked = 2026-12-23 }
+DarioAmodei = { id = "874126509245476864", checked = 2026-12-23 }
+alexalbert__ = { id = "1380719534970040322", checked = 2026-12-23 }
+bcherny = { id = "159337660", checked = 2026-12-23 }
+demishassabis = { id = "1482581556", checked = 2026-12-23 }
+sundarpichai = { id = "14130366", checked = 2026-12-23 }
+joshwoodward = { id = "206546319", checked = 2026-12-23 }
+_philschmid = { id = "1141052916570214400", checked = 2026-12-23 }
+satyanadella = { id = "20571756", checked = 2026-12-23 }
+DrJimFan = { id = "1007413134", checked = 2026-12-23 }
+ClementDelangue = { id = "186420551", checked = 2026-12-23 }
+realmadhuguru = { id = "1462843067208278021", checked = 2026-12-23 }
+drfeifei = { id = "130745589", checked = 2026-12-23 }
+amasad = { id = "166138615", checked = 2026-12-23 }
+rauchg = { id = "15540222", checked = 2026-12-23 }
+hwchase17 = { id = "2728439146", checked = 2026-12-23 }
+ryolu_ = { id = "18233920", checked = 2026-12-23 }
+simonw = { id = "12497", checked = 2026-12-23 }
+levie = { id = "914061", checked = 2026-12-23 }
+karpathy = { id = "33836629", checked = 2026-12-23 }
+swyx = { id = "33521530", checked = 2026-12-23 }
+AndrewYNg = { id = "216939636", checked = 2026-12-23 }
+_akhaliq = { id = "2465283662", checked = 2026-12-23 }
+rowancheung = { id = "1314686042", checked = 2026-12-23 }
+petergyang = { id = "84490044", checked = 2026-12-23 }
+danshipper = { id = "19829693", checked = 2026-12-23 }
+garrytan = { id = "11768582", checked = 2026-12-23 }
+mattturck = { id = "247785677", checked = 2026-12-23 }
+nikunj = { id = "30405893", checked = 2026-12-23 }
+adityaag = { id = "974861", checked = 2026-12-23 }

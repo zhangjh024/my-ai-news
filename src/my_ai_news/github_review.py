@@ -200,30 +200,67 @@ def _run(directory, db, day, version, earlier, groups, client, recheck, *, readm
         return applied
 
     tasks = _tasks(groups, earlier, readme=readme)
+    # A repository that fails its check twice is set aside, as in the other reviews. The batches after it still go out.
     return brief_clients.run_batches(tasks, read, workers, save, validate,
-                                     "GitHub README 分析" if readme else "GitHub 分析")
+                                     "GitHub README 分析" if readme else "GitHub 分析", defer_invalid=True)
 
 
-def execute(directory, *, on=None, status=False, client=None, limit=None, recheck=None, readme=False):
+def _days(directory, since):
+    """The observation days from this one on that hold anything, oldest first.
+
+    An entry belongs to the last day it was seen, so a day is never empty merely because it was read again later.
+    """
+    with state.read_database(directory) as raw:
+        if not raw.execute("SELECT 1 FROM sqlite_master WHERE name='channel_runs'").fetchone():
+            raise ValueError("没有 GitHub 采集记录，请先采集")
+        today = datetime.now(timezone.utc).date().isoformat()
+        return sorted({m.day for m in judge.materials(raw, [], since.isoformat(), today, {"github"})
+                       if m.feed in FEEDS})
+
+
+def execute(directory, *, on=None, since=None, status=False, client=None, limit=None, recheck=None, readme=False):
+    """since goes through every observation day from that one on, so a day collected after the last
+    review is not passed over when a newer day already exists."""
     if limit is not None and limit < 1:
         raise ValueError("--limit 必须为正整数")
     if recheck and (status or limit):
         raise ValueError("--recheck 不能和 --limit 或 --status 一起使用")
-    day = on.isoformat() if on else None
-    if status:
-        return _execute(directory, day, True, client, limit, readme=readme)
-    if not (directory / "news.sqlite3").is_file():
+    if since and (on or recheck):
+        raise ValueError("--since 不能和 --on 或 --recheck 一起使用")
+    if not status and not (directory / "news.sqlite3").is_file():
         raise ValueError("没有采集库，请先采集 GitHub")
+    days = _days(directory, since) if since else [on.isoformat() if on else None]
+    if since and not days:
+        return f"{since} 起没有 GitHub 观察日，未调用模型。"
+    if status:
+        return "\n\n".join(_execute(directory, day, True, client, limit, readme=readme) for day in days)
     # Don't hold the collector or a SQLite write transaction while calling the reader.
     with (directory / ".github-review.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise ValueError("已有 GitHub 筛选任务在运行") from exc
-        return _execute(directory, day, False, client, limit, recheck, readme=readme)
+        from . import http
+        reports, left = [], False
+        # One reader of pages for the whole run: once GitHub says no, the days that follow do not ask it again.
+        fetcher = http.Client() if readme else None
+        for day in days:
+            try:
+                reports.append(_execute(directory, day, False, client, limit, recheck, readme=readme, fetcher=fetcher))
+            except brief_clients.InvalidItems as exc:
+                # Every batch of this day was tried, and some repositories failed their checks. They wait
+                # for the next run. The days after this one still get their turn.
+                reports.append(str(exc))
+                left = True
+            except ValueError as exc:
+                # The reader itself gave out, and would do so for every later day. What was stored stays.
+                raise ValueError("\n\n".join([*reports, str(exc)])) from exc
+        if left:
+            raise ValueError("\n\n".join(reports))
+        return "\n\n".join(reports)
 
 
-def _execute(directory, day, status, client, limit, targets=None, *, readme=False):
+def _execute(directory, day, status, client, limit, targets=None, *, readme=False, fetcher=None):
     day, earlier, rows = _snapshot(directory, day)
     version = judge.standard()
     recheck = None
@@ -235,7 +272,8 @@ def _execute(directory, day, status, client, limit, targets=None, *, readme=Fals
         recheck = {}
     with judge.screened(directory, create=not status) as db:
         if readme:
-            return _review_readmes(directory, db, day, version, earlier, rows, status, client, limit, bool(targets))
+            return _review_readmes(directory, db, day, version, earlier, rows, status, client, limit, bool(targets),
+                                   fetcher)
         done, rules, groups = _plan(rows, db, version, recheck)
         summary = f"GitHub {day} UTC 观察日，"
         if recheck:
@@ -285,7 +323,7 @@ def _readme_plan(rows, known, version, force=False):
     return before, sorted(pending.values(), key=lambda group: not group[0].initial), previous
 
 
-def _review_readmes(directory, db, day, version, earlier, rows, status, client, limit, force):
+def _review_readmes(directory, db, day, version, earlier, rows, status, client, limit, force, fetcher=None):
     from . import github_readme
 
     known = judge._known(db)
@@ -296,7 +334,7 @@ def _review_readmes(directory, db, day, version, earlier, rows, status, client, 
              f"待补采 {needs} 组，已有正文待分析 {len(pending) - needs} 组。"]
     if pending and not status:
         selected = pending[:limit]
-        fetched, failures = github_readme.collect(directory, selected)
+        fetched, failures = github_readme.collect(directory, selected, client=fetcher)
         lines.append(f"补采成功 {fetched} 个仓库。")
         lines.extend(failures)
         _, _, rows = _snapshot(directory, day)

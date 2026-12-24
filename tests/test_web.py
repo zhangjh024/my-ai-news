@@ -344,6 +344,10 @@ class WebTests(TestCase):
         result, = lib.feed({"tab": "screened"})["items"]
         self.assertEqual(result["label"], "V")
         self.assertEqual(lib.entries[result["id"]].detail["body"], body)
+        # A WeChat article is judged on its whole text, so a change past the excerpt other channels get counts.
+        with database(self.root) as db, db:
+            db.execute("UPDATE channel_bodies SET body=?", (body + "，后来改了一个字",))
+        self.assertEqual(web.Library(self.root).feed({"state": "待重判"})["matched"], 1)
 
     def test_paging_does_not_lose_items(self):
         self.seed()
