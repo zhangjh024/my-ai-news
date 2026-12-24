@@ -418,3 +418,236 @@ class TestWholeResultSet(TestCase):
             row, = snapshot(db, DAY - timedelta(days=1))
             self.assertEqual((row["repo"], row["language"], row["topics"], row["query_total"]), ("old/repo", "", "[]", None))
             self.assertIn("已取全", render_search(db, DAY - timedelta(days=1)))
+
+
+class DatedApi(FakeApi):
+    """Does not know a repository before the day it was created."""
+
+    today = DAY
+
+    def get(self, url):
+        every = self.items
+        self.items = [i for i in every if i["created_at"][:10] <= self.today.isoformat()]
+        try:
+            return super().get(url)
+        finally:
+            self.items = every
+
+
+class TestCatchUp(TestCase):
+    """A repository stays in the results for seven days. After days without a snapshot, the creation
+    days that left the window meanwhile are asked for once more."""
+
+    def setUp(self):
+        self.enterContext(patch("my_ai_news.github_search.PER_PAGE", 2))
+        self.enterContext(patch("my_ai_news.github_search.CAP", 4))
+        self.enterContext(patch("my_ai_news.github_search._clock", lambda: 0.0))
+        self.enterContext(patch("my_ai_news.github_search._sleep"))
+        self.clock = self.enterContext(patch("my_ai_news.github_search.datetime"))
+        self.clock.fromisoformat = datetime.fromisoformat
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+
+    def at(self, day, api=None):
+        self.clock.now.return_value = datetime.combine(day, datetime.min.time(), timezone.utc)
+        if api:
+            api.today = day
+
+    def test_the_days_that_left_the_window_meanwhile_are_asked_for_once_more(self):
+        from my_ai_news.github_search import reach, window
+        ago = lambda n: (DAY - timedelta(days=n)).isoformat()  # noqa: E731
+        items = [repo(1, "seen/before", 300, ago(6)), repo(2, "left/meanwhile", 250, ago(9)),
+                 repo(3, "too/old", 400, ago(11)), repo(4, "new/today", 120, ago(0))]
+        api = DatedApi(items, cap=4)
+        with database(self.root) as db:
+            self.assertEqual(reach(db, DAY), 7)                  # Nothing was ever stored: nothing to catch up on.
+            self.at(DAY - timedelta(days=4), api)
+            capture(db, api, 2)
+            self.assertIn(f"created%3A%3E{ago(11)}", api.urls[0])  # Seven days before the first capture.
+            first = snapshot(db, DAY - timedelta(days=4))
+            self.assertEqual([r["repo"] for r in first], ["seen/before", "left/meanwhile"])
+            self.assertEqual(window(first), 7)
+
+            # Three days went by without a snapshot. The window grows by those three days.
+            self.at(DAY, api)
+            self.assertEqual(reach(db, DAY), 10)
+            del api.urls[:]
+            capture(db, api, 2)
+            self.assertIn(f"created%3A%3E{ago(10)}", api.urls[0])
+            rows = snapshot(db, DAY)
+            self.assertEqual([(r["repo"], bool(r["fresh"]), r["growth"]) for r in rows],
+                             [("seen/before", False, None), ("left/meanwhile", False, None), ("new/today", True, None)])
+            self.assertEqual(window(rows), 10)
+            note = baseline(db, DAY)
+            self.assertIn("不是前一天，中间缺了 3 天", note)
+            self.assertIn("往前多查了 3 天", note)
+            self.assertNotIn("补不到", note)
+            report = render_search(db, DAY)
+            self.assertIn("最近 10 天创建", report)
+            self.assertIn(search_url(DAY, span=10), report)
+
+            # The day after, nothing was missed and the usual seven days are asked for.
+            self.at(DAY + timedelta(days=1), api)
+            del api.urls[:]
+            capture(db, api, 2)
+            self.assertIn(f"created%3A%3E{ago(6)}", api.urls[0])
+            self.assertEqual(window(snapshot(db, DAY + timedelta(days=1))), 7)
+            self.assertEqual(baseline(db, DAY + timedelta(days=1)), "")
+
+    def test_a_long_silence_is_read_back_seven_days_at_most_and_says_so(self):
+        from my_ai_news.github_search import reach
+        ago = lambda n: (DAY - timedelta(days=n)).isoformat()  # noqa: E731
+        items = [repo(1, "a/one", 300, ago(13)), repo(2, "a/two", 250, ago(14)), repo(3, "a/three", 200, ago(20))]
+        api = DatedApi(items, cap=4)
+        with database(self.root) as db:
+            self.at(DAY - timedelta(days=15), api)
+            capture(db, api, 2)
+            self.at(DAY, api)
+            self.assertEqual(reach(db, DAY), 14)
+            capture(db, api, 2)
+            self.assertEqual([r["repo"] for r in snapshot(db, DAY)], ["a/one"])
+            note = baseline(db, DAY)
+            self.assertIn("中间缺了 14 天", note)
+            self.assertIn("往前多查了 7 天", note)
+            self.assertIn("缺的天数超过 7 天，更早出了窗口的补不到。", note)
+
+    def test_past_the_cap_every_day_of_the_wider_window_is_asked(self):
+        ago = lambda n: (DAY - timedelta(days=n)).isoformat()  # noqa: E731
+        items = [repo(n + 1, f"busy/r{n}", 500 - n, ago(n)) for n in range(9)]  # Nine days, one repository each.
+        api = DatedApi(items, cap=4)
+        with database(self.root) as db:
+            self.at(DAY - timedelta(days=3), api)
+            capture(db, api, 2)
+            self.at(DAY, api)                                                     # Two days missed: nine days asked.
+            del api.urls[:]
+            capture(db, api, 2)
+            queries = [u.split("q=")[1].split("&")[0] for u in api.urls]
+            self.assertIn(f"created%3A%3E{ago(9)}", queries[0])
+            days = [q for q in queries[1:] if "%3A%3E2" not in q]
+            self.assertEqual(len(days), 9)
+            self.assertEqual(days[0], f"created%3A{ago(8)}+stars%3A%3E100")
+            rows = snapshot(db, DAY)
+            self.assertEqual(len(rows), 9)
+            self.assertIn("已取全", render_search(db, DAY))
+            from my_ai_news.github_search import window
+            self.assertEqual(window(rows), 9)
+
+    def test_the_search_page_fallback_never_reaches_further_back(self):
+        with database(self.root) as db:
+            self.at(DAY - timedelta(days=4))
+            client = Mock()
+            client.get.side_effect = [api((1, "a/b", 501), day=DAY - timedelta(days=4))]
+            capture(db, client, 1)
+            self.at(DAY)
+            client = Mock()
+            client.get.side_effect = [Restricted("HTTP 403"), search((1, "a/b", 600))]
+            capture(db, client, 1)
+            urls = [c.args[0] for c in client.get.call_args_list]
+            self.assertIn("created%3A%3E2025-12-24", urls[0])                    # Ten days back through the API.
+            self.assertEqual(urls[1], search_url(DAY))                            # Seven through the page.
+            self.assertIn("第一次出现的仓库里可能有前几天就存在的", baseline(db, DAY))
+
+    def test_a_day_read_without_reaching_back_does_not_use_up_the_catching_up(self):
+        from my_ai_news.github_search import reach, window
+        ago = lambda n: (DAY - timedelta(days=n)).isoformat()  # noqa: E731
+        items = [repo(1, "seen/before", 300, ago(11)), repo(2, "left/meanwhile", 90, ago(9)),
+                 repo(3, "left/too", 80, ago(8)), repo(4, "still/there", 200, ago(3))]
+        api = DatedApi(items, cap=4)
+        with database(self.root) as db:
+            self.at(DAY - timedelta(days=5), api)
+            capture(db, api, 2)
+            self.assertEqual([r["repo"] for r in snapshot(db, DAY - timedelta(days=5))], ["seen/before"])
+            # Three days went by, and two repositories passed a hundred stars while nobody looked. The day
+            # after, a capture that reaches back for nothing, as one made before this was known would.
+            items[1]["stargazers_count"], items[2]["stargazers_count"] = 250, 240
+            self.at(DAY - timedelta(days=1), api)
+            with patch("my_ai_news.github_search.EXTRA", 0):
+                capture(db, api, 2)
+            self.assertEqual([r["repo"] for r in snapshot(db, DAY - timedelta(days=1))], ["still/there"])
+            # Created ten to eight days ago, they were last in the window on the days nobody looked.
+            self.at(DAY, api)
+            self.assertEqual(reach(db, DAY), 11)
+            capture(db, api, 2)
+            rows = snapshot(db, DAY)
+            self.assertEqual([(r["repo"], bool(r["fresh"])) for r in rows],
+                             [("left/meanwhile", True), ("left/too", True), ("still/there", False)])
+            self.assertEqual(window(rows), 11)
+            note = baseline(db, DAY)
+            self.assertIn("前些天有几天没有完整的快照", note)
+            self.assertIn("往前多查了 4 天", note)
+            self.assertNotIn("较前一日的变化全部留空", note)
+            # Once asked for, those days are not asked for again.
+            self.at(DAY + timedelta(days=1), api)
+            self.assertEqual(reach(db, DAY + timedelta(days=1)), 7)
+
+    def test_what_the_search_page_showed_counts_for_no_day(self):
+        from my_ai_news.github_search import reach
+        with database(self.root) as db:
+            self.at(DAY - timedelta(days=4))
+            client = Mock()
+            client.get.side_effect = [api((1, "a/b", 501), day=DAY - timedelta(days=4))]
+            capture(db, client, 1)
+            self.at(DAY)
+            client = Mock()
+            client.get.side_effect = [Restricted("HTTP 403"), search((1, "a/b", 600))]
+            capture(db, client, 1)
+            # The page only showed the top of the list. Tomorrow the API is asked for what those days hid as well.
+            self.assertEqual(reach(db, DAY + timedelta(days=1)), 11)
+
+    def test_when_the_wider_window_cannot_be_read_the_usual_one_still_is(self):
+        from my_ai_news.github_search import reach, window
+        ago = lambda n: (DAY - timedelta(days=n)).isoformat()  # noqa: E731
+        items = [repo(1, "seen/before", 300, ago(10)), repo(2, "old/odd", 250, ago(9)),
+                 repo(3, "new/today", 120, ago(1))]
+        api = DatedApi(items, cap=4)
+        with database(self.root) as db:
+            self.at(DAY - timedelta(days=4), api)
+            capture(db, api, 2)
+            # Three days went by, and one old repository now answers in a way that cannot be checked.
+            items[1]["private"] = True
+            for day in (DAY, DAY + timedelta(days=1)):
+                self.at(day, api)
+                self.assertGreater(reach(db, day), 7)
+                del api.urls[:]
+                capture(db, api, 2)  # A request for the search page would not be understood by this API.
+                self.assertEqual(len(api.urls), 2)
+                self.assertNotIn(f"created%3A%3E{(day - timedelta(days=7)).isoformat()}", api.urls[0])
+                self.assertIn(f"created%3A%3E{(day - timedelta(days=7)).isoformat()}", api.urls[1])
+                rows = snapshot(db, day)
+                self.assertEqual([(r["repo"], r["source"]) for r in rows], [("new/today", "api")])
+                self.assertEqual(window(rows), 7)
+
+    def test_a_thin_snapshot_the_day_before_is_still_said_when_the_window_was_widened(self):
+        with database(self.root) as db:
+            self.at(DAY - timedelta(days=2))
+            client = Mock()
+            client.get.side_effect = [api((1, "a/b", 501), day=DAY - timedelta(days=2))]
+            capture(db, client, 1)
+            self.at(DAY - timedelta(days=1))
+            client = Mock()
+            client.get.side_effect = [Restricted("HTTP 403"),
+                                      search((1, "a/b", 600), day=DAY - timedelta(days=1), pages=80, total=800)]
+            capture(db, client, 1)
+            self.at(DAY)
+            client = Mock()
+            client.get.side_effect = [api((1, "a/b", 700), (2, "c/d", 150))]
+            capture(db, client, 1)
+            note = baseline(db, DAY)
+            self.assertIn("往前多查了 1 天", note)
+            self.assertIn("前一天的快照只有 1 / 800 个。第一次出现的仓库里可能有前一天就存在、只是没读到的。", note)
+
+    def test_a_library_last_written_before_the_query_was_kept_can_still_be_read(self):
+        import sqlite3
+        old = sqlite3.connect(self.root / "old.sqlite3")
+        old.row_factory = sqlite3.Row
+        old.execute("""CREATE TABLE github_search (day TEXT NOT NULL, position INTEGER NOT NULL,
+            page INTEGER NOT NULL, observed TEXT NOT NULL, total INTEGER NOT NULL, pages INTEGER NOT NULL,
+            repo_id INTEGER NOT NULL, repo TEXT NOT NULL COLLATE NOCASE, stars INTEGER NOT NULL,
+            description TEXT NOT NULL DEFAULT '', created TEXT NOT NULL DEFAULT '',
+            source TEXT NOT NULL DEFAULT 'page', forks INTEGER, PRIMARY KEY(day, position))""")
+        for day in (DAY - timedelta(days=1), DAY):
+            old.execute("INSERT INTO github_search VALUES (?,1,1,'t',1,1,9,'old/repo',200,'','','api',0)",
+                        (day.isoformat(),))
+        report = render_search(old, DAY)
+        old.close()
+        self.assertIn("最近 7 天创建", report)
+        self.assertIn("已取全", report)

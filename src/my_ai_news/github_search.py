@@ -4,10 +4,14 @@ The API returns the whole result set in a few requests. One query serves at
 most 1000 results, so a larger set is asked for one creation day at a time, and
 a day still past that is split by stars. The public search page is the
 fallback, and it only reaches the first pages by total stars.
+
+A repository stays in the results for seven days. After days without a snapshot
+the creation days that left the window meanwhile are asked for once more.
 """
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+from itertools import groupby
 import json
 import re
 import sqlite3
@@ -17,7 +21,7 @@ from urllib.parse import urlencode
 from lxml import etree, html
 
 from . import raw_files
-from .http import Client, CollectionError
+from .http import Client, CollectionError, Restricted
 from .readers import text
 
 SITE = "https://github.com"
@@ -26,18 +30,20 @@ PER_PAGE = 100
 API_PAGES = 10
 CAP = PER_PAGE * API_PAGES  # The search API serves at most 1000 results for one query.
 DAYS = 7
+EXTRA = 7  # After days without a snapshot, how many more creation days one capture reaches back for at most.
 SPLITS = ((101, 150), (151, 200), (201, 300), (301, 500), (501, None))
 PER_MINUTE = 9  # Unauthenticated search allows 10 requests a minute. Keep one spare.
 RISING = 20
 BATCH = 5  # Smallest group reported as a likely star-farming batch.
 _clock, _sleep = time.monotonic, time.sleep
+_CREATED = re.compile(r"created:(>?)(\d{4}-\d\d-\d\d)")
 COLUMNS = ("day", "position", "page", "observed", "total", "pages", "repo_id", "repo", "stars", "description",
            "created", "source", "forks", "query", "query_total", "language", "topics", "license", "owner_type",
            "homepage", "pushed", "size", "open_issues")
 
 
-def _query(day: date) -> str:
-    return f"created:>{day - timedelta(days=DAYS)} stars:>100"
+def _query(day: date, span: int = DAYS) -> str:
+    return f"created:>{day - timedelta(days=span)} stars:>100"
 
 
 def day_query(created: date, stars: str = ">100") -> str:
@@ -45,8 +51,8 @@ def day_query(created: date, stars: str = ">100") -> str:
     return f"created:{created.isoformat()} stars:{stars}"
 
 
-def search_url(day: date, page: int = 1) -> str:
-    params = {"q": _query(day), "type": "repositories", "s": "stars", "o": "desc"}
+def search_url(day: date, page: int = 1, span: int = DAYS) -> str:
+    params = {"q": _query(day, span), "type": "repositories", "s": "stars", "o": "desc"}
     if page > 1:
         params["p"] = str(page)
     return SITE + "/search?" + urlencode(params)
@@ -90,9 +96,10 @@ def _valid_name(name) -> bool:
             and name.split("/")[1] not in (".", ".."))
 
 
-def parse_api(data: bytes, day: date) -> SearchPage:
+def parse_api(data: bytes, day: date, span: int = DAYS) -> SearchPage:
+    """`span` is how many creation days the query asked for, counted back from `day`."""
     try:
-        return _parse_api(json.loads(data.decode("utf-8")), day)
+        return _parse_api(json.loads(data.decode("utf-8")), day, span)
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
         raise CollectionError("无法核对 GitHub 搜索接口的返回内容") from exc
 
@@ -127,7 +134,7 @@ def _details(item) -> dict:
     )
 
 
-def _parse_api(result, day):
+def _parse_api(result, day, span):
     total, items = result["total_count"], result["items"]
     if result["incomplete_results"] is not False:
         raise CollectionError("搜索接口提示结果不完整")
@@ -135,7 +142,7 @@ def _parse_api(result, day):
     if (type(total) is not int or not 0 <= total < 2**63 or type(items) is not list
             or len(items) > min(PER_PAGE, total)):
         raise CollectionError("搜索接口的总数或条数异常")
-    earliest = day - timedelta(days=7)
+    earliest = day - timedelta(days=span)
     rows, ids = [], set()
     for item in items:
         rid, name, count = item["id"], item["full_name"], item["stargazers_count"]
@@ -249,8 +256,8 @@ class _Reader:
     """All API requests of one capture. Results can shift between requests, so keep
     each repository once and let the stored totals show whether the set is whole."""
 
-    def __init__(self, client: Client, day: date, keep: raw_files.Keep):
-        self.client, self.day, self.keep = client, day, keep
+    def __init__(self, client: Client, day: date, keep: raw_files.Keep, span: int = DAYS):
+        self.client, self.day, self.keep, self.span = client, day, keep, span
         self.pacer = _Pacer()
         self.found: list[dict] = []
         self.totals: list[int] = []
@@ -269,7 +276,7 @@ class _Reader:
             observed = _stamp(self.day)
             self.requests += 1
             self.keep.save(data, observed, url=url, query=query, page=number)
-            page = parse_api(data, self.day)
+            page = parse_api(data, self.day, self.span)
             if number == 1 and split and page.total > CAP:
                 return True
             for row in page.rows:
@@ -286,12 +293,12 @@ class _Reader:
         return False
 
 
-def _from_api(client: Client, day: date, keep: raw_files.Keep) -> list[tuple]:
-    """The seven-day query first. Past the cap, one query per creation day, and a
+def _from_api(client: Client, day: date, keep: raw_files.Keep, span: int = DAYS) -> list[tuple]:
+    """The whole window in one query first. Past the cap, one query per creation day, and a
     day still past it is split by stars."""
-    reader = _Reader(client, day, keep)
-    if reader.collect(_query(day), split=True):
-        for offset in range(DAYS - 1, -1, -1):
+    reader = _Reader(client, day, keep, span)
+    if reader.collect(_query(day, span), split=True):
+        for offset in range(span - 1, -1, -1):
             created = day - timedelta(days=offset)
             if reader.collect(day_query(created), split=True):
                 for low, high in SPLITS:
@@ -336,12 +343,48 @@ def _from_pages(client: Client, day: date, limit: int, keep: raw_files.Keep) -> 
     return [_record(day, position, item, total, pages, "page") for position, item in enumerate(found, 1)]
 
 
+def _asked(db: sqlite3.Connection, day: date) -> dict[date, date]:
+    """For each earlier day whose snapshot came through the API, the earliest creation day it asked for.
+
+    The search page only shows the top of the list, so a day read that way has asked for nothing whole.
+    """
+    found = {}
+    rows = db.execute("SELECT day, query FROM github_search WHERE day<? AND day>=? AND source='api' "
+                      "GROUP BY day, query ORDER BY day", (day.isoformat(),
+                                                           (day - timedelta(days=DAYS + EXTRA)).isoformat()))
+    for when, group in groupby(rows, key=lambda row: row["day"]):
+        found[date.fromisoformat(when)] = date.fromisoformat(when) - timedelta(days=window(list(group)) - 1)
+    return found
+
+
+def reach(db: sqlite3.Connection, day: date) -> int:
+    """How many creation days a capture on `day` asks for.
+
+    A repository is in the results for seven days. One created on a day whose last day in the window
+    went by without a whole snapshot may have come and gone unseen. It can still be found by its
+    creation day, with the stars it has now, so the window reaches back to the oldest such day, EXTRA
+    days at most. A day that an earlier, wider capture already asked for is not asked for again. What
+    left the window before the first snapshot ever is not this library's to catch up on.
+    """
+    first = db.execute("SELECT min(day) FROM github_search").fetchone()[0]
+    if not first or first >= day.isoformat():
+        return DAYS
+    began, asked, oldest = date.fromisoformat(first), _asked(db, day), None
+    for back in range(DAYS, DAYS + EXTRA):
+        created = day - timedelta(days=back)
+        last = created + timedelta(days=DAYS - 1)  # The last day it was in the usual window.
+        if last >= began and not any(when >= last and since <= created for when, since in asked.items()):
+            oldest = created
+    return (day - oldest).days + 1 if oldest else DAYS
+
+
 def capture(db: sqlite3.Connection, client: Client, limit: int, *, api: bool = True) -> date:
     """Keep the first snapshot of each UTC day.
 
     The API gives the whole result set. When it cannot be read or checked, fall
-    back to the first `limit` pages of the public search page. Every response is
-    also kept as a file for a while, next to the database.
+    back to the first `limit` pages of the public search page, which never reach
+    further back than the usual window. Every response is also kept as a file for
+    a while, next to the database.
     """
     day = datetime.now(timezone.utc).date()
     if db.execute("SELECT 1 FROM github_search WHERE day=?", (day.isoformat(),)).fetchone():
@@ -351,10 +394,17 @@ def capture(db: sqlite3.Connection, client: Client, limit: int, *, api: bool = T
     root = raw_files.root_of(db, "github")
     records = None
     if api:
-        try:
-            records = _from_api(client, day, raw_files.Keep(root, day, "search-api"))
-        except CollectionError:
-            records = None
+        # The wider window first. When it cannot be read, the usual one is still asked for: one old creation
+        # day that keeps failing must not leave only the search page, day after day. A host that has stopped
+        # answering is not asked again.
+        for span in dict.fromkeys((reach(db, day), DAYS)):
+            try:
+                records = _from_api(client, day, raw_files.Keep(root, day, "search-api"), span)
+                break
+            except Restricted:
+                break
+            except CollectionError:
+                continue
     if records is None:
         records = _from_pages(client, day, limit, raw_files.Keep(root, day, "search-page"))
     with db:
@@ -385,6 +435,20 @@ def snapshot(db: sqlite3.Connection, day: date) -> list[sqlite3.Row]:
 def complete(rows) -> bool:
     """Whether a snapshot holds every result the search reported."""
     return len(rows) == rows[-1]["total"] and len({row["total"] for row in rows}) == 1
+
+
+def window(rows) -> int:
+    """How many creation days a stored snapshot asked for, read back from its own queries.
+
+    Rows saved before the query was kept say nothing, and count as the usual window.
+    """
+    day, spans = date.fromisoformat(rows[0]["day"]), [DAYS]
+    # A library that was last written before the query was kept has no such column when it is only read.
+    for query in {row["query"] if "query" in row.keys() else "" for row in rows}:
+        if found := _CREATED.search(query or ""):
+            # created:>DAY leaves that day out. created:DAY is that one day.
+            spans.append((day - date.fromisoformat(found[2])).days + (not found[1]))
+    return max(spans)
 
 
 def highlights(rows) -> tuple[list, list]:
@@ -448,13 +512,22 @@ def baseline(db: sqlite3.Connection, day: date) -> str:
     if not earlier:
         return "这是本地第一份快照，没有可对照的记录，全部仓库都算第一次出现。"
     whole = earlier["kept"] == earlier["total"] == earlier["low"]
+    today = db.execute("SELECT * FROM github_search WHERE day=?", (day.isoformat(),)).fetchall()
+    extra = window(today) - DAYS if today else 0
+    caught = (f"这次把建库日期的范围往前多查了 {extra} 天，这几天里出了窗口的仓库也算第一次出现，"
+              "star 数是今天的。")
     if earlier["day"] != (day - timedelta(days=1)).isoformat():
+        missed = (day - date.fromisoformat(earlier["day"])).days - 1
+        if extra:
+            note = f"上一份快照在 {earlier['day']}，不是前一天，中间缺了 {missed} 天。{caught}较前一日的变化全部留空。"
+            return note + (f"缺的天数超过 {EXTRA} 天，更早出了窗口的补不到。" if missed > EXTRA else "")
         return (f"上一份快照在 {earlier['day']}，不是前一天。较前一日的变化全部留空，"
                 "第一次出现的仓库里可能有前几天就存在的。")
-    if not whole:
-        return (f"前一天的快照只有 {earlier['kept']} / {earlier['total']} 个。"
-                "第一次出现的仓库里可能有前一天就存在、只是没读到的。")
-    return ""
+    partial = "" if whole else (f"前一天的快照只有 {earlier['kept']} / {earlier['total']} 个。"
+                                "第一次出现的仓库里可能有前一天就存在、只是没读到的。")
+    if extra:
+        return "前些天有几天没有完整的快照，那时出了窗口的仓库还没补过。" + caught + partial
+    return partial
 
 
 def _over_cap(row) -> bool:
@@ -475,8 +548,9 @@ def render_search(db: sqlite3.Connection, day: date, *, everything: bool = False
         coverage = "分页期间结果有变化，可能不完整"
     else:
         coverage = "只读了部分结果"
+    span = window(rows)
     lines = [f"# GitHub 新仓库搜索 · {day}", "",
-             f"[查看搜索条件]({search_url(day)}) · 最近 7 天创建，超过 100 星。",
+             f"[查看搜索条件]({search_url(day, span=span)}) · 最近 {span} 天创建，超过 100 星。",
              f"来源：{source}。{coverage}，收录候选 {len(rows)} / {last['total']}。",
              "", "按 UTC 记录。变化是同一仓库编号与前一日快照的总星数之差，缺少对照时留空。",
              "尚未核实 AI 相关性、项目质量或 star 真实性。"]

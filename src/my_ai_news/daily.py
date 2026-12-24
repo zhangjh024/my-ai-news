@@ -763,5 +763,5 @@ def main(args) -> int:
         else:
             print(daily_report.todo_list(directory, as_json=args.json))
     else:
-        print(daily_report.schedule(directory, args.output))
+        print(daily_report.schedule(directory, args.output, args.task or ()))
     return 0

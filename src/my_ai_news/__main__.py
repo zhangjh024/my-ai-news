@@ -607,7 +607,9 @@ def main() -> int:
     doing.add_argument("--page", metavar="URL", help="要人去验证的那个页面")
     doing.add_argument("--note", help="卡在哪里、做到哪一步")
     timer = parts.add_parser("schedule", help="生成 launchd 和 cron 的写法，只显示或写到指定目录，不安装")
-    timer.add_argument("--output", type=Path, metavar="目录", help="把两个 launchd 文件写到这个目录")
+    timer.add_argument("--output", type=Path, metavar="目录", help="把 launchd 文件写到这个目录")
+    timer.add_argument("--task", action="append", metavar="ID",
+                       help="只为指定的采集任务生成一个定时，可重复。用来先给补不回来的几项定时，别的照旧手动运行")
     for part in (going, shown, weekly, doing, timer):
         part.add_argument("--data-dir", type=Path, help="与 gather 使用同一目录")
     collect = commands.add_parser("collect", help="采集并保存增量，首次只建基线")

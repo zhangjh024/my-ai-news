@@ -79,10 +79,25 @@ CREATE TABLE IF NOT EXISTS channel_gaps (
     note TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS channel_gap_feeds ON channel_gaps(feed, id);
+-- What a board showed in one reading, row by row. An entry holds only the newest numbers of the rows that
+-- were kept. Here every reading stays, also of rows that never became an entry, so two readings can be
+-- compared later. metrics is a JSON object of what the board said about the row then.
+CREATE TABLE IF NOT EXISTS channel_readings (
+    run INTEGER NOT NULL REFERENCES channel_runs(id),
+    feed TEXT NOT NULL,
+    uid TEXT NOT NULL,
+    rank INTEGER,
+    metrics TEXT NOT NULL,
+    PRIMARY KEY(run, uid)
+);
+CREATE INDEX IF NOT EXISTS channel_reading_rows ON channel_readings(feed, uid, run);
 """
 # Sources that only show what is current. Nothing older can be asked for, so two readings
 # that share no entry may have missed what came and went in between.
 _CURRENT_ONLY = ("v2ex", "forum/", "jike/", "wechat/", "hf-blog", "news/", "linuxdo")
+# Boards whose every reading is kept row by row in channel_readings. GitHub and the papers have
+# snapshot tables of their own, and a Product Hunt day is an entry of its own.
+_EVERY_READING = ("models", "skills", "terminal-bench", "arena")
 TURNOVER, LAG, NO_EDITION = "列表断档", "归档滞后", "论文缺期"
 NOTHING = "没有读到帖子"
 ARCHIVE_SLACK = timedelta(hours=6)  # Nine boards together rarely go this long without a post.
@@ -113,6 +128,8 @@ class Batch:
     latest: datetime | None = None  # The newest moment an archive had anything for, kept or not.
     # Everything the list showed, kept or not, for a reading that keeps only part of it.
     window: tuple[str, ...] = ()
+    # Every row a board showed, as (uid, rank, what it said about the row), when that is more than the items.
+    board: tuple[tuple[str, int | None, dict], ...] = ()
 
 
 def _github(db, client, *, search_pages=None):
@@ -130,6 +147,10 @@ def _github(db, client, *, search_pages=None):
                 f"今天第一次出现 {len(fresh)} 个，涨得快 {len(rising)} 个")
         if marked := sum(row["repo_id"] in suspect for row in rows):
             note += f"，其中疑似成批刷量 {marked} 个"
+        # After days without a snapshot the capture also asked for the creation days that left the window meanwhile.
+        span = github_search.window(found)
+        if span > github_search.DAYS:
+            note += f"，断档后把建库日期的范围往前多查了 {span - github_search.DAYS} 天"
     else:
         day = trending.capture(db, client, datetime.now(timezone.utc))
         rows = db.execute("SELECT * FROM github_trending WHERE day=? ORDER BY rank", (day.isoformat(),)).fetchall()
@@ -146,7 +167,7 @@ def _github(db, client, *, search_pages=None):
         metrics = dict(observed=(row["seen"] or row["observed"]) if not search_pages else row["observed"],
                        repo=repo, repo_id=rid, stars=row["stars"])
         if search_pages:
-            via = github_search.search_url(day, row["page"] if row["source"] == "page" else 1)
+            via = github_search.search_url(day, row["page"] if row["source"] == "page" else 1, span)
             metrics.update(rank=row["position"], growth=row["growth"], fresh=bool(row["fresh"]),
                            created=row["created"])
             if batch := suspect.get(rid):
@@ -436,10 +457,11 @@ def _bench(client):
 
 
 def _models(client):
-    chosen = models.sample(client, [1, 2, 3])
+    listed, chosen = models.reading(client, [1, 2, 3])
     items = [Signal(m.name, m.name, m.url, via=models.LIST,
                     metrics=dict(rank=m.rank, group=m.group, relation=m.relation)) for m in chosen]
-    return Batch(items, "仅核对前三项公开模型卡片和关系树，未下载权重")
+    return Batch(items, f"仅核对前三项公开模型卡片和关系树，未下载权重。首页 {len(listed)} 行的名次和读数另存",
+                 board=tuple((row.name, row.rank, row.numbers()) for row in listed))
 
 
 def _begin(db, feed, observed, day=None):
@@ -529,6 +551,12 @@ def _record(db, feed, observed, batch, *, run=None):
     note = batch.note
     if len(seen) > len(accepted):
         note += f" 排除更新日志或版本说明 {len(seen) - len(accepted)} 条"
+    shown = ()
+    if feed in _EVERY_READING:
+        # A board is kept as it stood: every row it listed, or else its items, with what this reading said.
+        shown = batch.board or tuple((item.uid, item.metrics.get("rank"), item.metrics) for item in batch.items)
+        if not all(uid for uid, _, _ in shown) or len({uid for uid, _, _ in shown}) != len(shown):
+            raise CollectionError("榜单读数缺条目编号或编号重复")
     with db:
         if run is None:
             run = _begin(db, feed, observed)
@@ -561,6 +589,10 @@ def _record(db, feed, observed, batch, *, run=None):
         """, ((feed, uid, body, run) for uid, body in batch.bodies.items() if uid in kept))
         if batch.store:
             batch.store(db, run, kept)
+        # A rank that is not a whole number stays in the metrics only.
+        db.executemany("INSERT INTO channel_readings VALUES (?, ?, ?, ?, ?)", (
+            (run, feed, uid, rank if type(rank) is int else None, json.dumps(numbers, ensure_ascii=False))
+            for uid, rank, numbers in shown))
         first = db.execute("SELECT count(*) FROM channel_entries WHERE first_run=?", (run,)).fetchone()[0]
     if batch.paper_link:
         return note

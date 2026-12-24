@@ -16,6 +16,11 @@ from . import daily, daily_collect, daily_process
 from .daily import KINDS, NAMES, book, library, moment, spoken, stamp
 
 CURRENT_ONLY = ("v2ex", "forum/", "jike/", "wechat/", "hf-blog", "linuxdo")
+# Boards of which a day that was not read cannot be asked for again, by the task that reads them.
+# The papers and Product Hunt can be read back, and say so in their own way.
+BOARDS = {"trending": "过去的日榜要不回来",
+          "github-search": "仓库靠断档后的补查补回来，那几天的 star 数补不了",
+          "models": "过去的榜要不回来"}
 
 
 def local(text, *, day=True) -> str:
@@ -66,6 +71,17 @@ def holes(directory, config, now, days=7) -> dict:
                     quiet.append((last, feed))
             for last, feed in sorted(quiet):
                 found["连续无新数据"].append(f"{feed} · 照常读到，但 {local(last)} 之后没有新内容")
+            for feed, loss in BOARDS.items():
+                if not (task := config.tasks.get(feed)) or not task.enabled:
+                    continue
+                read = {row[0] for row in raw.execute(
+                    "SELECT DISTINCT substr(observed, 1, 10) FROM channel_runs WHERE feed=? AND status='ok'", (feed,))}
+                # Only whole UTC days since the board was first read. Today can still be read.
+                past = [(now.date() - timedelta(days=back)).isoformat() for back in range(days, 0, -1)]
+                missed = [day for day in past if read and day > min(read) and day not in read]
+                if missed:
+                    found["榜单缺日"].append(f"{feed} · 最近 {days} 天里有 {len(missed)} 天没有快照："
+                                             f"{'、'.join(day[5:] for day in missed)}。{loss}")
         if daily._has(raw, "paper_editions"):
             stored = {row[0] for row in raw.execute("SELECT DISTINCT day FROM paper_editions")}
             for day, before in raw.execute("SELECT day, previous_day FROM paper_editions WHERE id IN "
@@ -405,8 +421,12 @@ def plan(directory, config, now, *, only=None, tasks=(), force=False, client="")
     return "\n".join(lines)
 
 
-def schedule(directory, output: Path | None = None) -> str:
-    """What to give launchd or cron. Nothing is installed here: the files are printed or written where asked."""
+def schedule(directory, output: Path | None = None, tasks=()) -> str:
+    """What to give launchd or cron. Nothing is installed here: the files are printed or written where asked.
+
+    With tasks, one job that only does those collection tasks. It keeps up what cannot be read again
+    later, while everything else is still started by hand.
+    """
     root = daily.catalog.ROOT
     tools = {os.path.dirname(found) for name in ("claude", "codex", "grok") if (found := shutil.which(name))}
     path = ":".join([*sorted(tools), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"])
@@ -414,6 +434,18 @@ def schedule(directory, output: Path | None = None) -> str:
     place = ["--data-dir", str(directory)]
     jobs = {"collect": (["daily", "run", "--only", "collect", "--within", "25m", "--quiet", *place], (0, 30)),
             "process": (["daily", "run", "--only", "process", "--quiet", *place], (10, 40))}
+    what = "两个任务，采集每小时的 0 分和 30 分检查一次，集中处理在 10 分和 40 分检查一次。"
+    if tasks:
+        known, tasks = daily.load().tasks, list(dict.fromkeys(tasks))
+        if unknown := [name for name in tasks if name not in known]:
+            raise ValueError("不认识的任务：" + "、".join(unknown) + "。可用的任务：" + "、".join(known))
+        if idle := [name for name in tasks if not known[name].enabled]:
+            raise ValueError("这几项任务在配置里停用了，定时了也不会做：" + "、".join(idle))
+        chosen = [word for name in tasks for word in ("--task", name)]
+        jobs = {"tasks": (["daily", "run", "--only", "collect", *chosen, "--within", "25m", "--quiet", *place],
+                          (0, 30))}
+        what = ("一个任务，每小时的 0 分和 30 分检查一次，只做这几项里到期的："
+                + "、".join(known[name].title for name in tasks) + "。别的采集任务和集中处理照旧手动运行。")
     files = {}
     for name, (argv, minutes) in jobs.items():
         files[f"local.my-ai-news.{name}.plist"] = plistlib.dumps(dict(
@@ -424,31 +456,41 @@ def schedule(directory, output: Path | None = None) -> str:
             StartCalendarInterval=[dict(Minute=minute) for minute in minutes],
             StandardOutPath=str(logs / f"{name}.log"), StandardErrorPath=str(logs / f"{name}.log"),
             ProcessType="Background"), sort_keys=False)
-    lines = ["这里只生成定时任务的写法，不安装。", "",
-             "macOS（launchd）：两个任务，采集每小时的 0 分和 30 分检查一次，集中处理在 10 分和 40 分检查一次。",
+    lines = ["这里只生成定时任务的写法，不安装。", "", "macOS（launchd）：" + what,
              "电脑睡眠时错过的检查，醒来后会补一次。"]
+    count = "这个文件" if tasks else "两个文件"
     if output:
         output.mkdir(parents=True, exist_ok=True)
         for name, data in files.items():
             (output / name).write_bytes(data)
         lines.append(f"已写到 {output}：" + "、".join(files))
     else:
-        lines.append("加 --output 目录 可以把下面两个文件写出来。")
-    lines += ["启用时先建好日志目录，把两个文件放进 ~/Library/LaunchAgents/，再分别运行：",
+        lines.append(f"加 --output 目录 可以把下面{count}写出来。")
+    lines += [f"启用时先建好日志目录，把{count}放进 ~/Library/LaunchAgents/，再{'' if tasks else '分别'}运行：",
               "  mkdir -p ~/Library/Logs/my-ai-news",
-              "  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.my-ai-news.collect.plist",
-              "  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.my-ai-news.process.plist",
+              *(f"  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/{name}" for name in files),
               "停用时把 bootstrap 换成 bootout。日志在 " + str(logs).replace(str(Path.home()), "~") + "。", "",
-              "要注意的：",
-              f"- 任务里的 PATH 是 {path}。AI 客户端装在别处时要改，不然集中处理会报没有安装。",
+              "要注意的："]
+    if tasks:
+        lines.append("- 以后启用整套定时的时候，先停掉这一个。它做的事整套采集都会做。")
+    else:
+        lines.append(f"- 任务里的 PATH 是 {path}。AI 客户端装在别处时要改，不然集中处理会报没有安装。")
+    lines += [f"- 定时任务跑的是生成这些文件时所在的那份代码：{root}。这份代码正在改的时候，改到一半的也会被跑到。"
+              "想避开，另放一份跟着 main 的副本，在副本里运行这条命令。",
               "- 项目放在“桌面”“文稿”“下载”这类受保护的文件夹里时，系统会拦住定时任务读它，"
-              "要在“系统设置 → 隐私与安全性 → 完全磁盘访问权限”里给 Python 授权，或者把项目挪到别处。",
-              "- 订阅登录存在登录钥匙串里，所以要用 LaunchAgents（登录后才运行），不能用 LaunchDaemons。", "",
-              "Linux 或想用 cron 时，crontab 里写这两行：",
-              f'  0,30 * * * * cd "{root}" && ./news daily run --only collect --within 25m --quiet '
-              f'--data-dir "{directory}" >> "{directory}/daily-collect.log" 2>&1',
-              f'  10,40 * * * * cd "{root}" && ./news daily run --only process --quiet '
-              f'--data-dir "{directory}" >> "{directory}/daily-process.log" 2>&1']
+              "要在“系统设置 → 隐私与安全性 → 完全磁盘访问权限”里给 Python 授权，或者把项目挪到别处。"]
+    if tasks:
+        words = " ".join(chosen)
+        lines += ["", "Linux 或想用 cron 时，crontab 里写这一行：",
+                  f'  0,30 * * * * cd "{root}" && ./news daily run --only collect {words} --within 25m --quiet '
+                  f'--data-dir "{directory}" >> "{directory}/daily-tasks.log" 2>&1']
+    else:
+        lines += ["- 订阅登录存在登录钥匙串里，所以要用 LaunchAgents（登录后才运行），不能用 LaunchDaemons。", "",
+                  "Linux 或想用 cron 时，crontab 里写这两行：",
+                  f'  0,30 * * * * cd "{root}" && ./news daily run --only collect --within 25m --quiet '
+                  f'--data-dir "{directory}" >> "{directory}/daily-collect.log" 2>&1',
+                  f'  10,40 * * * * cd "{root}" && ./news daily run --only process --quiet '
+                  f'--data-dir "{directory}" >> "{directory}/daily-process.log" 2>&1']
     if not output:
         for name, data in files.items():
             lines += ["", f"--- {name} ---", data.decode("utf-8").rstrip()]
