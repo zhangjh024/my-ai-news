@@ -1,5 +1,5 @@
 from contextlib import redirect_stdout
-from datetime import date
+from datetime import date, datetime, timezone
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -8,6 +8,7 @@ from unittest.mock import Mock, call, patch
 
 from my_ai_news import forum
 from my_ai_news.__main__ import main
+from my_ai_news.discussions import Topic
 from my_ai_news.http import CollectionError, Restricted
 from my_ai_news.shortlist import select
 from my_ai_news.state import database, read_database
@@ -70,6 +71,25 @@ class ForumTests(TestCase):
             # The reply count, another member's words and the emoji are not part of it.
             saved = dict(db.execute("SELECT uid,body FROM channel_bodies WHERE feed='forum/google'"))
             self.assertEqual(saved, dict.fromkeys(("1", "2"), "First post text. [图片]\nRepo\nLog\nQuote\nUnrelated"))
+
+    def test_a_forum_named_twice_is_read_once(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        with patch("sys.argv", ["news", "gather", "--channel", "forum", "--forum", "google", "--forum", "google",
+                                "--data-dir", str(root)]), \
+                patch("my_ai_news.http.Client") as client, redirect_stdout(StringIO()):
+            client.return_value.get.side_effect = [page("A"), feed("A")]
+            self.assertEqual(main(), 0)
+            self.assertEqual(client.return_value.get.call_count, 2)  # The list and its feed.
+
+    def test_a_topic_refuses_what_cannot_be_checked(self):
+        good = dict(id=12, title="A", url=f"{forum.ORIGIN}/t/post/12", created=datetime(2026, 2, 4, tzinfo=timezone.utc),
+                    replies=0, node="Tools", references=[])
+        self.assertEqual(Topic(**good).id, 12)
+        for wrong in (dict(url=f"{forum.ORIGIN}/t/None/12"), dict(url=f"{forum.ORIGIN}/t//12"), dict(url=None),
+                      dict(url="/t/post/12"), dict(url="http://discuss.ai.google.dev/t/post/12"), dict(title=" "),
+                      dict(node=None), dict(id="12"), dict(id=0), dict(replies=-1), dict(created=datetime(2026, 2, 4))):
+            with self.subTest(wrong=wrong), self.assertRaises(CollectionError):
+                Topic(**{**good, **wrong})
 
     def test_bad_page_or_access_stop_does_not_request_feed(self):
         for listing in (page(), page("Post").replace(b"latest.rss", b"elsewhere.rss"),

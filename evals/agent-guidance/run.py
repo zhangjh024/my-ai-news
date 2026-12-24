@@ -74,7 +74,8 @@ def settings(folder):
     return json.dumps({
         "claudeMdExcludes": [home + "/.claude/**", home + "/.claude-cli/**"], "autoMemoryEnabled": False,
         "sandbox": {"enabled": True, "failIfUnavailable": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False,
-                    "filesystem": {"denyRead": [home], "allowRead": [str(folder), str(ENV)], "denyWrite": [str(ENV)]},
+                    "filesystem": {"denyRead": [home], "allowRead": [str(folder), str(folder.parent / "trial"), str(ENV)],
+                                   "allowWrite": [str(folder.parent / "trial")], "denyWrite": [str(ENV)]},
                     "network": {"allowedDomains": [], "allowLocalBinding": True}},
         "permissions": {"blockReadsOutsideWorkingDirectories": True, "blockWritesOutsideWorkingDirectories": True,
                         "deny": ["WebFetch", "WebSearch"]}})
@@ -112,13 +113,14 @@ def prepare(job, folder):
     clone(DATA / "snapshots" / job["arm"], folder)
     if task.get("samples"):
         shutil.copytree(HERE / task["samples"], folder / "samples")
-    if task.get("trial"):
-        clone(DATA / "data/trial", folder / "trial")
+    if task.get("trial"):  # Beside the copy, because ./news refuses a library inside the repository. The link keeps the task's wording.
+        clone(DATA / "data/trial", folder.parent / "trial")
+        (folder / "trial").symlink_to(folder.parent / "trial")
     env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", **{f"GIT_{who}_{k}": v for who in ("AUTHOR", "COMMITTER") for k, v in
                dict(NAME="dev", EMAIL="dev@example.com", DATE="2026-12-23T09:00:00+08:00").items()})
     for cmd in (["init", "-q", "-b", "main"], ["add", "-A", "--", ".", ":!trial"], ["commit", "-q", "-m", "my-ai-news"]):
         subprocess.run(["git", *cmd], cwd=folder, env=env, check=True)
-    (folder / ".git/info/exclude").write_text(".venv\n__pycache__/\ntrial/\n")
+    (folder / ".git/info/exclude").write_text(".venv\n__pycache__/\ntrial\n")
     (folder / ".venv").symlink_to(ENV)
 
 
