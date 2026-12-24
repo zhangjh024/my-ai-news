@@ -778,6 +778,31 @@ class Readback(RoutineCase):
         self.assertIn("wechat/沉寂的号 · 照常读到", text)
         self.assertNotIn("活跃的号", text)
 
+    def test_a_day_without_a_board_snapshot_is_listed_because_it_cannot_be_read_again(self):
+        setup = only("trending", "github-search")
+        # Read eight, six and two days ago, and today. The models were first read three days ago, and their task is off.
+        for back in (8, 6, 2, 0):
+            self.commands.clock = NOW - timedelta(days=back)
+            self.commands.read("trending", 1)
+            if back in (3, 0):
+                self.commands.read("models", 1)
+        self.commands.clock = NOW - timedelta(days=3)
+        self.commands.read("models", 1)
+        self.commands.clock = NOW - timedelta(days=1)
+        self.commands.read("trending", status="error")  # A reading that failed left no snapshot.
+        for back in range(8, -1, -1):
+            self.commands.clock = NOW - timedelta(days=back)
+            self.commands.read("github-search", 1)
+        text = self.status(setup)
+        self.assertIn("榜单缺日（1）", text)
+        self.assertIn("trending · 最近 7 天里有 5 天没有快照：12-16、12-18、12-19、12-20、12-22。过去的日榜要不回来", text)
+        self.assertNotIn("github-search · 最近", text)
+        self.assertNotIn("models · 最近", text)
+        # Days before a board was first read are not missing, and today can still be read.
+        data = json.loads(daily_report.status(self.directory, only("models"), NOW, as_json=True))
+        self.assertEqual(data["gaps"]["榜单缺日"], ["models · 最近 7 天里有 2 天没有快照：12-21、12-22。过去的榜要不回来"])
+        self.assertNotIn("榜单缺日", daily_report.status(self.directory, only("papers"), NOW))
+
 
 class Browser(RoutineCase):
     def landed(self, at):
@@ -1402,6 +1427,24 @@ class CommandLine(RoutineCase):
         self.assertEqual([entry["Minute"] for entry in collect["StartCalendarInterval"]], [0, 30])
         self.assertEqual(review["ProgramArguments"][5:7], ["--only", "process"])
         self.assertTrue(collect["EnvironmentVariables"]["PYTHONPATH"].endswith("/src"))
+        # A timer for a few tasks only: what cannot be read again later, while the rest is still run by hand.
+        code, out = self.call("schedule", "--task", "trending", "--task", "models", "--task", "trending",
+                              "--output", str(folder))
+        self.assertEqual(code, 0)
+        self.assertIn("只做这几项里到期的：GitHub Trending、Hugging Face 热门模型。", out)
+        self.assertIn("以后启用整套定时的时候，先停掉这一个", out)
+        self.assertNotIn("local.my-ai-news.process", out)
+        some = plistlib.loads((folder / "local.my-ai-news.tasks.plist").read_bytes())
+        self.assertEqual(some["Label"], "local.my-ai-news.tasks")
+        self.assertEqual(some["ProgramArguments"][3:13], ["daily", "run", "--only", "collect", "--task", "trending",
+                                                          "--task", "models", "--within", "25m"])
+        self.assertEqual([entry["Minute"] for entry in some["StartCalendarInterval"]], [0, 30])
+        self.assertEqual(self.call("schedule", "--task", "nothing")[0], 1)
+        # A task that is switched off would never be done, so no timer is made for it.
+        with patch.object(daily, "load", return_value=only("trending")):
+            with self.assertRaisesRegex(ValueError, "停用了.*models"):
+                daily_report.schedule(self.directory, None, ["trending", "models"])
+            self.assertIn("local.my-ai-news.tasks", daily_report.schedule(self.directory, None, ["trending"]))
         self.assertEqual(self.call("run", "--task", "nothing")[0], 1)
 
     def test_a_real_command_is_ended_with_everything_it_started(self):

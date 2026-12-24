@@ -1,4 +1,7 @@
-"""Check a small public sample of the Hugging Face trending model tree."""
+"""Check a small public sample of the Hugging Face trending model tree.
+
+The first page is also returned whole, as listed, so that one reading can later be compared with the next.
+"""
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -20,7 +23,37 @@ def _public(model: dict) -> None:
         raise Restricted("所选模型受限或公开状态没能核实，已停止")
 
 
-def _listing(data: bytes, ranks: list[int]) -> list[tuple[int, str]]:
+@dataclass(frozen=True)
+class Listed:
+    """One row of the trending page as the page itself gives it. Nothing here is checked on the model's own page."""
+    rank: int
+    name: str
+    likes: int | None = None
+    downloads: int | None = None
+    modified: str = ""
+    task: str = ""
+    gated: bool = False
+
+    def numbers(self) -> dict:
+        """What a later reading is compared with. An empty field is left out, never guessed."""
+        found = dict(likes=self.likes, downloads=self.downloads, modified=self.modified, task=self.task)
+        return {key: value for key, value in found.items() if value not in (None, "")} | (
+            {"gated": True} if self.gated else {})
+
+
+def _count(value) -> int | None:
+    return value if type(value) is int and 0 <= value < 2**63 else None
+
+
+def _moment(value) -> str:
+    try:
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (AttributeError, TypeError, ValueError):
+        return ""
+    return stamp.astimezone(timezone.utc).isoformat(timespec="seconds") if stamp.tzinfo else ""
+
+
+def _listing(data: bytes, ranks: list[int]) -> tuple[list[Listed], list[tuple[int, str]]]:
     page = html.fromstring(data.decode("utf-8"))
     section, = page.xpath('//*[@data-target="ModelList"]')
     listing = json.loads(section.get("data-props"))["initialValues"]
@@ -42,7 +75,13 @@ def _listing(data: bytes, ranks: list[int]) -> list[tuple[int, str]]:
         raise CollectionError("所选名次不在当前首页")
     for rank in ranks:
         _public(rows[rank - 1])
-    return [(rank, rows[rank - 1]["id"]) for rank in sorted(ranks)]
+    # Rows that were not chosen may be gated. They are only listed, with that said, and never opened.
+    listed = [Listed(rank, row["id"], _count(row.get("likes")), _count(row.get("downloads")),
+                     _moment(row.get("lastModified")),
+                     " ".join(row["pipeline_tag"].split())[:60] if isinstance(row.get("pipeline_tag"), str) else "",
+                     row.get("gated") is not False)
+              for rank, row in enumerate(rows, 1)]
+    return listed, [(rank, rows[rank - 1]["id"]) for rank in sorted(ranks)]
 
 
 def _relation(data: bytes, name: str) -> tuple[str, str]:
@@ -83,19 +122,27 @@ class Model:
     relation: str
 
 
-def sample(client: Client, ranks: list[int]) -> list[Model]:
+def reading(client: Client, ranks: list[int]) -> tuple[list[Listed], list[Model]]:
+    """The whole first page as listed, and the chosen ranks checked on their own pages.
+
+    Listing every row costs no request beyond the page that is read anyway.
+    """
     if not 1 <= len(ranks) <= 3 or len(set(ranks)) != len(ranks) or min(ranks) < 1:
         raise CollectionError("每次指定首页中 1 至 3 个不重复的正整数名次")
     results = []
     try:
-        selected = _listing(client.get(LIST), ranks)
+        listed, selected = _listing(client.get(LIST), ranks)
         for rank, name in selected:
             address = _SITE + "/" + name
             key, label = _relation(client.get(address), name)
             results.append(Model(rank, name, address, key, label))
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError, etree.LxmlError) as exc:
         raise CollectionError("热门模型的榜单或详情结构异常，没能核实") from exc
-    return results
+    return listed, results
+
+
+def sample(client: Client, ranks: list[int]) -> list[Model]:
+    return reading(client, ranks)[1]
 
 
 def check(client: Client, ranks: list[int]) -> str:

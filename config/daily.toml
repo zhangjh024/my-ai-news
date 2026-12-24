@@ -75,7 +75,7 @@ pages = 5              # 每家每次最多读几篇文章页，没读的留到�
 timeout = "20m"
 
 [[task]]
-id = "models"          # Hugging Face 热门模型前三名
+id = "models"          # Hugging Face 热门模型。入库前三名，首页 30 行的名次和读数每次另存
 every = "4h"
 
 [[task]]

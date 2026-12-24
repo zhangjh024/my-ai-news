@@ -462,3 +462,84 @@ class GatherTest(TestCase):
             items = [json.loads(r[0]) for r in db.execute("SELECT item FROM channel_entries ORDER BY rowid")]
             self.assertEqual([i["metrics"]["group"] for i in items], [NAMES[0], NAMES[0], NAMES[2]])
             self.assertEqual(len({i["url"] for i in items}), 3)
+
+    def test_every_reading_of_a_board_is_kept_row_by_row_also_what_never_became_an_entry(self):
+        from test_models import detail, home
+        from test_terminal_bench import EMPTY, VERSION, RESULTS
+
+        names = ("Lab/App", "Lab/Small", "Lab/Extension", "Lab/Gated", "Lab/Bare")
+
+        def listed(*likes):
+            rows = [dict(id=name, private=False, gated=False, likes=count, downloads=count * 10,
+                         lastModified="2026-01-02T03:04:05.000Z", pipeline_tag="text-generation")
+                    for name, count in zip(names, likes)]
+            rows[3]["gated"] = "auto"
+            rows[4] = dict(id=names[4], private=False, gated=False, likes="many", downloads=None)
+            return rows
+
+        pages = [detail(names[0]), detail(names[1], "quantized"), detail(names[2], "adapter")]
+        self.client.get.side_effect = [home(names, models=listed(50, 40, 30, 20, 10)), *pages,
+                                       home(names, models=listed(55, 40, 30, 20, 10)), *pages, b"<html/>"]
+        args = ("--channel", "models")
+        self.assertIn("首页 5 行的名次和读数另存", self.call(*args)[1])
+        self.assertIn("首次入库 0", self.call(*args)[1])
+        self.assertEqual(self.call(*args)[0], 1)  # A page that cannot be read leaves no reading behind.
+        with read_database(self.directory) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM channel_entries").fetchone()[0], 3)
+            runs = [r[0] for r in db.execute("SELECT id FROM channel_runs WHERE status='ok' ORDER BY id")]
+            read = [[(r["uid"], r["rank"], json.loads(r["metrics"])) for r in db.execute(
+                "SELECT * FROM channel_readings WHERE run=? ORDER BY rank", (run,))] for run in runs]
+            self.assertEqual(db.execute("SELECT count(*) FROM channel_readings").fetchone()[0], 10)
+            self.assertEqual([(uid, rank) for uid, rank, _ in read[0]], list(zip(names, range(1, 6))))
+            self.assertEqual(read[0][0][2], dict(likes=50, downloads=500, modified="2026-01-02T03:04:05+00:00",
+                                                 task="text-generation"))
+            self.assertEqual(read[1][0][2]["likes"], 55)
+            self.assertIs(read[0][3][2]["gated"], True)  # Listed with that said, and never opened.
+            self.assertEqual(read[0][4][2], {})  # An odd value stays empty.
+
+        # A board whose rows are all entries keeps what each reading said about them. The entry holds the newest.
+        raw = (VERSION + RESULTS).encode()
+        self.client.get.side_effect = [raw, raw.replace(b"50%", b"49%"), EMPTY.encode()]
+        args = ("--channel", "terminal-bench", "--browser")
+        self.assertEqual([self.call(*args)[0] for _ in range(3)], [0, 0, 1])
+        with read_database(self.directory) as db:
+            rows = [(r["run"], r["rank"], json.loads(r["metrics"])["rate"]) for r in db.execute(
+                "SELECT * FROM channel_readings WHERE feed='terminal-bench' ORDER BY run, rowid")]
+            self.assertEqual([rank for _, rank, _ in rows], [1, 1, 3, 1, 1, 3])
+            self.assertEqual([rate for _, _, rate in rows], ["50% ± 1.4%", "50% ± 1.4%", "35% ± 1.4%",
+                                                             "49% ± 1.4%", "49% ± 1.4%", "35% ± 1.4%"])
+            self.assertEqual(len({run for run, _, _ in rows}), 2)
+        # Anything that is not a board has an entry and nothing else. A board never keeps half a reading.
+        with database(self.directory) as db:
+            _record(db, "hn", "now", Batch([Signal("1", "Post", "https://example.org/post", metrics={"rank": 1})]))
+            self.assertFalse(db.execute("SELECT 1 FROM channel_readings WHERE feed='hn'").fetchall())
+            before = db.execute("SELECT count(*) FROM channel_readings").fetchone()[0]
+            row = Signal("m", "Model", "https://example.org/m", metrics={"rank": "first"})
+            for board in [(("m", 1, {}), ("m", 2, {})), (("", 1, {}),)]:
+                with self.assertRaises(CollectionError):
+                    _record(db, "models", "now", Batch([row], board=board))
+            self.assertEqual(db.execute("SELECT count(*) FROM channel_readings").fetchone()[0], before)
+            _record(db, "arena", "now", Batch([row]))
+            self.assertEqual(db.execute("SELECT rank, metrics FROM channel_readings WHERE feed='arena'").fetchone()[:],
+                             (None, '{"rank": "first"}'))
+
+    def test_after_days_without_a_search_snapshot_the_run_says_how_far_back_it_asked(self):
+        from datetime import datetime, timedelta, timezone
+        from test_github_search import api
+
+        today = datetime.now(timezone.utc).date()
+        with database(self.directory) as db, db:
+            db.execute("INSERT INTO github_search(day, position, page, observed, total, pages, repo_id, repo, stars, "
+                       "source) VALUES (?, 1, 1, 'then', 1, 1, 5, 'Old/Seen', 300, 'api')",
+                       ((today - timedelta(days=3)).isoformat(),))
+        old = {9: f"{today - timedelta(days=8)}T08:00:00Z"}
+        self.client.get.side_effect = [api((5, "Old/Seen", 400), (9, "Left/Window", 150), day=today, created=old)]
+        code, out, _ = self.call("--channel", "github", "--github", "search")
+        self.assertEqual(code, 0)
+        self.assertIn("今天第一次出现 1 个", out)
+        self.assertIn("断档后把建库日期的范围往前多查了 2 天", out)
+        self.assertIn(f"created%3A%3E{today - timedelta(days=9)}", self.client.get.call_args.args[0])
+        with read_database(self.directory) as db:
+            item, = (json.loads(r[0]) for r in db.execute("SELECT item FROM channel_entries"))
+            self.assertEqual(item["title"], "Left/Window")
+            self.assertIn(f"created%3A%3E{today - timedelta(days=9)}", item["via"])
