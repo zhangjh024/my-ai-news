@@ -1,0 +1,317 @@
+"""Offline contracts from collected listings to stored screenings, for both clients."""
+
+from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime, timedelta, timezone
+from io import StringIO
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+from my_ai_news import brief_clients, catalog, judge, official_review as review, state, web
+from my_ai_news.__main__ import main
+from my_ai_news.brief_clients import InvalidOutput
+from my_ai_news.catalog import Source
+
+NOW = datetime.now(timezone.utc)
+TODAY, OLD = NOW.date().isoformat(), (NOW - timedelta(days=30)).date().isoformat()
+NEWS = Source("lab-news", "Lab", "News（主发布渠道）", "https://lab.org/news", feed="https://lab.org/news.xml", rule="feed")
+BLOG = Source("lab-blog", "Lab", "Blog", "https://lab.org/blog", feed="https://lab.org/blog.xml", rule="feed")
+EVENTS = Source("lab-events", "Lab", "Events", "https://lab.org/events", feed="https://lab.org/events.xml", rule="feed")
+PAPERS = Source("lab-papers", "Lab", "Papers", "https://lab.org/papers", feed="https://lab.org/papers.xml",
+                rule="feed", review_only=True)
+LEAD = "We’re introducing GPT‑Ada, a model for   physics. " + "More detail. " * 40 + "It helps researchers."
+
+
+def feed(*rows):
+    return ("<rss><channel>" + "".join(
+        f"""<item><title>{title}</title><link>{link}</link><pubDate>{day}</pubDate><category>{tag}</category>
+        <description><![CDATA[{lead}]]></description></item>""" for title, link, day, tag, lead in rows)
+        + "</channel></rss>").encode()
+
+
+def answer(item, decision="普通收录", **changes):
+    shown, more = decision in ("重点关注", "普通收录"), decision in ("重点关注", "待核对")
+    return dict(dict(id=item["id"], quote=item["title"], reason="分档理由", decision=decision, title_zh="中文标题",
+                     summary="一句中文介绍。" if shown else "", significance="", need_more=more,
+                     check_points=["怎么使用？"] if more else []), **changes)
+
+
+class OfficialReview(TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.object(catalog, "load", return_value=[NEWS, BLOG, EVENTS, PAPERS]))
+        self.enterContext(patch.object(brief_clients.subprocess, "run", side_effect=AssertionError))
+        self.codex = self.enterContext(patch.object(brief_clients, "codex", side_effect=self.reply))
+        self.claude = self.enterContext(patch.object(brief_clients, "claude", side_effect=self.reply))
+        self.seen, self.answers, self.arrange = [], {}, lambda rows: rows
+
+    def reply(self, prompt, model, effort, *, output_schema, timeout):
+        self.assertNotIn("{{items}}", prompt)
+        items = json.loads(prompt.split("待筛选官网消息：")[-1])
+        self.seen.append(items)
+        self.assertEqual(list(output_schema["properties"]["items"]["items"]["properties"]), list(review.ROW["properties"]))
+        return {"items": self.arrange([self.answers.get(i["title"], answer)(i) for i in items])}
+
+    def collect(self, source, *rows, when=NOW):
+        client = Mock()
+        client.get.return_value = feed(*rows)
+        with state.database(self.root) as db:
+            return state.update(db, source, client, when.isoformat(timespec="seconds"))
+
+    def cli(self, *args, code=0):
+        out, err = StringIO(), StringIO()
+        argv = ["news", *args, "--data-dir", str(self.root)]
+        with patch("sys.argv", argv), redirect_stdout(out), redirect_stderr(err):
+            self.assertEqual(main(), code)
+        return out.getvalue() + err.getvalue()
+
+    def stored(self):
+        with judge.screened(self.root, create=False) as db:
+            return [dict(r) for r in db.execute("SELECT * FROM official_screenings ORDER BY id")]
+
+    def test_listings_merge_and_only_recent_or_newly_found_articles_count(self):
+        base = ("Base", "https://lab.org/base", OLD, "", "")
+        self.collect(NEWS, ("Ada", "https://lab.org/ada/", TODAY, "Product", ""), ("No date", "https://lab.org/n", "", "", ""), base)
+        self.collect(BLOG, ("Introducing Ada", "https://lab.org/ada?utm_source=x", TODAY, "Research", LEAD), base)
+        self.collect(EVENTS, ("Meetup", "https://lab.org/meetup", TODAY, "", "Dec 9 • Paris"))
+        self.collect(PAPERS, ("Proof", "https://lab.org/proof", TODAY, "", "TMLR (2026)"))
+        # A post dated last month that a later check reports as new is a late discovery.
+        self.collect(NEWS, ("Late", "https://lab.org/late", OLD, "", ""), ("Ada", "https://lab.org/ada/", TODAY, "Product", ""),
+                     ("No date", "https://lab.org/n", "", "", ""), base)
+        with state.read_database(self.root) as db:
+            rows = {a.input["title"]: a for a in review.articles(db, catalog.load(), TODAY).values()}
+        self.assertEqual(set(rows), {"Introducing Ada", "Meetup", "Proof", "Late"})
+        ada = rows["Introducing Ada"].input
+        self.assertEqual((ada["section"], ada["tags"], ada["published"]), ("Blog", ["Product", "Research"], TODAY))
+        self.assertTrue(ada["lead"].endswith("It helps researchers."))
+        self.assertEqual((rows["Meetup"].input["lead"], rows["Meetup"].input["info"]), ("", "Dec 9 • Paris"))
+        self.assertEqual((rows["Proof"].input["lead"], rows["Proof"].input["info"]), ("", "TMLR (2026)"))
+        self.assertEqual(rows["Late"].input["section"], "News")
+
+    def test_an_old_article_listed_today_is_not_news(self):
+        base = ("Base", "https://lab.org/base", "2020-01-01", "", "")
+        self.collect(NEWS, base)
+        ago = lambda days: (NOW - timedelta(days=days)).date().isoformat()
+        rows = {"Last year": ago(400)[:7], "Year only": ago(800)[:4], "Exact": ago(45), "This month": TODAY[:7],
+                "This year": TODAY[:4], "Weeks late": ago(20), "Undated": ""}
+        result = self.collect(NEWS, *((t, f"https://lab.org/{t.replace(' ', '-')}", d, "", "") for t, d in rows.items()), base)
+        self.assertEqual(result.new, 7)
+        self.cli("official-review")
+        self.assertEqual({i["title"] for items in self.seen for i in items},
+                         {"This month", "This year", "Weeks late", "Undated"})
+        # A result stored before this rule existed stays out of the reader too.
+        with state.read_database(self.root) as raw:
+            old = next(a for a in review.articles(raw, [NEWS], "").values() if a.input["title"] == "Last year")
+            known = {(old.link, old.material): {"decision": "重点关注"}}
+            self.assertEqual((old.day, review.reading_results(raw, [NEWS], known)), ("", {}))
+
+    def test_both_clients_store_once_and_rescreen_only_changed_material(self):
+        self.collect(NEWS, ("Ada", "https://lab.org/ada", TODAY, "", LEAD), ("Tips", "https://lab.org/tips", TODAY, "", ""))
+        self.answers["Ada"] = lambda i: answer(i, "重点关注", quote="we're introducing GPT-Ada, a model for physics.")
+        self.assertIn("重点关注 1，普通收录 1，待核对 0，略过 0", self.cli("official-review"))
+        self.assertEqual(self.claude.call_args.args[1:], ("claude-sonnet-5-6", "high"))
+        ada = next(r for r in self.stored() if r["decision"] == "重点关注")
+        # Loose matching, but the stored quote is the publisher's own text.
+        self.assertEqual(ada["quote"], "We’re introducing GPT‑Ada, a model for physics.")
+        self.assertEqual((ada["model"], ada["prompt_version"]), ("claude-sonnet-5-6 high", "screening-v3"))
+        self.cli("official-review")
+        self.assertEqual(self.claude.call_count, 1)
+        # Another label is not new material. Text beyond the old 280 character excerpt is.
+        self.collect(NEWS, ("Ada", "https://lab.org/ada", TODAY, "Product", LEAD), ("Tips", "https://lab.org/tips", TODAY, "", ""))
+        self.assertIn("待初筛 0", self.cli("official-review", "--status"))
+        self.collect(NEWS, ("Ada", "https://lab.org/ada", TODAY, "", LEAD + " Open to all."), ("Tips", "https://lab.org/tips", TODAY, "", ""))
+        self.assertIn("待初筛 1", self.cli("official-review", "--status"))
+        self.cli("official-review", "--client", "codex")
+        self.assertEqual(self.codex.call_args.args[1:], ("gpt-6.3-astra", "medium"))
+        self.assertEqual([[i["title"] for i in items] for items in self.seen[1:]], [["Ada"]])
+        text = self.cli("official-review", "--list")
+        self.assertIn("## 重点关注　1 条", text)
+        self.assertIn("[中文标题](https://lab.org/ada)", text)
+        self.assertIn("要核对：怎么使用？", text)
+        key = next(i["id"] for i in self.seen[0] if i["title"] == "Tips")
+        self.answers["Tips"] = lambda i: answer(i, "略过")
+        self.assertIn("略过 1", self.cli("official-review", "--recheck", key))
+        self.assertIn("没有这个编号", self.cli("official-review", "--recheck", "0" * 12, code=1))
+
+    def screen_for_reader(self):
+        """Six originals, one of them listed twice. The fuller listing is read, and one article stays unscreened."""
+        self.collect(NEWS, ("Undated", "https://lab.org/u", "", "", ""), ("Older", "https://lab.org/older", OLD, "", ""))
+        self.collect(NEWS, *((t, f"https://lab.org/{t.lower()}", TODAY, "", "") for t in ("Ada", "Tips", "Vague", "Case")),
+                     ("Undated", "https://lab.org/u", "", "", ""), ("Older", "https://lab.org/older", OLD, "", ""))
+        self.collect(BLOG, ("Introducing Ada", "https://lab.org/ada/?utm_source=x", TODAY, "", LEAD))
+        self.answers.update({
+            "Introducing Ada": lambda i: answer(i, "重点关注", title_zh="实验室发布 Ada", summary="Ada 是物理模型。",
+                                                significance="做物理的人可以用。", quote="It helps researchers."),
+            "Vague": lambda i: answer(i, "待核对", check_points=["改了什么？", "谁能用？"]),
+            "Case": lambda i: answer(i, "略过", reason="纯客户案例。")})
+        self.cli("official-review")
+
+    def test_reader_shows_one_result_for_every_listing_and_counts_like_the_cli(self):
+        self.screen_for_reader()
+        lib = web.Library(self.root)
+        home = lib.feed({"source": "@official"})
+        self.assertEqual((home["tab"], home["label"], home["matched"], home["total"]), ("screened", "selected", 2, 7))
+        self.assertIn("，".join(f"{tier} {home['labels'][tier]}" for tier in review.DECISIONS),
+                      self.cli("official-review", "--status"))
+        ada, tips = home["items"]
+        self.assertEqual((ada["title"], ada["brief"]["title_zh"], ada["preview"], ada["official"]["sections"]),
+                         ("Introducing Ada", "实验室发布 Ada", "Ada 是物理模型。", ["Blog", "News"]))
+        self.assertEqual(tips["official"], dict(decision="普通收录", sections=["News"], note=""))
+        # Both columns carry the same result, each with its own original title and link.
+        for feed, title, url in (("lab-news", "Ada", "https://lab.org/ada"),
+                                 ("lab-blog", "Introducing Ada", "https://lab.org/ada/?utm_source=x")):
+            row = lib.feed({"source": "official/" + feed, "label": "重点关注"})["items"][0]
+            detail = lib.entries[row["id"]].detail
+            self.assertEqual((detail["title"], detail["url"], detail["brief"]), (title, url, ada["brief"]))
+            screening = detail["screening"]
+            self.assertEqual((screening["significance"], screening["quote"], screening["check_points"]),
+                             ("做物理的人可以用。", "It helps researchers.", ["怎么使用？"]))
+            self.assertTrue(screening["lead"].endswith("It helps researchers."))
+            self.assertNotIn("It helps researchers.", detail["body"])
+        # The lower tiers stay out of the picks, but can be opened and searched.
+        for tier, title, note in (("待核对", "Vague", "要核对：改了什么？谁能用？"), ("略过", "Case", "理由：纯客户案例。")):
+            row, = lib.feed({"source": "@official", "tab": "screened", "label": tier})["items"]
+            self.assertEqual((row["title"], row["preview"], row["label"]), (title, note, ""))
+        self.assertEqual(lib.feed({"source": "@official", "q": "客户案例"})["labels"]["略过"], 1)
+        raw = lib.feed({"source": "@official", "tab": "raw"})
+        self.assertEqual((raw["matched"], raw["labels"]), (7, home["labels"]))
+        self.assertEqual({r["title"] for r in raw["items"] if "official" not in r}, {"Undated", "Older"})
+
+    def test_reader_counts_match_what_each_source_opens(self):
+        self.screen_for_reader()
+        lib = web.Library(self.root)
+        for tab, label in (("raw", ""), *(("screened", tier) for tier in web.TIERS)):
+            counts = lib.feed({"source": "@official", "tab": tab, "label": label})["counts"]
+            for key in ("company/Lab", "official/lab-news", "official/lab-blog", "official/lab-events"):
+                shown = lib.feed({"source": key, "tab": tab, "label": label})["matched"]
+                self.assertEqual(counts[key], shown, (tab, label, key))
+        # In mixed feeds the first two tiers count as valuable, again once per original.
+        mixed = lib.feed({"tab": "screened"})
+        self.assertEqual((mixed["matched"], mixed["counts"]["@official"], lib.feed({})["matched"]), (2, 2, 7))
+        self.assertEqual(lib.feed({"source": "@papers", "tab": "screened"})["counts"]["@official"], 2)
+        with judge.screened(self.root, create=False) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM judgments").fetchone()[0], 0)
+
+    def test_reader_keeps_a_manual_verdict_in_mixed_feeds(self):
+        self.screen_for_reader()
+        with state.read_database(self.root) as raw:
+            tips = next(m for m in judge.materials(raw, catalog.load(), TODAY, TODAY, ["official"]) if m.title == "Tips")
+        with judge.screened(self.root) as db, db:
+            judge._store(db, judge._snapshot(tips), judge.standard(), "human", "tester", NOW.isoformat(), None, dict(
+                label="M", role="", subjects=[], what="", facts=[], points_to=[], need_more=False, reason="其实是营销"))
+        lib = web.Library(self.root)
+        self.assertEqual([r["title"] for r in lib.feed({"tab": "screened"})["items"]], ["Introducing Ada"])
+        self.assertEqual(lib.entries[tips.id].detail["review"]["reason"], "其实是营销")
+        self.assertEqual(lib.feed({"source": "@official"})["labels"]["普通收录"], 1)
+
+    def test_reader_hides_results_for_changed_material(self):
+        self.screen_for_reader()
+        self.collect(BLOG, ("Introducing Ada", "https://lab.org/ada/", TODAY, "", LEAD + " Open to all."))
+        lib = web.Library(self.root)
+        self.assertEqual(lib.feed({"source": "@official"})["labels"]["重点关注"], 0)
+        stale = [e for e in lib.entries.values() if "Ada" in e.info["title"]]
+        self.assertEqual([(e.info["state"], "brief" in e.info, "screening" in e.detail) for e in stale],
+                         [("待判断", False, False)] * 2)
+        self.cli("official-review")
+        self.assertEqual(web.Library(self.root).feed({"source": "@official"})["labels"]["重点关注"], 1)
+
+    def test_reader_opens_raw_listings_until_something_is_screened(self):
+        self.collect(NEWS, ("Ada", "https://lab.org/ada", TODAY, "", LEAD))
+        for _ in range(2):  # Without a screening database, then without the official tables in it.
+            feed = web.Library(self.root).feed({"source": "@official"})
+            self.assertEqual((feed["tab"], feed["matched"], feed["judged"]), ("raw", 1, 0))
+            with judge.screened(self.root):
+                pass
+
+    def test_briefs_leave_out_what_the_screening_already_wrote(self):
+        first = ("First", "https://lab.org/first", TODAY, "", "")
+        self.collect(NEWS, first)
+        self.cli("briefs", "init")
+        self.collect(NEWS, first, ("Ada", "https://lab.org/ada", TODAY, "", LEAD))
+        self.assertIn("新增 1 条", self.cli("briefs", "status"))
+        self.cli("official-review")
+        self.assertIn("新增 0 条", self.cli("briefs", "status"))
+
+    def test_bad_rows_are_retried_and_never_hold_back_the_rest(self):
+        self.collect(NEWS, *((t, f"https://lab.org/{t}", TODAY, "", "") for t in ("Good", "Flaky", "Bad")))
+        tries = iter(({"summary": ""}, {}))
+        self.answers["Flaky"] = lambda i: answer(i, **next(tries))
+        self.answers["Bad"] = lambda i: answer(i, quote="Never written")
+        text = self.cli("official-review", code=1)
+        self.assertEqual([sorted(i["title"] for i in items) for items in self.seen], [["Bad", "Flaky", "Good"], ["Bad", "Flaky"]])
+        self.assertEqual(len(self.stored()), 2)
+        self.assertIn("待初筛 1", text)
+        self.assertEqual(text.count("quote 在标题和导语里找不到这段原文"), 2)
+        self.assertIn("校验失败 3 次", self.cli("official-review", "--failures"))
+        del self.answers["Bad"]
+        self.assertIn("待初筛 0", self.cli("official-review"))
+        self.assertEqual([i["title"] for i in self.seen[-1]], ["Bad"])
+
+    def test_order_does_not_matter_but_mixed_up_ids_do(self):
+        self.collect(NEWS, *((t, f"https://lab.org/{t}", TODAY, "", "") for t in ("One", "Two", "Three")))
+
+        def swap(rows):
+            self.arrange = lambda rows: rows
+            by_quote = {r["quote"]: r for r in rows}
+            by_quote["One"]["id"], by_quote["Two"]["id"] = by_quote["Two"]["id"], by_quote["One"]["id"]
+            return rows[::-1]
+
+        self.arrange = swap
+        self.cli("official-review")
+        self.assertEqual([len(items) for items in self.seen], [3, 2])
+        quotes = {r["link"].rpartition("/")[2]: r["quote"] for r in self.stored()}
+        self.assertEqual(quotes, {"One": "One", "Two": "Two", "Three": "Three"})
+
+    def test_large_backlog_splits_evenly_and_limit_takes_the_newest(self):
+        rows = [(f"T{n}", f"https://lab.org/{n}", TODAY if n < 60 else OLD, "", "") for n in range(61)]
+        self.collect(NEWS, *rows)
+        self.cli("official-review", "--since", OLD, "--limit", "60")
+        self.assertEqual(sorted(map(len, self.seen)), [20, 20, 20])
+        self.assertNotIn("T60", {i["title"] for items in self.seen for i in items})
+        self.assertIn("待初筛 1", self.cli("official-review", "--since", OLD, "--status"))
+
+    def test_readers_never_see_the_prompt_section_number(self):
+        for written, shown in {
+            "属于第五节第三种情况：称 AI 帮了忙，但没说做了什么。": "称 AI 帮了忙，但没说做了什么。",
+            "第五节第 2 种情况。只说更新了准则。": "只说更新了准则。",
+            "属于第五节第1种情况": "属于第五节第1种情况",
+            "全新产品，值得展开讲。": "全新产品，值得展开讲。",
+            "标题没说改了什么，属于第五节第二种情况。": "标题没说改了什么，属于第五节第二种情况。",
+        }.items():
+            self.assertEqual(review._plain_reason(written), shown)
+        self.collect(NEWS, ("Ada", "https://lab.org/ada", TODAY, "", ""))
+        self.answers["Ada"] = lambda i: answer(i, "待核对", reason="属于第五节第一种情况：看不出 Ada 是什么。")
+        self.cli("official-review")
+        text = self.cli("official-review", "--list")
+        self.assertIn("理由：看不出 Ada 是什么。", text)
+        self.assertNotIn("第五节", text)
+        self.assertIn("第五节", self.stored()[0]["reason"])
+        library = web.Library(self.root)
+        screening, = (e.detail["screening"] for e in library.entries.values() if e.detail.get("screening"))
+        self.assertEqual(screening["reason"], "看不出 Ada 是什么。")
+
+    def test_output_contract(self):
+        item = dict(id="1", title="Meet Ada", lead="Ada is “new”.")
+        self.assertEqual(review.validate(item, answer(item, quote='ada is "new"'))["quote"], "Ada is “new”")
+        self.assertEqual(review.validate(item, answer(item, "略过"))["summary"], "")
+        for field, row in {
+            "summary": answer(item, "略过", summary="不该有介绍"), "significance": answer(item, "待核对", significance="不该有"),
+            "need_more": answer(item, "重点关注", need_more=False), "decision": answer(item, decision="重点"),
+            "check_points": answer(item, "重点关注", check_points=["一", "二", "三", "四"]),
+            "title_zh": answer(item, title_zh="Meet Ada"), "id": answer(item, id="2"), "quote": answer(item, quote="Ada is old"),
+            "reason": answer(item, reason=" "),
+        }.items():
+            with self.subTest(field=field), self.assertRaises(InvalidOutput) as error:
+                review.validate(item, row)
+            self.assertEqual(error.exception.field, field)
+        with self.assertRaisesRegex(InvalidOutput, "提到了导语"):
+            review.validate(item, answer(item, summary="按照导语，Ada 是新的。"))
+
+    def test_gather_reviews_what_it_could_read(self):
+        self.collect(NEWS, ("Ada", "https://lab.org/ada", TODAY, "", ""))
+        with patch("my_ai_news.gather.gather", return_value=1):
+            text = self.cli("gather", "--channel", "official", "--review", code=1)
+        self.assertIn("普通收录 1", text)
+        self.assertIn("--review 只用于", self.cli("gather", "--review", code=1))

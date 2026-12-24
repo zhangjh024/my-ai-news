@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>今日概览 · My AI News</title>
+    <link rel="icon" href="/mark.svg" />
+    <link rel="stylesheet" href="/v2/style.css" />
+    <script type="module" src="/v2/overview.js"></script>
+  </head>
+  <body class="summaryPage">
+    <div id="app">
+      <header class="topbar">
+        <a class="identity" href="/v2">
+          <span class="logomark"><i data-icon="layers"></i></span>
+          <span>My AI News</span>
+        </a>
+        <div class="space"></div>
+        <span id="lastSeen"></span>
+        <button class="round" id="refresh" aria-label="刷新本地数据" title="刷新本地数据">
+          <i data-icon="refresh-cw"></i>
+        </button>
+        <button class="round" id="theme" aria-label="切换深色模式"><i data-icon="moon"></i></button>
+        <a id="backReading" class="button prime" href="/v2">
+          <i data-icon="arrow-left"></i>
+          <span>返回阅读</span>
+        </a>
+      </header>
+      <main id="daily">
+        <div class="overviewHead">
+          <div class="today">
+            <h1>今日概览</h1>
+            <span id="dateline"></span>
+          </div>
+          <button class="statusLink" id="status" aria-haspopup="dialog" hidden>
+            <i data-icon="radio"></i>
+            采集记录
+            <i data-icon="chevron-right"></i>
+          </button>
+        </div>
+        <section id="metrics" aria-label="今日数据" aria-busy="true"></section>
+        <div id="warning"></div>
+        <div id="dailyState" role="status">正在读取本机数据…</div>
+        <div class="overviewDetails" hidden>
+          <section class="dailyList" aria-labelledby="priorityHeading">
+            <div class="panelHead">
+              <h2 id="priorityHeading">
+                今日入选
+                <span id="priorityCount"></span>
+              </h2>
+              <a class="more" id="allSelected" href="/v2?tab=screened&amp;days=1">
+                查看全部
+                <i data-icon="arrow-right"></i>
+              </a>
+            </div>
+            <ol id="priority" role="list"></ol>
+          </section>
+          <section class="dailyDistribution" aria-labelledby="sourceHeading">
+            <div class="panelHead">
+              <h2 id="sourceHeading">信源分布</h2>
+              <span>入选 / 新增</span>
+            </div>
+            <div id="distribution"></div>
+          </section>
+        </div>
+      </main>
+    </div>
+    <dialog id="modal" closedby="any" aria-labelledby="modalHeading">
+      <div class="modalhead">
+        <h2 id="modalHeading"></h2>
+        <form method="dialog">
+          <button class="glyph" aria-label="关闭弹窗"><i data-icon="x"></i></button>
+        </form>
+      </div>
+      <div id="modalBody"></div>
+    </dialog>
+    <div id="notice" role="status"></div>
+  </body>
+</html>

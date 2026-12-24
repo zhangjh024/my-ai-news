@@ -22,7 +22,7 @@
 
 ## 一、读名单账号的新帖
 
-账号名单在文末附录，共 55 个，分三级。
+账号名单在文末附录，共 58 个，分三级。
 
 - 每个账号都读一遍，收时间范围内的帖子。名单里的账号发的帖子都收，不用按是否和 AI 相关来筛。
 - **要**：原创帖；带评论的引用；作者自己的线程。线程算一条，链接用第一条，正文按顺序拼在一起。
@@ -144,7 +144,7 @@
 
 ## 附录：账号名单
 
-### 一级：官方账号（21 个）
+### 一级：官方账号（24 个）
 
 | 账号 | 名称 | 备注 |
 |---|---|---|
@@ -153,10 +153,12 @@
 | @ChatGPT | ChatGPT | 旧账号 @ChatGPTapp 已不存在 |
 | @AnthropicAI | Anthropic | |
 | @claudeai | Claude | |
+| @ClaudeDevs | Claude Developers | Claude API、Managed Agents 等开发者产品 |
 | @GoogleAI | Google AI | |
 | @GoogleDeepMind | Google DeepMind | |
 | @GeminiApp | Gemini 应用 | |
 | @GoogleLabs | Google Labs | |
+| @antigravity | Google Antigravity | Google DeepMind 的 agent 开发平台 |
 | @SpaceXSI | SpaceX Super Intelligence | 原 xAI，做 Grok。旧账号是 @xai |
 | @build | Grok Build | 原 Cursor，2026-11-30 改名。旧账号 @cursor_ai 已不存在 |
 | @AIatMeta | Meta AI | |
@@ -169,6 +171,7 @@
 | @perplexity_ai | Perplexity | |
 | @llama_index | LlamaIndex | |
 | @arena | Arena | 原 LMArena，模型评测榜。旧账号 @lmarena_ai 已不用 |
+| @ArtificialAnlys | Artificial Analysis | 第三方评测机构，测模型和编程 agent 的能力、成本 |
 
 ### 二级：官方人员（23 个）
 
@@ -216,7 +219,7 @@
 
 ## 维护说明（给人看的，执行时可以忽略）
 
-- 这份是 [how-to-collect-x.md](how-to-collect-x.md) 第 1 到 3 节的交接版本，账号名单是 2026-12-11 从 [x.md](x.md) 抄过来的。x.md 改了，这里要跟着改。
+- 这份是 [how-to-collect-x.md](how-to-collect-x.md) 第 1 到 3 节的交接版本，账号名单于 2026-12-18 与 [x.md](x.md) 同步。x.md 改了，这里要跟着改。
 - 下次运行只改"本次参数"一节和四条查询里的日期。时间范围要和上次留一点重叠，用来查 Grok 有没有漏。
 - 这个做法依赖 Grok 能直接读 X。换成读不了 X 的 agent，就要改用 how-to-collect-x.md 第 4 节的浏览器办法。
 - 收回结果后，按 how-to-collect-x.md 第 1 节"核对 Grok 的结果"抽查。

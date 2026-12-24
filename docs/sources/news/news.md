@@ -1,41 +1,30 @@
 # 新闻
 
-> 2026-12-06 整理，分级参考同日的 Techmeme 排行榜。网站先只记域名，具体收哪些栏目以后再定。
+> 2026-12-06 参考 Techmeme 排行榜分级，2026-12-20 更新 T2 名单，T1 和 T2 各站均附采集流程。另见[新闻收录范围](how-to-collect-news.md#新闻收录范围)和[各站采集方法](how-to-collect-news.md)。
 
 ## T1：首发 AI 大新闻
 
 | 名称 | 网站 | 备注 |
 |---|---|---|
-| Bloomberg（彭博） | bloomberg.com | 财经 |
-| Reuters（路透社） | reuters.com | 通讯社 |
-| The Wall Street Journal（华尔街日报） | wsj.com | 财经 |
-| Financial Times（金融时报） | ft.com | 财经 |
-| The New York Times（纽约时报） | nytimes.com | 综合 |
-| CNBC | cnbc.com | 财经电视 |
-| Axios | axios.com | 综合 |
-| The Verge | theverge.com | 科技媒体 |
-| Wired（连线） | wired.com | 科技媒体 |
+| Bloomberg（彭博） | bloomberg.com | 财经 · [采集流程](how-to-collect-news.md#bloomberg-采集流程) |
+| Reuters（路透社） | reuters.com | 通讯社 · [采集流程](how-to-collect-news.md#reuters-采集流程) |
+| The Wall Street Journal（华尔街日报） | wsj.com | 财经 · [采集流程](how-to-collect-news.md#wsj-采集流程) |
+| Financial Times（金融时报） | ft.com | 财经 · [采集流程](how-to-collect-news.md#ft-采集流程) |
+| The New York Times（纽约时报） | nytimes.com | 综合 · [采集流程](how-to-collect-news.md#nyt-采集流程) |
+| CNBC | cnbc.com | 财经电视 · [采集流程](how-to-collect-news.md#cnbc-采集流程) |
+| Axios | axios.com | 综合 · [采集流程](how-to-collect-news.md#axios-采集流程) |
+| The Verge | theverge.com | 科技媒体 · [采集流程](how-to-collect-news.md#the-verge-采集流程) |
+| Wired（连线） | wired.com | 科技媒体 · [采集流程](how-to-collect-news.md#wired-采集流程) |
 
 ## T2：常报道 AI，或有别家替代不了的角度
 
 | 名称 | 网站 | 备注 |
 |---|---|---|
-| Business Insider（商业内幕） | businessinsider.com | AI 报道量大 |
-| Fortune（财富） | fortune.com | 融资和公司动态 |
-| Politico | politico.com | 政策监管 |
-| The Washington Post（华盛顿邮报） | washingtonpost.com | 政策、调查报道 |
-| The Guardian（卫报） | theguardian.com | 英国和欧洲的 AI 政策、版权纠纷、AI 对社会的影响 |
-| Forbes（福布斯） | forbes.com | 融资、榜单 |
-| Nikkei Asia（日经亚洲） | asia.nikkei.com | 亚洲芯片和供应链 |
-| South China Morning Post（南华早报） | scmp.com | 中国 AI 公司 |
-| The Atlantic（大西洋月刊） | theatlantic.com | 深度长文 |
-| Scientific American（科学美国人） | scientificamerican.com | 科学视角 |
-| Fast Company（快公司） | fastcompany.com | 商业和产品 |
-| BBC | bbc.com | 综合，多是跟进报道 |
-| CNN | cnn.com | 综合，多是跟进报道 |
-| NBC News | nbcnews.com | 综合，多是跟进报道 |
-| MIT Technology Review（麻省理工科技评论） | technologyreview.com | 科技媒体，AI 研究和深度报道 |
-| Tom's Hardware | tomshardware.com | 科技媒体，GPU 和芯片 |
+| Business Insider（商业内幕） | businessinsider.com | AI 报道量大，企业内部消息和人事变动 · [采集流程](how-to-collect-news.md#business-insider-采集流程) |
+| Fortune（财富） | fortune.com | 融资、财报、公司经营和就业影响 · [采集流程](how-to-collect-news.md#fortune-采集流程) |
+| MIT Technology Review（麻省理工科技评论） | technologyreview.com | AI 技术研究和深度报道 · [采集流程](how-to-collect-news.md#mit-technology-review-采集流程) |
+| Nikkei Asia（日经亚洲） | asia.nikkei.com | 亚洲芯片和供应链 · [采集流程](how-to-collect-news.md#nikkei-asia-采集流程) |
+| The Washington Post（华盛顿邮报） | washingtonpost.com | 政策、调查报道和科技公司内部消息 · [采集流程](how-to-collect-news.md#the-washington-post-采集流程) |
 
 ## 聚合站
 

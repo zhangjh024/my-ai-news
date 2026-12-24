@@ -1,0 +1,89 @@
+# 开发指南
+
+> 什么时候读：要改程序、修采集规则、加命令或试跑之前。只查一条命令怎么用，看 `./news <命令> --help` 和 [README](../README.md) 就够了。
+> 这里也记开发时踩过的坑。踩到新的，接着写在对应的小节里。
+
+## 环境和测试
+
+- Python 3.11 或更新，依赖只有 `requirements.txt` 里的 lxml。`./news` 会用项目里的 `.venv`。
+- 整套测试：`PYTHONPATH=src .venv/bin/python -m unittest discover -s tests`。离线，不联网，不调用模型，约半分钟。
+- 只跑一个文件：在上面的命令后面加 `-p test_daily.py`。项目没装 pytest。
+- 测试里的网络用假客户端，数据库建在临时目录里。新功能照同一个文件里已有的写法补测试。
+- 环境或某个渠道不对劲时运行 `./news doctor`，只读。
+
+整套测试还替你检查下面这些，改了相关内容不用另外核对：
+
+| 检查 | 在哪个测试里 |
+|---|---|
+| 文档里的链接和标题锚点都存在，写到的 `./news` 命令和选项程序都认 | `test_docs.py` |
+| 程序和配置里提到的文档都存在 | `test_docs.py` |
+| 决定记录的标题带日期、按日期排、“待定”在最后；信源清单只放信源 | `test_docs.py` |
+| `AGENTS.md` 没有超过每次必读的大小上限 | `test_docs.py` |
+| 每个模块第一行都有说明，并且列在下面的“代码在哪”里 | `test_docs.py` |
+| 官网清单和配置一致 | `test_catalog.py` |
+| 发给模型的提示词没有被无意改动 | `test_prompts_pinned.py` |
+
+## 数据目录和试跑
+
+- 不带 `--data-dir` 的命令读写正式库 `~/.local/share/my-ai-news/`，里面是 `news.sqlite3`（原始库）、`screened.sqlite3`（筛选库）、`daily.sqlite3`（日常运行的记录）和日报。
+- 试跑有两种写法，效果一样：每条命令加 `--data-dir 目录`；或者先 `export MY_AI_NEWS_DATA_DIR=目录`，之后这个 shell 里的命令和它们启动的子命令都留在这个目录。两个都写时以 `--data-dir` 为准。agent 的每次工具调用通常是一个新的 shell，环境变量要写在同一条命令里。
+- 要用真实数据试，就在 `~/.local/share/my-ai-news/trials/<名字>/` 下建一份副本，用 `sqlite3 原文件 ".backup 副本文件"` 复制。那里还有别的会话的试跑目录，不要写进别人的。
+- 程序启动子命令时，把数据目录在一个地方统一带上，并在测试的假执行器里断言它在。2026-12-23 做日常运行时，外层命令带了 `--data-dir`，启动的采集命令没带，三个任务写进了正式库。
+- 对副本第一次真跑新东西之前，先记下正式库 `news.sqlite3` 里 `SELECT max(id) FROM channel_runs` 的值，跑一个小任务后再比，确认没有写过去。
+- 试跑会真的请求网站。先算请求次数，能用已保存的响应离线回放就不请求真站，GitHub 的原始响应在数据目录的 `raw/github/`。X 的限额见[怎么收集 X](sources/x/how-to-collect-x.md)。
+
+## 代码在哪
+
+每个模块第一行说明它做什么、守什么规矩。先运行下面这条，再决定读哪个文件：
+
+```sh
+grep -m1 '"""' src/my_ai_news/*.py
+```
+
+按流程分：
+
+| 环节 | 模块 |
+|---|---|
+| 命令行入口 | `__main__.py`，全部子命令和选项 |
+| 官网采集和 Markdown 日报 | `catalog.py`（配置和清单）、`collect.py`、`readers.py`（各类页面的解析）、`items.py`、`state.py`（原始库和断点）、`http.py`（请求和访问限制）、`schedule.py`、`report.py`、`audit.py` |
+| 多渠道统一采集 | `gather.py` 是入口。各渠道：`wechat.py`、`trending.py`、`github_search.py`、`github_readme.py`、`papers.py`、`hf_blog.py`、`models.py`、`discussions.py`（Hacker News、V2EX 和讨论页）、`forum.py`、`reddit.py`、`jike.py`、`media.py`、`raw_files.py` |
+| 浏览器读好再入库 | `linuxdo.py`、`producthunt.py`、`arena.py`，共用 `agent_files.py` 的校验 |
+| 已暂停的榜单 | `skills.py`、`terminal_bench.py` |
+| X | 固定名单：`x_accounts.py`、`x_timeline.py`、`fxtwitter.py`。名单外发现和 Grok 退路：`x_discover.py`、`x_found.py`、`grok_build.py`、`x_posts.py` |
+| 新闻 | `news_text.py`（找文章、存正文）、`article.py`、`news_chrome.py`（六家媒体补采）、`news_review.py`（初筛） |
+| 初筛和判断 | `judge.py`（筛选库、导出导入和校验）、`judge_run.py`（通用筛选）、`official_review.py`、`github_review.py`、`paper_review.py`、`paper_prompts.py`、`paper_numbers.py`、`wechat_review.py`、`community_review.py`、`community_body.py`、`brief_clients.py`（调用 Claude Code、Codex 和本机程序）、`briefs.py` |
+| 合成事件 | `events.py`（按硬依据分组）、`priority.py`（规则分档，社区的促销招聘预筛也在这里）、`shortlist.py`、`event_merge.py`（模型合并） |
+| 日常运行 | `daily.py`、`daily_collect.py`、`daily_process.py`、`daily_report.py` |
+| 阅读页 | `web.py`、`web_v2.py`、`reader_zh.py`（本机翻译），页面文件在 `reader/` 和 `reader_v2/` |
+| 环境检查 | `doctor.py` |
+
+- 给已有的一类信源加一个新成员时，它的名字会登记在采集、补正文、事件、阅读页、日常配置和文档里。先搜一个相邻成员的名字把这些地方找全，比如 `grep -rn "forum/grok" src tests config docs`。
+- 加命令或选项后，`--help` 的说明和 README 对应的小节一起改。
+
+## 文档也是程序的输入
+
+改下面这些文件，等于改程序的行为：
+
+| 文件 | 谁在读 | 改的时候 |
+|---|---|---|
+| `docs/sources/*/*.txt` | 各渠道的初筛命令，原样发给模型 | 不改已采用的版本。先读这个平台最近的决定记录，在副本上试，问过用户，再另存一个新版本号的文件，并改程序里的版本常量 |
+| `docs/processing.md` 的“第一遍：逐条读”“各渠道要注意的”“例子”“中文标题提示词”“什么算同一件事”“相关但不合并” | 通用筛选、公众号、社区和事件合并，取出来拼进提示词 | 同上。判断标准有实质改动时，把文档开头的“标准版本”加一，已判断的条目会重判 |
+| `docs/sources/wechat/wechat.md`、`x/x.md`、`communities/communities.md`、`news/news.md` | 采集程序按表格解析，决定采哪些号、账号、版块和网站 | 清单由用户定。表格的列和写法不要动 |
+| `docs/sources/official-sites/official-sites.md` | 由 `config/official-sites.toml` 生成 | 改配置后运行 `./news sources --write`，不手改 |
+| `config/*.toml` | 程序的配置 | `x-accounts.toml` 用 `./news x-accounts --fill` 维护。`daily.toml` 的频率和每一步用的客户端是定过的，改了要记决定 |
+
+- 提示词有没有被动到，`test_prompts_pinned.py` 会报。有意改的，按它的提示记下新的指纹。
+- 试提示词时用能力强的模型定标，比如 Claude Sonnet high 或 Codex Astra medium。Codex Luna 能力一般，只用来核对硬性规则（字段填全、没有遗漏、引文逐字），不要为了迁就它去加提示词。
+- 跨平台的文档、标准和表结构，起草前每个平台都取一小批现有数据看。只按一个渠道写出来的标准，套不上其他渠道的难例。
+
+## 和别的会话共用的东西
+
+- **这个检出**：常有几个会话同时改同一批文件，都没有提交。`git stash`、`git checkout -- 文件`、`git reset` 会动到所有会话的改动，`git add -A` 会把别人的改动一起加进去，都不要用。要干净的基线，就用 `git worktree add` 开到临时目录，或者比较前后失败的测试名。整套测试失败也可能是别的会话改到一半，先看失败的是不是自己动过的地方。
+- **订阅额度**：各个会话用 `--client claude` 启动的调用，都走命令行登录的那个 Claude 订阅，共用它的 5 小时额度。成批调用前先数次数，优先用小样本、回放几个难例，或换 `--client codex`，它是另一份额度。`--client claude` 报“未完成，退出码 1”时，先用一条很短的 `claude -p` 看是不是额度用完了，再查别的。
+- **Grok Bot**：Codex 和 Claude Code 会驱动同一个 Grok Bot 窗口和对话。真机测试前先看有没有别的会话正在用它，有就暂停并告诉用户。不关不是自己打开的对话框。
+
+## 做完之前
+
+- 跑整套测试。
+- 用法变了改 README，方法变了改这个平台的方法文档，定了事或放弃了方案写决定记录。
+- 回复里分开写：做了什么、实测了什么、哪些没能验证、哪些是自己定的还没经用户确认。

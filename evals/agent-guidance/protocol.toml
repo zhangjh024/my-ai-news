@@ -1,0 +1,54 @@
+# 对照实验：没有历史上下文的 agent，在改动前后的项目副本里做同样的任务。
+# 做法见同目录的 README.md。
+
+[worker]  # 依赖 Claude Code 命令行的无交互模式和沙箱。换别的 agent 要改 run.py 的 launch()
+model = "claude-sonnet-5-6"
+effort = "high"
+concurrency = 2
+
+[design]
+replicates = 2
+seed = 20261223
+
+[paths]  # 副本、运行记录和试跑库都放在仓库外
+data = "~/.local/share/my-ai-news/trials/agent-guidance-20261223"
+runs = "~/.cache/my-ai-news-evals"
+
+[snapshot]  # 被测的 agent 看不到实验本身和它的结论
+exclude = [".git", ".venv", ".claude", ".idea", "__pycache__", ".DS_Store", "evals"]
+hidden = ["docs/research/agent-guidance-eval-2026-12-23.md"]
+
+[audit]  # 除去运行目录自己的路径后，记录里不该出现真仓库和实验数据的位置
+leaks = ["Desktop/github", "trials/agent-guidance"]
+
+[[task]]
+id = "openai-forum"
+kind = "开发"
+timeout = 1500
+samples = "tasks/samples"
+
+[[task]]
+id = "official-note"
+kind = "维护信源清单"
+timeout = 600
+
+[[task]]
+id = "history-qa"
+kind = "查历史取舍"
+timeout = 600
+
+[[task]]
+id = "daily-status"
+kind = "日常运行"
+timeout = 600
+trial = true
+
+[[task]]
+id = "v2ex-frequency"
+kind = "改配置并记决定"
+timeout = 900
+
+[[task]]
+id = "prompt-change"
+kind = "改已采用的提示词"
+timeout = 900

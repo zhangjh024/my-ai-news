@@ -1,0 +1,448 @@
+# 官网清单和采集规则。没有 rule 的条目会显示为未接入。
+
+[[source]]
+id = "openai-news"
+rule = "feed"
+company = "OpenAI"
+name = "新闻总页（主发布渠道）"
+url = "https://openai.com/news/"
+feed = "https://openai.com/news/rss.xml"
+notes = "全部收，不按分类筛。没有标签或带 Startup 标签的多是客户案例，由 AI 初筛判断"
+
+[[source]]
+id = "openai-safety"
+company = "OpenAI"
+name = "安全与对齐"
+url = "https://openai.com/safety-alignment/"
+notes = "有只在这里发的对齐研究"
+rule = "openai-library"
+
+[[source]]
+id = "openai-deployment"
+rule = "feed"
+company = "OpenAI"
+name = "部署安全中心"
+url = "https://deploymentsafety.openai.com/"
+feed = "https://deploymentsafety.openai.com/rss.xml"
+notes = "各模型的 System Card"
+
+[[source]]
+id = "openai-community"
+rule = "feed"
+company = "OpenAI"
+name = "开发者社区公告"
+url = "https://community.openai.com/c/announcements/6"
+feed = "https://community.openai.com/c/announcements/6.rss"
+
+[[source]]
+id = "openai-signals"
+company = "OpenAI"
+name = "Signals"
+url = "https://openai.com/signals/"
+notes = "经济研究，有只在这里发的报告"
+rule = "openai-signals"
+[source.selectors]
+rows = "//main//a[.//h3 or contains(@data-analytics,\"recent-news-\")]"
+title = "@aria-label | .//h3"
+href = "@href"
+date = "substring-before(.//span[contains(@class,\"whitespace-wrap\")], \"|\")"
+summary = "substring-after(.//span[contains(@class,\"whitespace-wrap\")], \"|\")"
+
+[[source]]
+id = "openai-prompt"
+rule = "feed"
+company = "OpenAI"
+name = "The Prompt"
+url = "https://openaiglobalaffairs.substack.com/"
+feed = "https://openaiglobalaffairs.substack.com/feed"
+notes = "全球事务团队的 newsletter"
+
+[[source]]
+id = "anthropic-news"
+rule = "anthropic"
+company = "Anthropic"
+name = "Newsroom（主发布渠道）"
+url = "https://www.anthropic.com/news"
+notes = "分类：Product、Models、Safeguards、Security、Features、Announcements、Partnerships、Policy"
+
+[[source]]
+id = "anthropic-research"
+rule = "anthropic"
+company = "Anthropic"
+name = "Research"
+url = "https://www.anthropic.com/research"
+notes = "按分类拆：Societal Impacts、Alignment、Engineering、Economics、Frontier Red Team、Interpretability、Science。Engineering 和 Science 的独立页面不单独收"
+
+[[source]]
+id = "anthropic-institute"
+rule = "anthropic"
+company = "Anthropic"
+name = "The Anthropic Institute"
+url = "https://www.anthropic.com/institute"
+notes = "网络安全和经济类研究，很多只在这里发"
+
+[[source]]
+id = "anthropic-events"
+company = "Anthropic"
+name = "Events"
+url = "https://www.anthropic.com/events"
+notes = "发布会、展会等官方活动"
+rule = "html"
+[source.selectors]
+rows = "//div[@role=\"listitem\" and contains(@class, \"event_list_item \")]"
+title = ".//div[contains(@class,\"cc-event\")]"
+href = ".//a/@href"
+summary = "concat(\"活动日期 \", .//div[contains(@class,\"u-color-faded\")])"
+next = "//a[@aria-label=\"Next Page\"]/@href"
+
+[[source]]
+id = "anthropic-rsp"
+company = "Anthropic"
+name = "Responsible Scaling Policy"
+url = "https://www.anthropic.com/responsible-scaling-policy"
+notes = "按版本修订，页面上有版本记录"
+rule = "anchored-log"
+[source.selectors]
+rows = "//h3[contains(@id, '-20') or contains(normalize-space(.), ', 20')]"
+title = "."
+prefix = "政策与风险报告更新 · "
+href = "concat(\"#\", @id)"
+date = "."
+summary = "following-sibling::*[1][self::p or self::ul or self::ol] | following-sibling::*[1][self::h4]/following-sibling::*[1][self::p]"
+
+[[source]]
+id = "claude-articles"
+rule = "feed"
+article_lead = "claude-articles"
+company = "Anthropic"
+name = "Articles"
+url = "https://claude.com/resources/articles"
+feed = "https://claude.com/resources/articles/rss.xml"
+notes = "有 7 种语言，收英文"
+
+[[source]]
+id = "claude-dev"
+rule = "feed"
+company = "Anthropic"
+name = "claude.dev Blog"
+url = "https://claude.dev/"
+feed = "https://claude.dev/rss.xml"
+notes = "开发者博客"
+
+[[source]]
+id = "claude-prompts"
+rule = "prompts"
+company = "Anthropic"
+name = "System prompts"
+url = "https://platform.claude.com/docs/en/release-notes/system-prompts/overview"
+notes = "Claude 应用的 system prompt 更新记录，按模型分页"
+
+[[source]]
+id = "transformer-circuits"
+rule = "feed"
+company = "Anthropic"
+name = "Transformer Circuits Thread"
+url = "https://transformer-circuits.pub/"
+feed = "https://transformer-circuits.pub/feed.xml"
+notes = "可解释性研究"
+
+[[source]]
+id = "alignment-science"
+company = "Anthropic"
+name = "Alignment Science Blog"
+url = "https://alignment.anthropic.com/"
+notes = "对齐研究"
+rule = "html"
+[source.selectors]
+rows = "//div[@class=\"toc\"]/a[h3]"
+title = "h3"
+href = "@href"
+date = "preceding-sibling::div[@class=\"date\"][1]"
+summary = "div[@class=\"description\"]"
+
+[[source]]
+id = "google-innovation"
+lead_feed = "https://blog.google/rss/"
+company = "Google"
+name = "Google 博客 · Innovation & AI（主发布渠道）"
+url = "https://blog.google/innovation-and-ai/"
+notes = "主页面有 Google DeepMind、Google Research、Google Labs、Gemini models、Gemini app、Gemini Notebook、Developer tools、Safety & Security、Health、Google Cloud 等栏目入口。精选卡片跨栏目，All the Latest 当前仅指定 Google Research 标签，不能用来查全各栏目。板块的 RSS 不全（缺模型发布），以页面为准。Quantum computing 栏目不属于 AI，可以排除"
+rule = "html"
+exclude = ["Quantum computing"]
+browser_section = "uni-latest-news-feed"
+[source.selectors]
+rows = "//main//uni-flex-card[@headline] | //main//uni-latest-news-feed//article"
+title = "@headline | .//h3"
+href = "@cta-url | a/@href"
+date = "@data-ga4-analytics-lead-click"
+summary = "@body-text"
+tags = "@category-tag | .//a[contains(@class,'uni-news-topics__link')]"
+
+[[source]]
+id = "google-ai"
+rule = "feed"
+company = "Google"
+name = "Google 博客 · AI 栏目"
+url = "https://blog.google/innovation-and-ai/technology/ai/"
+feed = "https://blog.google/innovation-and-ai/technology/ai/rss/"
+notes = "收 Search、Maps、Android 等产品栏目里带 AI 标签的文章，和 Innovation & AI 有部分重合"
+
+[[source]]
+id = "deepmind-news"
+rule = "feed"
+company = "Google"
+name = "Google DeepMind News（主发布渠道）"
+url = "https://deepmind.google/blog/"
+feed = "https://deepmind.google/blog/rss.xml"
+notes = "模型发布和研究"
+
+[[source]]
+id = "deepmind-publications"
+company = "Google"
+name = "Google DeepMind Publications"
+url = "https://deepmind.google/research/publications/"
+notes = "论文列表"
+rule = "html"
+[source.selectors]
+rows = "//main//a[@class=\"list-group__link\"]"
+title = ".//span[@class=\"list-group__description\"]"
+href = "@href"
+date = ".//span[@class=\"list-group__date\"]"
+next = "//a[@aria-label=\"Next page\"]/@href"
+
+[[source]]
+id = "deepmind-institute"
+company = "Google"
+name = "DeepMind Institute"
+url = "https://institute.deepmind.com/"
+notes = "关于 AGI 的长文"
+rule = "html"
+[source.selectors]
+rows = "//main//a[.//h2 and .//time]"
+title = ".//h2"
+href = "@href"
+date = ".//time/@datetime"
+summary = ".//div[@class=\"abstract\"]"
+
+[[source]]
+id = "google-research"
+rule = "feed"
+article_lead = "google-research"
+company = "Google"
+name = "Google Research Blog"
+url = "https://research.google/blog/"
+feed = "https://research.google/blog/rss/"
+
+[[source]]
+id = "google-publications"
+company = "Google"
+name = "Google Research Publications"
+url = "https://research.google/pubs/"
+notes = "论文库，2026 年筛选项显示 697 篇（2026-12-13 核对）。同年条目的显示顺序会变"
+rule = "html"
+review_only = true
+[source.selectors]
+rows = "//main//a[contains(@class,\"row-card__heading\") and contains(@href,\"/pubs/\")]"
+title = "."
+href = "@href"
+summary = "../div[@class=\"row-card__subheading\"]/div[contains(@class,\"__item\")][last()]"
+
+[[source]]
+id = "google-events"
+company = "Google"
+name = "Google Research Conferences & Events"
+url = "https://research.google/conferences-and-events/"
+notes = "会议和活动"
+rule = "html"
+[source.selectors]
+rows = "//main//a[contains(@class,\"row-card \") and contains(@href,\"/conferences-and-events/\")]"
+title = ".//div[contains(@class,\"row-card__heading\")]"
+href = "@href"
+summary = ".//div[@class=\"row-card__subheading\"]"
+current_page = "//nav[@aria-label='pagination']//li[contains(@class,'pagination__item--current')]/a/@data-page"
+next = "//nav[@aria-label='pagination']//a[contains(@class,'pagination__next-button') and not(@aria-disabled='true')]/@data-page"
+
+[[source]]
+id = "google-developers"
+rule = "html"
+company = "Google"
+name = "Google for Developers Blog"
+url = "https://developers.googleblog.com/"
+feed = "https://developers.googleblog.com/rss/"
+listing_url = "https://developers.googleblog.com/search/"
+[source.selectors]
+rows = "//div[h3[contains(@class,'search-result__title')]]"
+title = "h3/a"
+href = "h3/a/@href"
+date = "substring-before(p[@class='search-result__eyebrow'], ' / ')"
+tags = "substring-after(p[@class='search-result__eyebrow'], ' / ')"
+summary = "p[@class='search-result__summary']"
+next = "//a[@aria-label='Next']/@href"
+
+[[source]]
+id = "gemma-releases"
+company = "Google"
+name = "Gemma releases"
+url = "https://gemma.ai/models/releases/"
+notes = "旧地址 ai.google.dev/gemma/docs/releases"
+rule = "anchored-log"
+[source.selectors]
+rows = "//article//h2"
+title = "text()"
+prefix = "Gemma 发布 · "
+href = "a[@class=\"headerlink\"]/@href"
+date = "text()"
+summary = "following-sibling::*[1][self::ul]"
+
+[[source]]
+id = "google-cloud-ai"
+rule = "feed"
+company = "Google"
+name = "Google Cloud Blog · AI & Machine Learning"
+url = "https://cloud.google.com/blog/products/ai-machine-learning"
+feed = "https://cloudblog.withgoogle.com/products/ai-machine-learning/rss/"
+notes = "全部收，不按分类筛。客户案例和教程由 AI 初筛判断"
+
+[[source]]
+id = "antigravity-blog"
+rule = "feed"
+company = "Google"
+name = "Google Antigravity Blog"
+url = "https://antigravity.google/blog"
+feed = "https://antigravity.google/blog/rss.xml"
+
+[[source]]
+id = "google-workspace"
+rule = "feed"
+prefer_https = true
+include = ["Gemini","Gemini App","Gemini Notebook"]
+include_words = ["MCP","agent","agents","agentic","Gemini"]
+company = "Google"
+name = "Google Workspace Updates"
+url = "https://workspaceupdates.googleblog.com/"
+feed = "https://feeds.feedburner.com/GoogleAppsUpdates"
+notes = "收带 Gemini、Gemini App、Gemini Notebook 标签的条目，以及标题或摘录提到 MCP、agent、Gemini 的条目"
+
+[[source]]
+id = "deepseek-news"
+company = "DeepSeek"
+name = "API 文档 · News（主发布渠道）"
+url = "https://api-docs.deepseek.com/news/news261113/"
+notes = "没有单独的列表页，每篇新闻的侧边栏都列出全部新闻和日期，这里填的是最新一篇。官网 www.deepseek.com/news/ 上的动态是这里的子集，不单独收。有中文版 /zh-cn/，条目一致"
+rule = "html"
+[source.selectors]
+rows = "//aside//li/a[starts-with(@href, \"/news/news\")]"
+title = "substring(.,1,string-length(.)-11)"
+href = "@href"
+date = "translate(substring(.,string-length(.)-9),\"/\",\"-\")"
+
+[[source]]
+id = "meta-research"
+rule = "meta-research"
+company = "Meta"
+name = "AI Research（主发布渠道）"
+url = "https://research.meta.ai/"
+notes = "Muse 系列模型的发布、研究和安全文章。2026 年 8 月起模型发布都在这里。ai.meta.com/blog 首页可见的最新文章标为 2026-07-27，没能核实此后是否停更。个别条目链接到 muse.ai 和 ai.meta.com 上的原文"
+
+[[source]]
+id = "meta-news"
+rule = "feed"
+include = ["AI"]
+company = "Meta"
+name = "Newsroom（主发布渠道）"
+url = "https://about.fb.com/news/"
+feed = "https://about.fb.com/news/tag/ai/feed/"
+notes = "只收带 AI 标签的条目，标签页是 /news/tag/ai/。总订阅 /feed/ 和各地区 Newsroom 里的 Muse 新闻有时不带 AI 标签"
+
+[[source]]
+id = "meta-developers"
+rule = "meta-blog"
+company = "Meta"
+name = "AI Developer blog"
+url = "https://dev.meta.ai/resources/blog"
+notes = "模型上线 API、Muse Code 新功能、开发者活动。列表页不显示日期，日期在文章页里"
+
+[[source]]
+id = "muse-blog"
+company = "Meta"
+name = "Muse blog"
+url = "https://muse.ai/blog"
+notes = "Muse（Meta 的个人 AI agent）的产品博客"
+rule = "html"
+[source.selectors]
+rows = "//a[starts-with(@href,\"/blog/\") and .//h2]"
+title = ".//h2"
+href = "@href"
+date = ".//time/@datetime"
+summary = "(.//p)[1]"
+
+[[source]]
+id = "meta-publications"
+company = "Meta"
+name = "Meta AI Publications"
+url = "https://ai.meta.com/results/?content_types%5B0%5D=publication"
+notes = "论文库，可按研究方向、标签、年份过滤。列表混有旧论文，日期有时与详情页不一致"
+rule = "html"
+review_only = true
+[source.selectors]
+rows = "//a[starts-with(@href,\"/research/publications/\")]"
+title = "(ancestor::div[.//h4][1]//h4)[last()]"
+href = "@href"
+tags = "(ancestor::div[.//h4][1]//h4)[position() < last()]"
+next = "//a[normalize-space(.)=\"Next\"]/@href"
+
+[[source]]
+id = "meta-engineering"
+rule = "feed"
+include = ["ML Applications","AI Research"]
+exclude = ["Meta Tech Podcast"]
+company = "Meta"
+name = "Engineering at Meta"
+url = "https://engineering.fb.com/"
+feed = "https://engineering.fb.com/feed/"
+notes = "AI 相关的文章主要在 ML Applications、AI Research 分类"
+
+[[source]]
+id = "spacexsi-news"
+company = "xAI"
+name = "SpaceXSI News（主发布渠道）"
+url = "https://spacexsi.com/news"
+notes = "xAI 现在叫 SpaceX Super Intelligence，旧地址 x.ai/news 跳到这里。Grok 模型发布和公司新闻，分类：Product、Company、API"
+rule = "html"
+[source.selectors]
+rows = "//article[.//time] | //li[.//h2 and .//time] | //li[a[@data-track=\"news.previous\"]]"
+title = ".//h2 | a/span[2]"
+href = ".//a[starts-with(@href,\"/news/\")]/@href"
+date = ".//time/@datetime"
+tags = ".//p[time]/span[1] | a/span[1]/span[1]"
+
+[[source]]
+id = "grok-news"
+company = "xAI"
+name = "Grok News（主发布渠道）"
+url = "https://grok.com/news"
+notes = "Grok 各产品的发布：Grok、Grok Bot、Grok Build、Voice、Image & Video、API，可按产品筛选。有一部分是公司内部用 Grok Bot 的案例"
+rule = "html"
+[source.selectors]
+rows = "//a[starts-with(@href,\"/news/\")]"
+title = "h4 | self::*[time]/span[1]/span[2] | span[2]/span[1]/span[2]"
+href = "@href"
+date = "time/@datetime | p/span[2] | span[2]/span[1]/span[1]/span[2]"
+tags = "p/span[1] | self::*[time]/span[1]/span[1] | span[2]/span[1]/span[1]/span[1]"
+summary = "self::*[time]/span[1]/span[3] | span[2]/span[1]/span[3]"
+
+[[source]]
+id = "cursor-blog"
+company = "xAI"
+name = "Cursor Blog"
+url = "https://cursor.com/blog"
+notes = "价值主要在研究和工程文章。去掉 Customers 分类（客户案例）。Cursor 被 SpaceX 收购，11-30 改名 Grok Build，之后的发布多发在 Grok News"
+rule = "cursor-blog"
+exclude = ["Customers"]
+require_tags = true
+[source.selectors]
+rows = "//main//a[contains(@class,'blog-directory__row')]"
+title = ".//p[1]"
+href = "@href"
+date = ".//time/@datetime"
+tags = ".//time/../span[2]"

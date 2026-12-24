@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>My AI News</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/reader.css">
+  <link rel="stylesheet" href="/papers.css">
+  <link rel="stylesheet" href="/events.css">
+  <script src="/papers.js" defer></script>
+  <script src="/events.js" defer></script>
+  <script src="/reader.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <img src="/mark.svg" width="30" height="30" alt="">
+      <strong>My AI News</strong>
+    </div>
+    <div id="scope">
+      <button id="menu" aria-label="选择信源" aria-expanded="false" aria-controls="navigation">
+        <i data-icon="layers"></i><span id="scope-name">全部信源</span><i data-icon="down"></i>
+      </button>
+      <button class="icon" id="clear-scope" aria-label="查看全部信源" title="查看全部信源" hidden><i data-icon="x"></i></button>
+    </div>
+    <label class="search">
+      <i data-icon="search"></i>
+      <input id="query" type="search" autocomplete="off" aria-label="搜索内容" placeholder="搜索标题、概括、原文或判断理由">
+      <kbd id="shortcut">⌘ K</kbd>
+    </label>
+    <div class="tools">
+      <label class="control language" title="中文优先显示已有的 AI 提炼，其余使用本机翻译。切换原文可核对信源内容。">
+        <span id="language-label">中文</span><i data-icon="down"></i>
+        <select id="language" aria-label="阅读语言">
+          <option value="zh">中文</option><option value="original">原文</option><option value="both">中英对照</option>
+        </select>
+      </label>
+      <span class="local" title="只读访问本机 SQLite 数据库"><b></b>本地数据</span>
+      <button class="icon" id="refresh" aria-label="刷新本地数据" title="重新读取本地数据"><i data-icon="refresh"></i></button>
+      <button class="icon" id="theme" aria-label="切换深色模式" title="切换深色模式"><i data-icon="moon"></i></button>
+    </div>
+  </header>
+  <div class="layout">
+    <button id="shade" aria-label="关闭信源栏" tabindex="-1"></button>
+    <aside id="navigation" aria-label="信源导航">
+      <div class="sources-head">
+        <div id="source-search" class="search">
+          <i data-icon="search"></i>
+          <input id="source-q" type="search" autocomplete="off" placeholder="搜索信源、账号或栏目" aria-label="按名称搜索信源" aria-controls="sources" aria-keyshortcuts="/">
+          <kbd aria-hidden="true">/</kbd>
+          <button class="icon" id="cancel-find" aria-label="清空信源搜索" hidden><i data-icon="x"></i></button>
+        </div>
+        <button id="all" class="source" data-source=""><i data-icon="layers"></i>全部信源<span class="count"></span></button>
+        <div class="section-name">
+          <span>信源分类</span>
+          <label title="只显示当前筛选条件下有消息的信源">
+            仅看有内容<input id="nonempty" type="checkbox" role="switch" aria-controls="sources">
+          </label>
+        </div>
+      </div>
+      <nav id="sources" aria-label="信源分类"></nav>
+      <div class="foot"><i data-icon="clock"></i><span id="latest">读取本地数据…</span></div>
+    </aside>
+    <main>
+      <div class="toolbar">
+        <div class="tabs" role="group" aria-label="浏览视图">
+          <button id="raw" aria-pressed="true">原始数据 <span></span></button>
+          <button id="screened" aria-pressed="false">筛选结果 <span></span></button>
+          <button id="events" aria-pressed="false" title="同一件事的各个出处合成一个事件" hidden>事件 <span></span></button>
+        </div>
+        <div class="tabs" id="tiers" role="group" aria-label="初筛分档" hidden></div>
+        <div class="bar">
+          <button id="period" class="control on" title="今天" aria-label="按首次入库日期筛选" aria-expanded="false" aria-controls="dates"><i data-icon="calendar"></i><span>今天</span><i data-icon="down"></i></button>
+          <label class="control" id="tag-box" hidden>
+            <span></span><i data-icon="down"></i>
+            <select id="tag" aria-label="判断标签"></select>
+          </label>
+          <div class="spacer"></div>
+          <label class="control" title="综合排序按首次入库日倒序，同日优先有价值、有正文的条目">
+            <i data-icon="sort"></i><span id="sort-label">综合排序</span>
+            <select id="sort" aria-label="排序方式">
+              <option value="smart">综合排序</option><option value="newest">原文最新</option>
+              <option value="oldest">原文最早</option><option value="collected">最近入库</option>
+            </select>
+          </label>
+          <button class="icon" id="filter" aria-expanded="false" aria-controls="filters" aria-label="更多筛选" title="更多筛选"><i data-icon="sliders"></i><span hidden>AI 提炼</span></button>
+          <div class="density" role="group" aria-label="列表密度">
+            <button id="compact" title="紧凑模式，悬停查看信息卡片" aria-label="紧凑模式" aria-pressed="true"><i data-icon="compact"></i><span>紧凑</span></button>
+            <button id="standard" title="标准模式，显示标题和摘要" aria-label="标准模式" aria-pressed="false"><i data-icon="standard"></i><span>标准</span></button>
+          </div>
+          <form class="popup dates" id="dates" hidden>
+            <small>首次入库日期 · 本机时间</small>
+            <button type="button" data-days="">全部时间</button>
+            <button type="button" data-days="1">今天</button>
+            <button type="button" data-days="2">昨天</button>
+            <button type="button" data-days="7">近 7 天</button>
+            <button type="button" data-days="30">近 30 天</button>
+            <hr>
+            <small>自定义日期</small>
+            <label>起始 <input type="date" id="start" required></label>
+            <label>截止 <input type="date" id="end" required></label>
+            <button class="primary">应用日期</button>
+          </form>
+          <section class="popup" id="filters" hidden>
+            <label>素材类型<select id="level" aria-label="素材类型">
+              <option value="">全部素材</option>
+              <option>全文</option><option>开头</option><option>导语</option><option>标题</option><option>结构化</option>
+            </select></label>
+            <label>判断状态<select id="state" aria-label="判断状态">
+              <option value="">全部状态</option>
+              <option>待判断</option><option>已判断</option><option>待重判</option>
+              <option>无日期的基线</option><option>衍生模型</option>
+            </select></label>
+            <label hidden>正文复核<select id="review" aria-label="正文复核">
+              <option value="">全部帖子</option>
+              <option value="all">全部复核对象</option>
+              <option value="done">已复核</option>
+              <option value="changed">标签有变化</option>
+              <option value="added">新入选</option>
+              <option value="removed">移出入选</option>
+              <option value="pending">未完成复核</option>
+              <option value="failed">正文未取得</option>
+              <option value="unverified">待核实</option>
+            </select></label>
+            <label hidden>README 复核<select id="readme" aria-label="README 复核">
+              <option value="">全部项目</option>
+              <option value="all">全部复核对象</option>
+              <option value="changed">标签有变化</option>
+              <option value="added">新入选</option>
+              <option value="removed">移出入选</option>
+              <option value="category">入选分类变化</option>
+              <option value="pending">未完成复核</option>
+            </select></label>
+            <label class="check"><input id="briefs" type="checkbox">只看有 AI 提炼的条目</label>
+            <label class="check"><input id="needs" type="checkbox">只看需要补充材料的条目</label>
+            <button class="reset" id="reset-filters">清除筛选条件</button>
+          </section>
+        </div>
+      </div>
+      <div id="paper-tools" hidden></div>
+      <div id="event-tools" hidden></div>
+      <div id="collection" hidden></div>
+      <div id="list" data-density="compact" aria-label="消息列表"></div>
+    </main>
+    <section id="detail" aria-label="阅读详情">
+      <div id="splitter" role="separator" aria-orientation="vertical" tabindex="0" aria-controls="detail" aria-label="调整列表和详情的宽度" title="拖动调整宽度，双击恢复默认"></div>
+      <div class="read-bar">
+        <button id="paper-back" hidden><i data-icon="left"></i>返回列表</button>
+        <button class="icon" id="prev" title="上一条 (K)" aria-label="上一条" disabled><i data-icon="up"></i></button>
+        <button class="icon" id="next" title="下一条 (J)" aria-label="下一条" disabled><i data-icon="down"></i></button>
+        <span id="position"></span>
+        <div class="spacer"></div>
+        <button class="icon font-btn" id="font" title="阅读字号" aria-label="阅读字号" aria-controls="fonts" aria-expanded="false">Aa</button>
+        <div class="popup" id="fonts" hidden>
+          <button id="smaller" class="icon" aria-label="减小字号"><i data-icon="minus"></i></button>
+          <span id="size"></span>
+          <button id="larger" class="icon" aria-label="增大字号"><i data-icon="plus"></i></button>
+        </div>
+        <button class="icon" id="copy" disabled aria-label="复制原文链接" title="复制原文链接"><i data-icon="copy"></i></button>
+        <span class="divider"></span>
+        <a class="primary" id="original" target="_blank" rel="noopener noreferrer" hidden>查看原文<i data-icon="external"></i></a>
+        <button id="back" class="icon" aria-label="关闭详情" title="关闭详情 (Esc)"><i data-icon="x"></i></button>
+      </div>
+      <div class="reading" id="reading" tabindex="0"></div>
+    </section>
+  </div>
+  <div id="story-card" aria-hidden="true" hidden></div>
+  <div role="status" id="toast" hidden></div>
+</body>
+</html>
