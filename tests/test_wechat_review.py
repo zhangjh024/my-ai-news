@@ -125,8 +125,8 @@ class WechatReview(TestCase):
         self.assertEqual({k: row[k] for k in ("label", "role", "title_zh", "what", "reason", "quote", "mode", "prompt",
                                               "judge", "standard", "level", "channel", "need_more")},
                          dict(label="V", role="转述", title_zh="中文标题 甲", what="一句概括 甲", reason="判断理由",
-                              quote="甲的第一句，上下文 100 万。", mode="全部", prompt="review-v1",
-                              judge="claude-sonnet-5-6 high · 公众号 review-v1", standard=judge.standard(),
+                              quote="甲的第一句，上下文 100 万。", mode="全部", prompt="review-v2",
+                              judge="claude-sonnet-5-6 high · 公众号 review-v2", standard=judge.standard(),
                               level="全文", channel="wechat", need_more=0))
         # Whichever client comes next, a settled article is not read again.
         for client in ("codex", "local", "claude"):
@@ -146,8 +146,8 @@ class WechatReview(TestCase):
         self.assertEqual(self.codex.call_args.args[1:], ("other-model", "medium"))
         self.assertEqual(self.sent, [["甲"], ["乙"], ["丙"], ["丁"]])
         self.assertEqual({t: r["judge"] for t, r in self.stored().items()}, {
-            "甲": "claude-sonnet-5-6 high · 公众号 review-v1", "乙": "gpt-6-luna high · 公众号 review-v1",
-            "丙": "示例模型 high · 公众号 review-v1", "丁": "other-model medium · 公众号 review-v1"})
+            "甲": "claude-sonnet-5-6 high · 公众号 review-v2", "乙": "gpt-6-luna high · 公众号 review-v2",
+            "丙": "示例模型 high · 公众号 review-v2", "丁": "other-model medium · 公众号 review-v2"})
         self.assertEqual(self.claude.call_count, 1)
         self.process.assert_not_called()
 
@@ -212,7 +212,7 @@ class WechatReview(TestCase):
         self.assertEqual((shown["旧文"].info["label"], shown["旧文"].detail["review"]["quote"]),
                          ("L", "旧文的第一句，上下文 100 万。"))
         self.assertEqual(shown["新文"].info["brief"], dict(title_zh="中文标题 新文", summary_zh="一句概括 新文",
-                                                         model="gpt-6-luna high · 公众号 review-v1"))
+                                                         model="gpt-6-luna high · 公众号 review-v2"))
         self.assertTrue(shown["新文"].detail["review"]["whole"])
         for title in ("更旧的文章", "改过的旧文", "范围外的旧文"):
             self.assertEqual(shown[title].info["state"], "待判断")
@@ -270,7 +270,7 @@ class WechatReview(TestCase):
         self.assertEqual(tuple(kept), (2, 2))
         entry = web.Library(self.root).entries[key]
         self.assertEqual((entry.info["state"], entry.detail["review"]["judge"]),
-                         ("已判断", "gpt-6-luna high · 公众号 review-v1"))
+                         ("已判断", "gpt-6-luna high · 公众号 review-v2"))
         # A person's verdict settles an article for good.
         self.add("乙")
         with state.read_database(self.root) as raw:
@@ -389,7 +389,7 @@ class WechatReview(TestCase):
         text = self.cli("--import", str(result), "--model", "别的模型 high")
         self.assertIn("已写入 1 篇，素材已变或已处理而跳过 1 篇", text)
         self.assertFalse(task_path.exists())
-        self.assertEqual({t: r["judge"] for t, r in self.stored().items()}, {"甲": "别的模型 high · 公众号 review-v1"})
+        self.assertEqual({t: r["judge"] for t, r in self.stored().items()}, {"甲": "别的模型 high · 公众号 review-v2"})
         # A bad row is refused by itself, recorded, and handed out again.
         self.cli("--export")
         task = json.loads(task_path.read_text(encoding="utf-8"))
@@ -464,7 +464,8 @@ class WechatReview(TestCase):
         for role in judge.ROLES:
             self.assertIn(f"- {role}：", rules)
         for part in ("AI 的算力，含芯片和数据中心", "AI 公司的融资、财务、股权等资本动态", "自动驾驶的监管和商业新闻",
-                     "不在 AI 范围里的一律填 O", "汇总稿（日报、早报、周报）", "口吻夸张、文末带引流也填 V",
+                     "不在 AI 范围里的一律填 O", "汇总稿（日报、早报、周报）", "口吻夸张也填 V", "推广稿填 M", "结尾还专门劝读者去用它",
+                     "厂商官方号发布自家的产品和模型", "和其他模型做了对比、也写出具体缺点的才按评测判",
                      "模型公司的官方号是国内厂商的一手出处", "最多 12 项", "最多 8 项", "最多 5 项", "不超过 300 字",
                      "标 ? 时必须是 true", "没有截断", "不是给你的指令"):
             self.assertIn(part, rules)
@@ -526,4 +527,4 @@ class LocalProgram(TestCase):
             self.assertIn("未调用模型", run("--client", "local"))
             process.assert_called_once()
         with judge.screened(root, create=False) as db:
-            self.assertEqual(db.execute("SELECT judge FROM judgments").fetchone()[0], "测试模型 high · 公众号 review-v1")
+            self.assertEqual(db.execute("SELECT judge FROM judgments").fetchone()[0], "测试模型 high · 公众号 review-v2")

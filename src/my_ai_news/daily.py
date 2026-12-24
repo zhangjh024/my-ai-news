@@ -663,7 +663,7 @@ def run(directory: Path, *, only=None, tasks=(), force=False, within=None, clien
     if client and client not in ("claude", "codex", "local"):
         raise ValueError("--client 只能写 claude、codex 或 local")
     if dry_run:
-        print(daily_report.plan(directory, config, now))
+        print(daily_report.plan(directory, config, now, only=only, tasks=tasks, force=force, client=client))
         return 0
     # Whoever watches a log wants each line as it happens, not when the call ends.
     ctx = Context(directory, config, now, run=runner, echo=None if quiet else lambda text: print(text, flush=True),

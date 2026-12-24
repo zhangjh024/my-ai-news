@@ -9,6 +9,7 @@
 - 整套测试：`PYTHONPATH=src .venv/bin/python -m unittest discover -s tests`。离线，不联网，不调用模型，约半分钟。
 - 只跑一个文件：在上面的命令后面加 `-p test_daily.py`。项目没装 pytest。
 - 测试里的网络用假客户端，数据库建在临时目录里。新功能照同一个文件里已有的写法补测试。
+- 测试要核对按本机时间显示的时刻时，先在测试里固定时区：`patch.dict(os.environ, TZ="America/New_York")` 加 `time.tzset()`，结束时再调一次 `time.tzset()` 恢复。不固定的话只在自己电脑的时区能通过，2026-12-23 日常运行的测试有 7 个漏了这一步。
 - 环境或某个渠道不对劲时运行 `./news doctor`，只读。
 
 整套测试还替你检查下面这些，改了相关内容不用另外核对：

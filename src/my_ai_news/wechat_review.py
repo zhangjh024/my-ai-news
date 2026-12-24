@@ -22,7 +22,7 @@ from .http import CollectionError
 from .items import clean
 from .paper_prompts import TEXT, _array, _object
 
-VERSION = "review-v1"
+VERSION = "review-v2"
 PROMPT = catalog.ROOT / "docs" / "sources" / "wechat" / (VERSION + ".txt")
 # The criteria in the prompt were copied from this version of docs/processing.md.
 STANDARD = "3"
