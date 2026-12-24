@@ -3,6 +3,7 @@
 import argparse
 from contextlib import nullcontext
 from datetime import date, datetime, timedelta, timezone
+import os
 from pathlib import Path
 import sqlite3
 import sys
@@ -198,8 +199,34 @@ def run_collection(entries, args, parser):
     return int(failed)
 
 
+class _Once(argparse.Action):
+    """Naming the same forum or source twice must not read it twice."""
+
+    def __call__(self, parser, namespace, value, option_string=None):
+        named = getattr(namespace, self.dest, None) or []
+        if value not in named:
+            setattr(namespace, self.dest, [*named, value])
+
+
+class _Parser(argparse.ArgumentParser):
+    """Subcommands are made of this class too, so every repeatable option drops repeats."""
+
+    def __init__(self, *args, **options):
+        super().__init__(*args, **options)
+        self.register("action", "append", _Once)
+
+
+def _refuse_the_repository(args):
+    """Collected articles and posts are other people's text, and this repository is public. One check for every
+    command: nothing that holds them may lie where the next commit could pick it up."""
+    for path in (getattr(args, "data_dir", None), getattr(args, "output", None), getattr(args, "tasks", None),
+                 os.environ.get("MY_AI_NEWS_DATA_DIR")):
+        if path and Path(path).expanduser().resolve().is_relative_to(catalog.ROOT):
+            raise ValueError(f"{path} 在项目文件夹里，写进去的内容可能跟着提交公开出去，请换到项目文件夹以外")
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(prog="./news", description="AI 信息采集")
+    parser = _Parser(prog="./news", description="AI 信息采集")
     commands = parser.add_subparsers(dest="command", required=True)
     doctor = commands.add_parser("doctor", help="检查本机环境、AI 客户端、可选工具和信源配置，不采集")
     doctor.add_argument("--data-dir", type=Path, help="要检查的数据目录，默认检查日常使用的目录")
@@ -610,6 +637,7 @@ def main() -> int:
                       help="按标注的发布日期回看本地记录，不登记出报")
     args = parser.parse_args()
     try:
+        _refuse_the_repository(args)
         if args.command == "doctor":
             from .doctor import check
             return check(args.data_dir)

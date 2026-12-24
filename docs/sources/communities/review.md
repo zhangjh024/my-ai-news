@@ -84,11 +84,14 @@
 ## 浏览器补正文
 
 ```sh
-./news community-review --collect-only --tasks tasks.json
-./news community-review --bodies bodies.json --offline --client codex
+work="$(mktemp -d)"
+./news community-review --collect-only --tasks "$work/tasks.json"
+./news community-review --bodies "$work/bodies.json" --offline --client codex
 ```
 
-第一条先自动补采，再把仍缺正文的帖子导出到新的任务文件，每条带 `reason` 说明为什么要用浏览器。第二条导入浏览器读到的内容并继续处理。`--bodies` 可重复传入。`--offline` 只阻止请求信源，模型仍可能联网。
+两个文件都有帖子的原文，放在项目文件夹以外。写进项目文件夹的清单会被程序拒绝。
+
+第一条命令先自动补采，再把仍缺正文的帖子导出到新的任务文件，每条带 `reason` 说明为什么要用浏览器。第二条命令导入浏览器读到的内容并继续处理。`--bodies` 可重复传入。`--offline` 只阻止请求信源，模型仍可能联网。
 
 浏览器补采结果另存为新文件，保留原任务文件。内容是 JSON 数组，每条写 `id`、`base_digest`、`url`、`observed`、`body`：
 

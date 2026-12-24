@@ -1,8 +1,9 @@
-"""Where the libraries live: the everyday default, and the override that keeps a trial on its copy."""
+"""Where the libraries live: the everyday default, the override that keeps a trial on its copy, and never the repository."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 import os
+import shutil
 import subprocess
 import sys
 
@@ -38,3 +39,28 @@ class DataDirectory(TestCase):
                 named = run("-m", "my_ai_news", "daily", "status", "--data-dir", other, HOME=home, MY_AI_NEWS_DATA_DIR=trial)
                 self.assertIn(other, named.stdout)
                 self.assertNotIn(str(Path(trial).resolve()), named.stdout)
+
+    def test_no_command_keeps_collected_text_inside_the_public_repository(self):
+        inside = ROOT / "zz-test-library"
+        self.addCleanup(shutil.rmtree, inside, ignore_errors=True)
+        with TemporaryDirectory() as home, TemporaryDirectory() as outside:
+            link = Path(outside) / "link"
+            link.symlink_to(ROOT)
+            refused = [  # None of these would reach the network, even without the check.
+                (["daily", "status", "--data-dir", str(inside)], {}),
+                (["status", "--data-dir", inside.name], {}),  # Relative to the project folder, where commands are run.
+                (["shortlist", "--data-dir", str(link / inside.name)], {}),
+                (["daily", "status"], {"MY_AI_NEWS_DATA_DIR": str(inside)}),
+                (["judge", "export", "--output", "materials.jsonl"], {}),
+                (["community-review", "--collect-only", "--tasks", "tasks.json"], {}),
+                (["x-task", "--handle", "OpenAI", "--output", str(inside)], {}),
+            ]
+            for args, env in refused:
+                with self.subTest(args=args, env=env):
+                    done = run("-m", "my_ai_news", *args, HOME=home, **env)
+                    self.assertEqual(done.returncode, 1, done.stdout)
+                    self.assertIn("在项目文件夹里", done.stderr)
+            self.assertFalse(inside.exists())
+            self.assertFalse((Path(home) / ".local").exists())
+        # A library copied in by hand is not seen by git either.
+        self.assertIn("*.sqlite3\n", (ROOT / ".gitignore").read_text(encoding="utf-8"))

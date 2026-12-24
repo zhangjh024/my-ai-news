@@ -141,6 +141,16 @@ class Topic:
     references: list[dict[str, str]]
     body: str = ""  # The first post as text. Replies and member names are never kept.
 
+    def __post_init__(self):
+        """Every forum reader ends here. A missing slug would otherwise be saved as the address /t/None/12."""
+        address = urlsplit(self.url) if isinstance(self.url, str) else None
+        if (type(self.id) is not int or self.id < 1 or type(self.replies) is not int or self.replies < 0
+                or not all(isinstance(value, str) and value.strip() for value in (self.title, self.node))
+                or not address or address.scheme != "https" or not address.hostname
+                or {"", "None", "null", "undefined"} & set(address.path.strip("/").split("/"))
+                or not isinstance(self.created, datetime) or self.created.tzinfo is None):
+            raise CollectionError("主题的编号、标题、栏目、地址、时间或回复数无法核实")
+
 
 def latest_topics(client: Client) -> list[Topic]:
     """One anonymous V2EX snapshot. Never follow links or save user profiles."""
