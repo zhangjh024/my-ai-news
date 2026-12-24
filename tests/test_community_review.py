@@ -243,7 +243,7 @@ class CommunityReviewTests(TestCase):
         self.assertEqual(row.replace(" ", ""), "合计|4|0|2|0|1|1|0|0|0|1|2")
         with judge.screened(self.root) as db:
             self.assertEqual({r["judge"] for r in db.execute("SELECT judge FROM judgments WHERE source='model'")},
-                             {"mock · 社区初筛 v1"})
+                             {"mock · 社区初筛 v1 标准 v2"})
 
     def test_a_linked_page_is_wanted_only_when_the_post_does_not_say_enough(self):
         link = "https://openai.com/index/thing"
@@ -343,7 +343,7 @@ class CommunityReviewTests(TestCase):
         self.assertEqual(self.calls[-1]["items"][0]["body"], first + "作者已修订")
         self.assertEqual(len(self.calls), 2)
         with judge.screened(self.root) as db:  # The earlier reading stays as history.
-            self.assertEqual(db.execute("SELECT count(*) FROM judgments WHERE judge='mock · 社区正文 v2'").fetchone()[0], 2)
+            self.assertEqual(db.execute("SELECT count(*) FROM judgments WHERE judge='mock · 社区正文 v2 标准 v2'").fetchone()[0], 2)
         # The same holds wherever the post was saved from. A reply count or a new like changes nothing.
         topic = self.seed("9", None, text="长帖" * 1500)
         self.assertEqual(self.stages()["9"], "待读全文")
@@ -371,8 +371,8 @@ class CommunityReviewTests(TestCase):
         self.assertEqual(len(self.calls), 2)
         with judge.screened(self.root) as db:
             rows = {(r["uid"], r["judge"], r["level"]) for r in db.execute("SELECT * FROM judgments WHERE judge!='tester'")}
-        self.assertEqual(rows, {("1", "mock · 社区正文 v2", "节选"), ("2", "mock · 社区正文 v2", "节选"),
-                                ("2", "mock · 社区正文 v2 全文复读", "全文")})
+        self.assertEqual(rows, {("1", "mock · 社区正文 v2 标准 v2", "节选"), ("2", "mock · 社区正文 v2 标准 v2", "节选"),
+                                ("2", "mock · 社区正文 v2 标准 v2 全文复读", "全文")})
         text, cut = body.outline("一行没有换行的长文" * 3000)
         self.assertTrue(cut and len(text) < body.WHOLE)
         self.assertEqual(body.outline("短文"), ("短文", False))

@@ -52,9 +52,9 @@
 两遍用同一套标准，都从文件里取，程序里不另存：
 
 - [采集后的统一处理](../../processing.md#第一遍逐条读)里的七类标签、怎么选标签、一手转述讨论，以及社区和 Product Hunt 的注意事项。
-- [社区判断标准](standard-v1.txt)。个人实测、开发者自荐的项目、产品功能和权益变化、有具体新信息的转述都可以收。没有独立核实的说法写明是发帖人说的，不因此降级。
+- [社区判断标准](standard-v2.txt)。个人实测、开发者自荐的项目、产品功能和权益变化、有具体新信息的转述都可以收。转售或中转别家模型接口、账号、额度的站点，运营者自己发的宣传帖不收。没有独立核实的说法写明是发帖人说的，不因此降级。
 
-初筛的说明在[初筛提示词](screening-v1.txt)，读正文的说明在[读正文提示词](review-body-v2.txt)。`./news community-review --show-prompt screen` 和 `--show-prompt review` 显示实际发给模型的全文。[第一版复核提示词](review-body-v1.txt)留作历史，不再使用。
+初筛的说明在[初筛提示词](screening-v1.txt)，读正文的说明在[读正文提示词](review-body-v2.txt)。`./news community-review --show-prompt screen` 和 `--show-prompt review` 显示实际发给模型的全文。[第一版复核提示词](review-body-v1.txt)和[第一版判断标准](standard-v1.txt)留作历史，不再使用。
 
 ## 补正文
 

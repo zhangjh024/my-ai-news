@@ -15,10 +15,10 @@ from .items import clean
 from .paper_prompts import _array, _object
 
 FOLDER = catalog.ROOT / "docs/sources/communities"
-STANDARD, SCREEN, REVIEW = (FOLDER / name for name in ("standard-v1.txt", "screening-v1.txt", "review-body-v2.txt"))
+STANDARD, SCREEN, REVIEW = (FOLDER / name for name in ("standard-v2.txt", "screening-v1.txt", "review-body-v2.txt"))
 PROMPTS = (STANDARD, SCREEN, REVIEW)
 # Kept with each judgment, so a result can be traced to the wording that produced it.
-SCREENED, REVIEWED, REREAD = "社区初筛 v1", "社区正文 v2", "社区正文 v2 全文复读"
+SCREENED, REVIEWED, REREAD = "社区初筛 v1 标准 v2", "社区正文 v2 标准 v2", "社区正文 v2 标准 v2 全文复读"
 # One client per run, named by the user. Nothing here falls back to another.
 CLIENTS = {"claude": ("claude-sonnet-5-6", "high"), "codex": ("gpt-6-luna", "high")}
 LOCAL = "gpt-6-luna high"  # What the private client outside the repository is expected to run.

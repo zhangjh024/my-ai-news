@@ -188,7 +188,7 @@ curl -fL https://argos-net.com/v1/translate-en_zh-1_9.argosmodel -o "$model_dir/
 ```
 
 - 调用模型时必须写 `--client`，每次只用这一种，失败就停下，不换别的。`claude` 是 Claude Code 的 Sonnet 5.6 high，`codex` 是 Codex 的 Luna high，`local` 是装在仓库外的本机程序。
-- 初筛和读正文用同一套[判断标准](docs/sources/communities/standard-v1.txt)。初筛已经读到主帖全文的帖子一次完成，只读了标题的入选帖补正文后再读一遍。
+- 初筛和读正文用同一套[判断标准](docs/sources/communities/standard-v2.txt)。初筛已经读到主帖全文的帖子一次完成，只读了标题的入选帖补正文后再读一遍。
 - 默认处理最近七个 UTC 日，更早的帖子加 `--since` 才处理。已有结果不会因为换模型或改提示词而重跑。`--late-since 时间` 另外带上从那个时刻起才入库、但发帖日早于范围的帖子，[日常运行](#日常运行)用它接住晚到的条目。公众号、通用筛选和事件合并也有这个选项。
 - `--status` 按渠道列出各阶段的条数，以及正文没取到的原因。
 
