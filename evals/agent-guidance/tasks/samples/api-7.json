@@ -1,0 +1,305 @@
+{
+ "users": [
+  {
+   "id": 907001,
+   "username": "member_7001",
+   "name": "Pat Example",
+   "avatar_template": "/user_avatar/x/{size}/1.png",
+   "trust_level": 1
+  },
+  {
+   "id": 2360210,
+   "username": "member_1460210",
+   "name": "Pat Example",
+   "avatar_template": "/user_avatar/x/{size}/1.png",
+   "trust_level": 1
+  },
+  {
+   "id": 2360188,
+   "username": "member_1460188",
+   "name": "Pat Example",
+   "avatar_template": "/user_avatar/x/{size}/1.png",
+   "trust_level": 1
+  },
+  {
+   "id": 2360102,
+   "username": "member_1460102",
+   "name": "Pat Example",
+   "avatar_template": "/user_avatar/x/{size}/1.png",
+   "trust_level": 1
+  },
+  {
+   "id": 2359977,
+   "username": "member_1459977",
+   "name": "Pat Example",
+   "avatar_template": "/user_avatar/x/{size}/1.png",
+   "trust_level": 1
+  },
+  {
+   "id": 2359310,
+   "username": "member_1459310",
+   "name": "Pat Example",
+   "avatar_template": "/user_avatar/x/{size}/1.png",
+   "trust_level": 1
+  }
+ ],
+ "primary_groups": [],
+ "flair_groups": [],
+ "topic_list": {
+  "can_create_topic": false,
+  "more_topics_url": "/c/api/7/l/latest?order=created&page=1",
+  "per_page": 30,
+  "top_tags": [
+   "api"
+  ],
+  "topics": [
+   {
+    "id": 7001,
+    "title": "About the API category",
+    "fancy_title": "About the API category",
+    "slug": "about-the-api-category",
+    "posts_count": 1,
+    "reply_count": 0,
+    "highest_post_number": 2,
+    "image_url": null,
+    "created_at": "2021-10-05T18:00:00.000Z",
+    "last_posted_at": "2026-12-22T01:10:00.000Z",
+    "bumped": true,
+    "bumped_at": "2026-12-22T01:10:00.000Z",
+    "archetype": "regular",
+    "unseen": false,
+    "pinned": true,
+    "unpinned": null,
+    "visible": true,
+    "closed": true,
+    "archived": false,
+    "bookmarked": null,
+    "liked": null,
+    "tags": [],
+    "views": 37,
+    "like_count": 2,
+    "has_summary": false,
+    "last_poster_username": "quiet_otter_88",
+    "category_id": 7,
+    "pinned_globally": false,
+    "featured_link": null,
+    "has_accepted_answer": false,
+    "posters": [
+     {
+      "extras": "latest single",
+      "description": "Original Poster, Most Recent Poster",
+      "user_id": 907001,
+      "primary_group_id": null
+     }
+    ],
+    "excerpt": "Questions, feedback, and best practices around API. Ask quiet_otter_88 for help&hellip;"
+   },
+   {
+    "id": 1460210,
+    "title": "Responses API returns 'invalid_schema' for nested unions & enums",
+    "fancy_title": "Responses API returns &rsquo;invalid_schema&rsquo; for nested unions &amp; enums",
+    "slug": "responses-api-returns-invalid-schema-for-nested-unions-enums",
+    "posts_count": 9,
+    "reply_count": 6,
+    "highest_post_number": 10,
+    "image_url": null,
+    "created_at": "2026-12-21T19:42:07.311Z",
+    "last_posted_at": "2026-12-22T01:10:00.000Z",
+    "bumped": true,
+    "bumped_at": "2026-12-22T01:10:00.000Z",
+    "archetype": "regular",
+    "unseen": false,
+    "pinned": false,
+    "unpinned": null,
+    "visible": true,
+    "closed": false,
+    "archived": false,
+    "bookmarked": null,
+    "liked": null,
+    "tags": [
+     "api",
+     "structured-outputs"
+    ],
+    "views": 333,
+    "like_count": 18,
+    "has_summary": false,
+    "last_poster_username": "quiet_otter_88",
+    "category_id": 7,
+    "pinned_globally": false,
+    "featured_link": null,
+    "has_accepted_answer": false,
+    "posters": [
+     {
+      "extras": "latest single",
+      "description": "Original Poster, Most Recent Poster",
+      "user_id": 2360210,
+      "primary_group_id": null
+     }
+    ]
+   },
+   {
+    "id": 1460188,
+    "title": "I built agent-kit: a tiny MCP gateway for the Agents API",
+    "fancy_title": "I built agent-kit: a tiny MCP gateway for the Agents API",
+    "slug": "i-built-agent-kit-a-tiny-mcp-gateway-for-the-agents-api",
+    "posts_count": 5,
+    "reply_count": 2,
+    "highest_post_number": 6,
+    "image_url": null,
+    "created_at": "2026-12-21T15:05:44.020Z",
+    "last_posted_at": "2026-12-22T01:10:00.000Z",
+    "bumped": true,
+    "bumped_at": "2026-12-22T01:10:00.000Z",
+    "archetype": "regular",
+    "unseen": false,
+    "pinned": false,
+    "unpinned": null,
+    "visible": true,
+    "closed": false,
+    "archived": false,
+    "bookmarked": null,
+    "liked": null,
+    "tags": [
+     "mcp"
+    ],
+    "views": 185,
+    "like_count": 10,
+    "has_summary": false,
+    "last_poster_username": "quiet_otter_88",
+    "category_id": 7,
+    "pinned_globally": false,
+    "featured_link": "https://github.com/acme/agent-kit",
+    "has_accepted_answer": false,
+    "posters": [
+     {
+      "extras": "latest single",
+      "description": "Original Poster, Most Recent Poster",
+      "user_id": 2360188,
+      "primary_group_id": null
+     }
+    ],
+    "featured_link_root_domain": "github.com"
+   },
+   {
+    "id": 1460102,
+    "title": "API Changelog: December updates",
+    "fancy_title": "API Changelog: December updates",
+    "slug": "api-changelog-december-updates",
+    "posts_count": 3,
+    "reply_count": 0,
+    "highest_post_number": 4,
+    "image_url": null,
+    "created_at": "2026-12-20T22:11:00.500Z",
+    "last_posted_at": "2026-12-22T01:10:00.000Z",
+    "bumped": true,
+    "bumped_at": "2026-12-22T01:10:00.000Z",
+    "archetype": "regular",
+    "unseen": false,
+    "pinned": false,
+    "unpinned": null,
+    "visible": true,
+    "closed": false,
+    "archived": false,
+    "bookmarked": null,
+    "liked": null,
+    "tags": [],
+    "views": 111,
+    "like_count": 6,
+    "has_summary": false,
+    "last_poster_username": "quiet_otter_88",
+    "category_id": 7,
+    "pinned_globally": false,
+    "featured_link": null,
+    "has_accepted_answer": false,
+    "posters": [
+     {
+      "extras": "latest single",
+      "description": "Original Poster, Most Recent Poster",
+      "user_id": 2360102,
+      "primary_group_id": null
+     }
+    ]
+   },
+   {
+    "id": 1459977,
+    "title": "Realtime voice latency doubled since Friday",
+    "fancy_title": "Realtime voice latency doubled since Friday",
+    "slug": "realtime-voice-latency-doubled-since-friday",
+    "posts_count": 14,
+    "reply_count": 11,
+    "highest_post_number": 15,
+    "image_url": null,
+    "created_at": "2026-12-20T08:30:12.000Z",
+    "last_posted_at": "2026-12-22T01:10:00.000Z",
+    "bumped": true,
+    "bumped_at": "2026-12-22T01:10:00.000Z",
+    "archetype": "regular",
+    "unseen": false,
+    "pinned": false,
+    "unpinned": null,
+    "visible": true,
+    "closed": false,
+    "archived": false,
+    "bookmarked": null,
+    "liked": null,
+    "tags": [],
+    "views": 518,
+    "like_count": 28,
+    "has_summary": false,
+    "last_poster_username": "quiet_otter_88",
+    "category_id": 42,
+    "pinned_globally": false,
+    "featured_link": null,
+    "has_accepted_answer": false,
+    "posters": [
+     {
+      "extras": "latest single",
+      "description": "Original Poster, Most Recent Poster",
+      "user_id": 2359977,
+      "primary_group_id": null
+     }
+    ]
+   },
+   {
+    "id": 1459310,
+    "title": "Batch jobs stuck in validating",
+    "fancy_title": "Batch jobs stuck in validating",
+    "slug": "batch-jobs-stuck-in-validating",
+    "posts_count": 2,
+    "reply_count": 0,
+    "highest_post_number": 3,
+    "image_url": null,
+    "created_at": "2026-12-18T23:59:59.999Z",
+    "last_posted_at": "2026-12-22T01:10:00.000Z",
+    "bumped": true,
+    "bumped_at": "2026-12-22T01:10:00.000Z",
+    "archetype": "regular",
+    "unseen": false,
+    "pinned": false,
+    "unpinned": null,
+    "visible": true,
+    "closed": false,
+    "archived": false,
+    "bookmarked": null,
+    "liked": null,
+    "tags": [],
+    "views": 74,
+    "like_count": 4,
+    "has_summary": false,
+    "last_poster_username": "quiet_otter_88",
+    "category_id": 7,
+    "pinned_globally": false,
+    "featured_link": null,
+    "has_accepted_answer": false,
+    "posters": [
+     {
+      "extras": "latest single",
+      "description": "Original Poster, Most Recent Poster",
+      "user_id": 2359310,
+      "primary_group_id": null
+     }
+    ]
+   }
+  ]
+ }
+}

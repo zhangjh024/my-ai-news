@@ -556,7 +556,7 @@ def hand_over(ctx, path, key, title, detail) -> daily.Ran:
     """Give one piece of browser work to the user's own agent program. It gets the task on standard input,
     and what it did is read back from the libraries afterwards, not from what it says."""
     task = dict(task=key, title=title, guide=BROWSER[key][1], detail=detail, data_dir=str(ctx.directory),
-                repository=str(daily.catalog.ROOT), rules="AGENTS.md 的“本机浏览器采集”一节")
+                repository=str(daily.catalog.ROOT), rules="docs/browser-rules.md")
     # The agent needs the user's own environment to find its browser. API keys are never part of that.
     environment = {name: value for name, value in os.environ.items()
                    if not name.startswith(("OPENAI_", "ANTHROPIC_", "CLAUDE_CODE_", "CODEX_API_"))}

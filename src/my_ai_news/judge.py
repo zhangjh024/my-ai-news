@@ -626,7 +626,7 @@ def export(raw, sdb, sources, output: Path, *, now, since=None, channels=None, p
                 groups[item.channel][item.level] += 1
             lines.extend(f"  {channel} {sum(levels.values())}（" + "，".join(
                 f"{k} {v}" for k, v in levels.most_common()) + "）" for channel, levels in sorted(groups.items()))
-            lines.append("按 docs/processing.md 的“第一遍”逐条填写。结果文件第一行写："
+            lines.append("按 docs/processing.md 的“第一遍：逐条读”逐条填写。结果文件第一行写："
                          + json.dumps({"type": "judgments", "export": number, "judge": "谁判的", "source": "model",
                                        "judged_at": "带时区的时间", "standard": version}, ensure_ascii=False))
         else:

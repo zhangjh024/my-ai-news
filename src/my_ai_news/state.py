@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 import fcntl
 import json
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -20,7 +21,10 @@ from .items import Item, canonical
 from .readers import (claude_leads, deepmind_cards, feed_leads, google_article_matches,
                       research_lead, spacexsi_article_matches)
 
-DEFAULT_DIR = Path.home() / ".local" / "share" / "my-ai-news"
+# A trial sets MY_AI_NEWS_DATA_DIR once. Every command it runs then stays on the copy, also one that leaves
+# out --data-dir and one that another command starts.
+DEFAULT_DIR = (Path(os.environ["MY_AI_NEWS_DATA_DIR"]).expanduser().resolve() if os.environ.get("MY_AI_NEWS_DATA_DIR")
+               else Path.home() / ".local" / "share" / "my-ai-news")
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (

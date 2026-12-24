@@ -1,3 +1,5 @@
+"""The ./news command line: every subcommand and its options, each handed to the module that does the work."""
+
 import argparse
 from contextlib import nullcontext
 from datetime import date, datetime, timedelta, timezone
