@@ -147,6 +147,30 @@ class CommunityReviewTests(TestCase):
         self.assertIn("待补正文 2", self.execute(status=True))
         self.assertEqual(self.calls, [])
 
+    def test_a_text_read_in_a_browser_is_stored_even_when_the_reader_gave_out(self):
+        waiting = self.seed("1", "?")
+        self.seed("2", None)  # Never screened, so this run has to ask the reader, who is not there.
+
+        def gone(task):
+            raise ValueError("Claude Code未完成，退出码 1：You've hit your 5-hour limit")
+
+        self.reader.return_value = (gone, 1)
+        with self.assertRaisesRegex(ValueError, "5-hour limit。已写入 0 条，未完成条目下次继续") as caught:
+            self.execute(bodies=[self.file((waiting, "浏览器里读到的正文"))])
+        self.assertIn("浏览器正文新增 1 条", str(caught.exception))
+        self.assertIn("有正文待复核 1", self.execute(status=True))
+        # Any other mistake still stops the run where it happened.
+        self.reader.return_value = (MagicMock(side_effect=TypeError("写错了")), 1)
+        with self.assertRaises(TypeError):
+            self.execute()
+
+    def test_a_text_that_is_refused_is_named(self):
+        a, b = self.seed("1", "?"), self.seed("2", "?")
+        path = self.file((a, "有效主帖"), (b, "长" * (body.MAX_CHARS + 1)))
+        with self.assertRaisesRegex(ValueError, f"^{b.id} 正文不是文字或超出长度限制，最多 {body.MAX_CHARS} 字"):
+            self.execute(bodies=[path], collect_only=True)
+        self.assertIn("待补正文 2", self.execute(status=True))
+
     def test_a_page_that_shows_only_its_opening_is_read_as_one(self):
         m = self.seed("1", feed="hn", url="https://paper.example/story", via="https://news.ycombinator.com/item?id=1")
         self.assertIn("已复核 1", self.execute(bodies=[self.file((m, "报道的第一段"), coverage="开头")]))

@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 
 from . import daily
@@ -208,6 +209,14 @@ def steps(ctx, due, again):
             argv = ["gather", "--channel", "x", *_flat("--x-handle", only)]
             made.append(Step({take(name)[0]: lambda r: r.name != OUTSIDE}, argv, "channel:x/", limit(name), "个账号",
                              expect={name: named("x", only)}))
+        elif name == "reddit" and tasks[name].options.get("source", "redlisten") == "redlisten":
+            boards = named("reddit")
+            # A retry of a dated archive run can still be on file when changing sources.
+            failed = {key.partition(" ")[0] for key in again.get(name, ())}
+            only = [board for board in boards if board in failed]
+            argv = ["gather", "--channel", "reddit", "--reddit-source", "redlisten", *_flat("--subreddit", only)]
+            made.append(Step({take(name)[0]: lambda r: not r.day}, argv, "channel:reddit/", limit(name),
+                             "个版块", expect={name: only or boards}))
         elif name == "reddit":
             back = tasks[name].options.get("back", 4)
             argv = ["gather", "--channel", "reddit", "--reddit-back", str(back)]
@@ -266,6 +275,10 @@ def _stopped(reading, observed, idle, rest) -> Reading:
     elif host:
         reading.host, reading.held = host, True
         reading.until = stamp(datetime.fromisoformat(observed).astimezone() + rest)
+        # Monthly quotas can mean a longer wait than the usual six hours.
+        if host == "api.redlisten.com" and (match := re.search(r"最早重试 (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00)$",
+                                                               reading.note)):
+            reading.until = max(reading.until, match[1])
     return reading
 
 
@@ -289,7 +302,7 @@ def readings(directory, mark, watch, idle=None, rest=timedelta(hours=6)) -> list
                 note = row["note"] if row["status"] != "running" else "采集中断，没有读完"
                 before = found.get((feed, row["query_day"]))
                 again = (feed.partition("/")[2] if feed.startswith("wechat/") else handles.get(feed, "")
-                         if prefix == "x/" else f"{feed.partition('/')[2]} {row['query_day']}"
+                         if prefix == "x/" else f"{feed.partition('/')[2]} {row['query_day']}".strip()
                          if feed.startswith("reddit/") else row["query_day"])
                 found[feed, row["query_day"]] = _stopped(
                     Reading(feed, status, note, row["query_day"], new + (before.new if before else 0),
@@ -441,21 +454,45 @@ def perform(ctx, step, idle=None) -> dict:
             outcome = Outcome("empty", note="没有留下读取记录")
         if name == "x" and (match := re.search(r"请求 (\d+) 次，其中重试 (\d+) 次", ran.out)):
             outcome.extra.update(requests=int(match[1]), retried=int(match[2]))
+        if name == "reddit" and (match := re.search(r"^Redlisten 本轮请求 (\d+) 次，返回 (\d+) 条.*$", ran.out, re.M)):
+            outcome.extra.update(requests=int(match[1]), items=int(match[2]))
+            outcome.note += "。" + match[0]
         results[name] = (outcome, ran)
     return results
 
 
 # ---------------------------------------------------------------- what only a browser can read
 
+BUILT_IN = "codex"  # Browser work goes to Codex and the Chrome it is connected to, unless the user installed a program.
+BROWSER_MODEL = ("gpt-6.3-astra", "medium")
+BRIEF = """你在替 my-ai-news 的日常流程做一件要用浏览器的采集任务，没有人在场，不要提问，做完就结束。
+
+任务（JSON）：
+{task}
+
+怎么做：
+1. 先读方法文档 {repository}/{guide} 和浏览器约定 {repository}/docs/browser-rules.md，严格照做。
+2. 用 Chrome DevTools 工具连接用户已经开着的本机 Chrome。只在自己新开的标签页里操作，不动、不关用户原有的标签页，不改浏览器设置。
+3. 只读：不登录、不登出、不注册，不点赞、不回复、不发帖，不绕过任何访问限制。
+4. 所有 ./news 命令都写成 {repository}/news，并且都带上 --data-dir {data_dir}。中间文件放在当前目录。
+5. 遇到要人手动完成的验证（验证码、按住按钮、点选图片等）：不要操作验证控件，不刷新，不重试，保留那个标签页，
+   按浏览器约定里“做日常待办时遇到手动验证”一节记下来（六家媒体按它的例外做），这个网站到此为止，其余网站接着做。
+6. detail.blocked 里列出的栏目所在的网站在等人验证，跳过它们。
+7. 补采或复核结束后，六家媒体在 Chrome 和 Firefox 里的标签页都保留。其他网站只关自己新开的非验证页。
+   最后用两三句话说明读到了什么、哪些没做成和原因。
+"""
+
+
 def agent(config):
-    """The program that may be handed browser work, or None. Only one the user installed on purpose."""
+    """Who may be handed browser work, or None: the program the user installed, else the built-in Codex run
+    when the settings ask for it and Codex is there."""
     path = Path(config.agent).expanduser() if config.agent else daily.AGENT
     try:
         info = path.lstat()
     except (FileNotFoundError, NotADirectoryError):
         if config.agent:
             raise ValueError(f"[browser] 的 agent 指向的 {path} 不存在") from None
-        return None
+        return BUILT_IN if config.browser_client == BUILT_IN and shutil.which("codex") else None
     if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022
             or not os.access(path, os.X_OK)):
         raise ValueError(f"浏览器 agent 程序 {path} 必须归当前用户所有、可执行，且不可由其他用户写入")
@@ -561,6 +598,21 @@ def hand_over(ctx, path, key, title, detail) -> daily.Ran:
     environment = {name: value for name, value in os.environ.items()
                    if not name.startswith(("OPENAI_", "ANTHROPIC_", "CLAUDE_CODE_", "CODEX_API_"))}
     try:
+        if path == BUILT_IN:
+            # Codex works in a folder of its own inside the data directory. Its shell may write there and
+            # nowhere in the repository. The browser is reached through its Chrome DevTools connection.
+            # Nobody is there to approve a click: Codex reviews those requests itself, inside the same sandbox.
+            # The switch that drops approvals and the sandbox together is never used.
+            work = ctx.directory / "browser-agent"
+            work.mkdir(parents=True, exist_ok=True, mode=0o700)
+            model, effort = BROWSER_MODEL
+            command = ["codex", "exec", "--ephemeral", "--skip-git-repo-check", "-C", str(work),
+                       "--approve-for-me", "--add-dir", str(ctx.directory), "-m", model,
+                       "-c", f'model_reasoning_effort="{effort}"', "-c", 'forced_login_method="chatgpt"',
+                       "-c", "sandbox_workspace_write.network_access=true", "-"]
+            brief = BRIEF.format(task=json.dumps(task, ensure_ascii=False, indent=1), repository=task["repository"],
+                                 guide=task["guide"], data_dir=task["data_dir"])
+            return daily._spawn(command, ctx.config.agent_timeout, environment, ctx.echo, given=brief, cwd=str(work))
         return daily._spawn([str(path)], ctx.config.agent_timeout, environment, ctx.echo,
                             given=json.dumps(task, ensure_ascii=False), cwd=str(daily.catalog.ROOT))
     except OSError as exc:

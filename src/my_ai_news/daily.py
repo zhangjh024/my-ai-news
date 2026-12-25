@@ -35,8 +35,7 @@ GRACE = 3.0  # Seconds what a command started gets to stop by itself once the co
 # Every task the routine knows, in the order they are shown: title, seconds before it is ended, and whether
 # it can only be done in a browser. How often each runs is in the config file and nowhere else.
 KINDS = {
-    "v2ex": ("V2EX", 300, False), "forum-google": ("Google AI 开发者论坛", 300, False),
-    "techmeme": ("Techmeme", 300, False), "jike": ("即刻", 300, False),
+    "v2ex": ("V2EX", 300, False), "techmeme": ("Techmeme", 300, False), "jike": ("即刻", 300, False),
     "news": ("新闻媒体常规入口", 1200, False), "models": ("Hugging Face 热门模型", 300, False),
     "official": ("官网", 1800, False), "wechat-frequent": ("公众号高频号", 600, False),
     "wechat": ("公众号", 1800, False), "x": ("X 固定账号", 2400, False),
@@ -46,11 +45,12 @@ KINDS = {
     "papers-recheck": ("Hugging Face 每日论文回查", 600, False),
     "hf-blog": ("Hugging Face 博客", 300, False), "linuxdo": ("Linux.do", 2700, True),
     "github-search": ("GitHub 新仓库搜索", 900, False), "reddit": ("Reddit", 900, False),
+    "forum-google": ("Google AI 开发者论坛", 300, False),
     "producthunt": ("Product Hunt", 2700, True), "news-chrome": ("六家媒体 Chrome 补采", 2700, True),
     "x-discover": ("X 名单外发现", 2400, False),
 }
 OPTIONS = {"news": {"pages": int}, "official": {"browser": bool}, "wechat-frequent": {"accounts": list},
-           "hn-recheck": {"days": list}, "papers-recheck": {"back": int}, "reddit": {"back": int},
+           "hn-recheck": {"days": list}, "papers-recheck": {"back": int}, "reddit": {"back": int, "source": str},
            "producthunt": {"back": int}}
 STAGES = {"official": "官网初筛", "github": "GitHub 初筛和 README 复核", "papers": "论文初筛和解读",
           "wechat": "公众号全文处理", "community": "社区帖初筛、补正文和读正文", "news": "新闻初筛",
@@ -180,6 +180,7 @@ class Config:
     limits: dict
     agent: str
     agent_timeout: float
+    browser_client: str = ""  # Who does browser work when the user installed no program of their own.
 
 
 def span(value) -> timedelta:
@@ -246,7 +247,7 @@ def _config(data) -> Config:
     process = _table(data, "process", ("hours", "window_days", "retry_after", "translate", "timeout"))
     ai = dict(_table(data, "ai", (*STAGES, "limit")))
     limits = ai.pop("limit", {})
-    browser = _table(data, "browser", ("agent", "timeout"))
+    browser = _table(data, "browser", ("agent", "timeout", "client"))
     tasks = {}
     for row in data.get("task", ()):
         row = dict(row)
@@ -271,6 +272,8 @@ def _config(data) -> Config:
     days = tasks["hn-recheck"].options.get("days", [1, 2, 3, 6])
     if not all(type(n) is int and 1 <= n <= 30 for n in days):
         raise ValueError("hn-recheck 的 days 要写 1 到 30 之间的整数")
+    if tasks["reddit"].options.get("source", "redlisten") not in ("redlisten", "arctic-shift"):
+        raise ValueError("reddit 的 source 要写 redlisten 或 arctic-shift")
     if any(tasks[name].options.get("back", 1) > most for name, most in (("reddit", 7), ("papers-recheck", 14),
                                                                          ("producthunt", 7))):
         raise ValueError("reddit 的 back 最多 7，papers-recheck 最多 14，producthunt 最多 7")
@@ -294,11 +297,13 @@ def _config(data) -> Config:
         raise ValueError("retries、quiet_days、track_days 和 window_days 要写不小于零的整数，window_days 至少为 1")
     if type(process.get("translate", True)) is not bool or not isinstance(browser.get("agent", ""), str):
         raise ValueError("translate 写 true 或 false，agent 写程序路径")
+    if browser.get("client", "") not in ("", "codex"):
+        raise ValueError("[browser] 的 client 只能写 codex，或者留空表示只记待办")
     return Config(tasks, numbers["retries"], span(run.get("retry_after", "10m")), span(run.get("host_rest", "6h")),
                   numbers["quiet_days"], numbers["track_days"], tuple(sorted(hours)), numbers["window_days"],
                   span(process.get("retry_after", "1h")), process.get("translate", True),
                   span(process.get("timeout", "90m")).total_seconds(), ai, dict(limits),
-                  browser.get("agent", ""), span(browser.get("timeout", "45m")).total_seconds())
+                  browser.get("agent", ""), span(browser.get("timeout", "45m")).total_seconds(), browser.get("client", ""))
 
 
 def check() -> str:
@@ -323,13 +328,15 @@ def check() -> str:
             raise ValueError("wechat-frequent 的 accounts 里这些号不在公众号清单里：" + "、".join(unknown))
     if not jike.listed():
         raise ValueError("社区清单里没有即刻圈子")
-    daily_collect.agent(config)  # A helper that is there but unsafe to run is a mistake worth knowing about.
+    helper = daily_collect.agent(config)  # A helper that is there but unsafe to run is a mistake worth knowing about.
     active = [task for task in config.tasks.values() if task.enabled]
     unset = [STAGES[stage] for stage in STAGES if not config.ai[stage] and stage != "news"]
     text = (f"{len(active)} 个任务启用，{len(config.tasks) - len(active)} 个停用。"
             f"每天 {'、'.join(f'{h:02d}:00' for h in config.hours)} 集中处理")
     if unset:
         text += "，没有指定客户端的步骤不会运行：" + "、".join(unset)
+    text += "。浏览器任务" + ("交给 Codex 在本机 Chrome 里做" if helper == daily_collect.BUILT_IN
+                         else "交给自己装的 agent 程序" if helper else "只记待办，等人或 agent 来做")
     return text + ("。另有个人设置 " + str(PERSONAL).replace(str(Path.home()), "~") if PERSONAL.is_file() else "")
 
 

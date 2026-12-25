@@ -8,5 +8,6 @@ __pycache__/
 # 采集库里有公众号和新闻全文，不能进公开仓库
 *.sqlite3
 *.sqlite3-*
+redlisten.key
 
 .claude/

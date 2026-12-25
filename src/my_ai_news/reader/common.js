@@ -1,4 +1,4 @@
-// Shared by the two v2 documents. Feed text and upstream URLs are untrusted.
+// Shared by the reader and the overview. Feed text and upstream URLs are untrusted.
 export const $ = id => document.getElementById(id);
 export const count = n => (n ?? 0).toLocaleString("zh-CN");
 export const phone = matchMedia("(max-width: 979px)");
@@ -21,7 +21,7 @@ export function icon(name) {
     viewBox: "0 0 24 24",
     "aria-hidden": "true",
   });
-  img.append(svgElement("use", { href: "/v2/icons.svg#" + name }));
+  img.append(svgElement("use", { href: "/icons.svg#" + name }));
   return img;
 }
 export function nameControl(node, title) {
@@ -40,7 +40,7 @@ export function readerURL(params = {}) {
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined && value !== null && value !== "") q.set(key, value);
   }
-  return "/v2" + (q.size ? "?" + q.toString().replaceAll("%40", "@") : "");
+  return "/" + (q.size ? "?" + q.toString().replaceAll("%40", "@") : "");
 }
 export function externalURL(value) {
   if (typeof value !== "string") return "";
@@ -89,7 +89,7 @@ export function empty(title, note, ...actions) {
   return el("div", "empty", icon("inbox"), el("strong", "", title), note && el("p", "", note), ...actions);
 }
 
-// V2 preferences are deliberately separate from the existing reader.
+// The v2 in the key dates from when this reader ran beside an older one. It stays, so saved preferences survive.
 export function getPref(key, initial) {
   try {
     const raw = localStorage.getItem("my-ai-news:v2:" + key);

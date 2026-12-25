@@ -14,7 +14,7 @@ from unittest.mock import patch
 import re
 
 import doc_lint
-from my_ai_news import (agent_files, arena, catalog, community_review, github_review, judge, linuxdo, news_chrome,
+from my_ai_news import (agent_files, catalog, community_review, github_review, judge, linuxdo, news_chrome,
                         news_review, official_review, paper_prompts, producthunt, wechat, wechat_review)
 from my_ai_news import __main__ as cli
 
@@ -22,10 +22,9 @@ ROOT = catalog.ROOT
 DOCS = ROOT / "docs"
 # Records keep the commands of their day. Only what is meant to be followed now has to run.
 HISTORY = {DOCS / "decisions", DOCS / "research"}
-IMPORTERS = {"https://linux.do/": linuxdo.load, "https://www.producthunt.com/": producthunt.load,
-             "https://arena.ai/": arena.load}
+IMPORTERS = {"https://linux.do/": linuxdo.load, "https://www.producthunt.com/": producthunt.load}
 # Every session reads AGENTS.md whole. Methods and details belong in docs/, linked from its table.
-ALWAYS_READ_BYTES = 7500
+ALWAYS_READ_BYTES = 7700
 
 
 def build_parser():

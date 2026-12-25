@@ -9,6 +9,7 @@
 - 整套测试：`PYTHONPATH=src .venv/bin/python -m unittest discover -s tests`。离线，不联网，不调用模型，约半分钟。
 - 只跑一个文件：在上面的命令后面加 `-p test_daily.py`。项目没装 pytest。
 - 测试里的网络用假客户端，数据库建在临时目录里。新功能照同一个文件里已有的写法补测试。
+- Reddit 周榜用独立的 HTTPS 连接。测试里同时替换 `redlisten.KEY_FILE` 和 `redlisten.HTTPSConnection`，只替换通用客户端挡不住它。测旧归档时明确指定 `--reddit-source arctic-shift` 或日期参数。
 - 测试要核对按本机时间显示的时刻时，先在测试里固定时区：`patch.dict(os.environ, TZ="America/New_York")` 加 `time.tzset()`，结束时再调一次 `time.tzset()` 恢复。不固定的话只在自己电脑的时区能通过，2026-12-23 日常运行的测试有 7 个漏了这一步。
 - 环境或某个渠道不对劲时运行 `./news doctor`，只读。
 
@@ -49,15 +50,14 @@ grep -m1 '"""' src/my_ai_news/*.py
 |---|---|
 | 命令行入口 | `__main__.py`，全部子命令和选项 |
 | 官网采集和 Markdown 日报 | `catalog.py`（配置和清单）、`collect.py`、`readers.py`（各类页面的解析）、`items.py`、`state.py`（原始库和断点）、`http.py`（请求和访问限制）、`schedule.py`、`report.py`、`audit.py` |
-| 多渠道统一采集 | `gather.py` 是入口。各渠道：`wechat.py`、`trending.py`、`github_search.py`、`github_readme.py`、`papers.py`、`hf_blog.py`、`models.py`、`discussions.py`（Hacker News、V2EX 和讨论页）、`forum.py`、`reddit.py`、`jike.py`、`media.py`、`raw_files.py` |
-| 浏览器读好再入库 | `linuxdo.py`、`producthunt.py`、`arena.py`，共用 `agent_files.py` 的校验 |
-| 已暂停的榜单 | `skills.py`、`terminal_bench.py` |
+| 多渠道统一采集 | `gather.py` 是入口。各渠道：`wechat.py`、`trending.py`、`github_search.py`、`github_readme.py`、`papers.py`、`hf_blog.py`、`models.py`、`discussions.py`（Hacker News、V2EX 和讨论页）、`forum.py`、`reddit.py`（版块、主帖和日期归档）、`redlisten.py`（Reddit 周榜）、`jike.py`、`media.py`、`raw_files.py` |
+| 浏览器读好再入库 | `linuxdo.py`、`producthunt.py`，共用 `agent_files.py` 的校验 |
 | X | 固定名单：`x_accounts.py`、`x_timeline.py`、`fxtwitter.py`。名单外发现和 Grok 退路：`x_discover.py`、`x_found.py`、`grok_build.py`、`x_posts.py` |
 | 新闻 | `news_text.py`（找文章、存正文）、`article.py`、`news_chrome.py`（六家媒体补采）、`news_review.py`（初筛） |
 | 初筛和判断 | `judge.py`（筛选库、导出导入和校验）、`judge_run.py`（通用筛选）、`official_review.py`、`official_body.py`（待核对的官网文章读原文）、`github_review.py`、`paper_review.py`、`paper_prompts.py`、`paper_numbers.py`、`wechat_review.py`、`community_review.py`、`community_body.py`、`brief_clients.py`（调用 Claude Code、Codex 和本机程序）、`briefs.py` |
 | 合成事件 | `events.py`（按硬依据分组）、`priority.py`（规则分档，社区的促销招聘预筛也在这里）、`shortlist.py`、`event_merge.py`（模型合并） |
 | 日常运行 | `daily.py`、`daily_collect.py`、`daily_process.py`、`daily_report.py` |
-| 阅读页 | `web.py`、`web_v2.py`、`reader_zh.py`（本机翻译），页面文件在 `reader/` 和 `reader_v2/` |
+| 阅读页 | `web.py`（阅读服务和列表）、`web_overview.py`（今日概览）、`reader_zh.py`（本机翻译），页面文件在 `reader/` |
 | 环境检查 | `doctor.py` |
 
 - 给已有的一类信源加一个新成员时，它的名字会登记在采集、补正文、事件、阅读页、日常配置和文档里。先搜一个相邻成员的名字把这些地方找全，比如 `grep -rn "forum/grok" src tests config docs`。
@@ -79,6 +79,21 @@ grep -m1 '"""' src/my_ai_news/*.py
 - 试提示词时用能力强的模型定标，比如 Claude Sonnet high 或 Codex Astra medium。Codex Luna 能力一般，只用来核对硬性规则（字段填全、没有遗漏、引文逐字），不要为了迁就它去加提示词。
 - 换提示词、换模型或改合并规则之前，先回放[2026-12-24 审查记录里的边界用例](research/quality-audit-2026-12-24.md#边界评测用例)。那里每条都写了编号、现在判成什么、考的是什么。“应该判成什么”是 Claude Code 定的，用户没有逐条确认。
 - 跨平台的文档、标准和表结构，起草前每个平台都取一小批现有数据看。只按一个渠道写出来的标准，套不上其他渠道的难例。
+
+## 用对照实验验证指引的改动
+
+优化了 `AGENTS.md`、文档的组织方式，或把约定改成自动检查之后，用实际的对照实验验证效果：选有代表性的真实任务，让没有历史上下文的独立 agent 在改动前后各做一遍，比较任务质量、上下文消耗、探索成本和执行效率，再根据结果接着改。整套测试只能说明文档和程序对得上，一个新来的 agent 照着做会不会做对，要让它真做一遍才知道。
+
+- **什么时候跑**：成规模的改动才跑，比如重写或精简 `AGENTS.md`、挪动或拆分文档、新加一类约定或检查。订正一句话、加一行链接这类小改动，跑整套测试就够。发给模型的提示词和判断标准不走这一套，按[文档也是程序的输入](#文档也是程序的输入)在数据副本上试。
+- **额度**：每次运行都调用模型，占 Claude 订阅的额度，和[别的会话共用](#和别的会话共用的东西)。2026-12-23 用 Pro 订阅跑，平均每次约占 5 小时额度的 2.3%。按这个数估，6 个任务两组各 2 次是 24 次，约占一半。那一轮连补跑、定稿复核和两次检查共 36 次，从 2% 用到 81%。开跑前先数次数，把要占多少告诉用户，等用户同意再跑。
+- **依赖**：现成的程序用 Claude Code 命令行的无交互模式执行任务，隔离靠它的沙箱，只在 macOS 上跑过。换别的 agent 要改 `run.py` 的 `launch()`，评分程序不用动。
+- **现成的一套**：在 `evals/agent-guidance/`，怎么跑看那里的 `README.md`。它把改动前后的工作区各冻结成一份副本，每次让一个全新的 agent 在副本里做一个任务，再由评分程序打分、统计开销。现有 6 个任务，都来自这个项目的真实工作。
+- **方案可以自己设计**：现有任务代表不了这次改动时，照 `tasks/` 和 `graders/` 里的写法加任务，并登记进 `protocol.toml`。两组只能差这次改动，模型、强度、任务和次数都要一样。执行任务的模型写在 `protocol.toml` 的 `[worker]` 里，现在是 Claude Sonnet 5.6 high。用户 2026-12-23 定过，做实验的 agent 按任务选 Opus 或 Sonnet 的 high 档，不用 Fable。
+- **比什么**：任务质量看评分程序给的得分，以及有没有每次都犯的错。上下文消耗看上下文峰值和累计输入。探索成本看工具调用次数和读进的内容。执行效率看用时和折算费用。
+- **接着改**：有失分或开销变大的任务，读它的运行记录找原因，改完用 `run.py work 组名 --task 编号` 只重跑这个任务。全部改完后，在定稿上每个任务再跑一次。
+- **测不到的**：被测的 agent 不能联网、没有浏览器，采集、补采和处理日常待办这类任务测不了。每个任务每组只跑 2 到 3 次，看得出固定会犯的错和成倍的开销差别，看不出一成以内的变化。
+- **记在哪**：过程和数据写进 `docs/research/`，定下的事写决定记录再链接过去。第一次的结果见 [2026-12-23 的实验记录](research/agent-guidance-eval-2026-12-23.md)。新的实验记录要加进 `protocol.toml` 的 `hidden`，不然以后被测的 agent 会读到结论。
+- 文档里提到 `evals/` 下的文件只写路径，不做成链接。冻结的副本里没有这个文件夹，做成链接的话，被测的 agent 跑整套测试时链接检查会失败。
 
 ## 和别的会话共用的东西
 

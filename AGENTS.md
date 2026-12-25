@@ -9,6 +9,7 @@ my-ai-news 是一个开源项目，收集整个 AI 生态的信息和工具：�
 | 要做的事 | 先读 |
 |---|---|
 | 改程序、修采集、试跑 | [开发指南](docs/development.md) |
+| 优化了 `AGENTS.md`、文档结构或检查，要验证效果 | [对照实验](docs/development.md#用对照实验验证指引的改动)。占订阅额度、依赖 Claude Code，先问用户 |
 | 日常运行，或用户说“处理日常待办” | 先运行 `./news daily todo --json`，按每一项的 `guide` 做。全貌见[日常运行](docs/daily-run.md) |
 | 用户说“补采六家新闻媒体” | 先运行 `./news news-chrome plan`，按[六家媒体补采流程](docs/sources/news/chrome.md)做。只采集时不启动 AI 筛选 |
 | 要用浏览器读网页 | [本机浏览器采集约定](docs/browser-rules.md) |
@@ -65,7 +66,7 @@ my-ai-news 是一个开源项目，收集整个 AI 生态的信息和工具：�
 
 ## 本机浏览器采集
 
-常规请求、RSS 或 API 拿不到公开内容时，可以用经用户授权的本机 Chrome 只读核对或补采，动手前读[约定](docs/browser-rules.md)。下面两条任何时候都要守：
+先读[约定](docs/browser-rules.md)。常规请求、RSS 或 API 拿不到公开内容时，可用获准的本机 Chrome 只读核对或补采。仅新闻网站在 Chrome 受阻时转用 Firefox。
 
 - **需要手动人机验证时，只暂停这个网站。** 保留验证标签页，告诉用户是哪家网站、哪个页面，请用户亲自完成。不刷新、不关页、不重复请求，agent 不操作验证码或验证控件，其他信源照常做。
 - 不主动登录、登出或注册，不绕过访问限制。要求登录或明确拒绝访问时，停止该站操作并记录原因。

@@ -34,6 +34,7 @@ def named(kind, only=()):
 def config(**changes):
     """The schedule of the repository, never the one in the user's home. Tasks can be switched or retimed by id."""
     base = daily.load([daily.CONFIG])
+    changes.setdefault("browser_client", "")  # No test hands work to a real agent unless it says so.
     tasks = dict(base.tasks)
     for name, change in changes.pop("tasks", {}).items():
         tasks[name] = replace(tasks[name], **change)
@@ -136,17 +137,20 @@ class Schedule(TestCase):
         setup = config()
         self.assertEqual(set(setup.tasks), set(daily.KINDS))
         every = {name: daily.spoken(task.every) for name, task in setup.tasks.items()}
-        self.assertEqual({every[name] for name in ("v2ex", "forum-google", "techmeme")}, {"30 分钟"})
+        self.assertEqual(every["techmeme"], "30 分钟")
+        self.assertFalse(setup.tasks["v2ex"].enabled)  # Dropped from the community list on 2026-12-24.
         self.assertEqual({every[name] for name in ("jike", "news")}, {"2 小时"})
         self.assertEqual(every["models"], "4 小时")
         self.assertEqual({every[name] for name in ("official", "wechat-frequent", "x", "trending", "forum-grok", "hn")},
                          {"6 小时"})
         self.assertEqual({every[name] for name in ("wechat", "papers", "hf-blog", "linuxdo")}, {"12 小时"})
         self.assertEqual({every[name] for name in ("hn-recheck", "papers-recheck", "github-search", "reddit",
-                                                   "producthunt", "news-chrome", "x-discover")}, {"24 小时"})
-        self.assertFalse(setup.tasks["x-discover"].enabled)
+                                                   "forum-google", "producthunt", "news-chrome", "x-discover")},
+                         {"24 小时"})
+        self.assertTrue(setup.tasks["x-discover"].enabled)  # Switched on by the user on 2026-12-24.
         self.assertEqual((setup.tasks["hn-recheck"].options["days"], setup.tasks["reddit"].options["back"],
                           setup.tasks["papers-recheck"].options["back"]), ([1, 2, 3, 6], 4, 2))
+        self.assertEqual(setup.tasks["reddit"].options["source"], "redlisten")
         self.assertEqual(len(setup.tasks["wechat-frequent"].options["accounts"]), 7)
         self.assertEqual(len(setup.hours), 2)
         with patch.object(daily, "PERSONAL", Path("/nonexistent/daily.toml")):
@@ -156,16 +160,17 @@ class Schedule(TestCase):
         with TemporaryDirectory() as folder:
             own = Path(folder) / "daily.toml"
             own.write_text('[ai]\nwechat = "local"\nevents = ""\n[process]\nhours = [6]\n'
-                           '[[task]]\nid = "x-discover"\nenabled = true\n[[task]]\nid = "reddit"\nback = 5\n',
+                           '[[task]]\nid = "x-discover"\nenabled = false\n[[task]]\nid = "reddit"\nback = 5\n',
                            encoding="utf-8")
             setup = daily.load([daily.CONFIG, own])
             self.assertEqual((setup.ai["wechat"], setup.ai["events"], setup.ai["official"]), ("local", "", "claude"))
             self.assertEqual(setup.hours, (6,))
-            self.assertTrue(setup.tasks["x-discover"].enabled)
+            self.assertFalse(setup.tasks["x-discover"].enabled)  # For a machine without Grok.
             self.assertEqual((setup.tasks["reddit"].options["back"], setup.tasks["reddit"].every), (5, timedelta(days=1)))
             for text in ('[[task]]\nid = "nonsense"\nevery = "1h"\n', '[ai]\nofficial = "local"\n',
                          '[[task]]\nid = "v2ex"\nevery = "5m"\n', '[run]\nsurprise = 1\n', '[process]\nhours = [25]\n',
                          '[[task]]\nid = "reddit"\nback = 9\n', '[[task]]\nid = "v2ex"\nevery = "soon"\n',
+                         '[[task]]\nid = "reddit"\nsource = "other"\n',
                          '[ai.limit]\nwechat = 0\n', 'not toml at all ['):
                 own.write_text(text, encoding="utf-8")
                 with self.subTest(text=text), self.assertRaises(ValueError):
@@ -218,14 +223,14 @@ class Collecting(RoutineCase):
         code, out = self.run_once(setup)
         self.assertEqual(code, 1)
         self.assertEqual([call[:3] for call in self.commands.calls],
-                         [["gather", "--channel", "v2ex"], ["gather", "--channel", "forum"],
-                          ["gather", "--channel", "models"], ["gather", "--channel", "hf-blog"]])
+                         [["gather", "--channel", "v2ex"], ["gather", "--channel", "models"],
+                          ["gather", "--channel", "hf-blog"], ["gather", "--channel", "forum"]])
         self.assertEqual({name: self.state(name)["outcome"] for name in ("v2ex", "forum-google", "models", "hf-blog")},
                          dict(zip(("v2ex", "forum-google", "models", "hf-blog"), ("ok", "error", "empty", "empty"))))
         self.assertIn("有新增 1，确认无新增 2，失败 1", out)
         self.assertEqual(self.book("SELECT task, outcome, new FROM attempts ORDER BY id"),
-                         [("v2ex", "ok", 2), ("forum-google", "error", 0), ("models", "empty", 0),
-                          ("hf-blog", "empty", 0)])
+                         [("v2ex", "ok", 2), ("models", "empty", 0), ("hf-blog", "empty", 0),
+                          ("forum-google", "error", 0)])
         text = self.status(setup)
         for wanted in ("V2EX | 30 分钟 | 12-23 07:05 | 12-23 07:05 | 有新增", "失败，07:15 后再试",
                        "Hugging Face 热门模型 | 4 小时 | 12-23 07:05 | 12-23 07:05 | 确认无新增"):
@@ -236,10 +241,10 @@ class Collecting(RoutineCase):
         self.assertEqual(self.commands.calls, [])
         self.run_once(setup, at=NOW + timedelta(minutes=11))
         self.assertEqual([call[3:5] for call in self.commands.calls], [["--forum", "google"]])
-        # The next half hour the short lists are due again, the four-hourly one is not.
+        # The next half hour the short list is due again, the others are not.
         self.commands.calls.clear()
         self.run_once(setup, at=NOW + timedelta(minutes=30))
-        self.assertEqual([call[2] for call in self.commands.calls], ["v2ex", "forum"])
+        self.assertEqual([call[2] for call in self.commands.calls], ["v2ex"])
         self.assertIn("确认无新增", self.status(setup, NOW + timedelta(minutes=30)))
 
     def test_looking_first_lists_what_a_call_with_the_same_options_would_do(self):
@@ -639,9 +644,50 @@ class Collecting(RoutineCase):
         code, out = self.run_once(setup, tasks=("reddit", "x-discover"), force=True, only=None)
         self.assertEqual([call[:3] for call in self.commands.calls],
                          [["gather", "--channel", "reddit"], ["x-discover", "--once", "daily-20261223"]])
-        self.assertEqual(self.commands.calls[0][3:], ["--reddit-back", "4"])
+        self.assertEqual(self.commands.calls[0][3:], ["--reddit-source", "redlisten"])
         with self.assertRaisesRegex(ValueError, "不认识的任务"):
             self.run_once(setup, tasks=("nothing",))
+
+    def test_reddit_retries_only_the_missing_weekly_board_and_keeps_usage(self):
+        setup = only("reddit", retries=1)
+        self.enterContext(patch.dict(LISTS, reddit=["LocalLLaMA", "codex"]))
+
+        @self.commands.on("--channel", "reddit")
+        def collect(argv, env):
+            if "--subreddit" in argv:
+                self.commands.read("reddit/codex", 2)
+                return Ran(0, out="Redlisten 本轮请求 2 次，返回 81 条")
+            self.commands.read("reddit/LocalLLaMA", 1)
+            self.commands.read("reddit/codex", status="error", note="翻页没有进展")
+            return Ran(1, out="Redlisten 本轮请求 4 次，返回 163 条，本月预计还可用 904 次、45000 条\n")
+
+        _, out = self.run_once(setup)
+        self.assertIn("读全 1/2 个版块", out)
+        self.assertIn("还可用 904 次、45000 条", out)
+        self.assertEqual(json.loads(self.state("reddit")["unfinished"]), ["codex"])
+        detail = json.loads(self.book("SELECT detail FROM attempts WHERE task='reddit'")[0][0])
+        self.assertEqual((detail["requests"], detail["items"]), (4, 163))
+        self.run_once(setup, at=NOW + timedelta(minutes=12))
+        self.assertEqual(self.commands.calls[-1][-2:], ["--subreddit", "codex"])
+        self.assertEqual(self.state("reddit")["outcome"], "ok")
+        self.run_once(setup, at=NOW + timedelta(hours=3))
+        self.assertEqual(len(self.commands.calls), 2)
+        self.assertIn("Redlisten 日常采集共请求 6 次，返回 244 条", daily_report.report(self.directory, setup, NOW))
+
+    def test_reddit_observes_the_monthly_reset_across_daily_slots(self):
+        setup = only("reddit")
+
+        @self.commands.on("--channel", "reddit")
+        def collect(argv, env):
+            skipped = "--skip-host" in argv
+            self.commands.read("reddit/LocalLLaMA", status="error", host="api.redlisten.com",
+                               note="按指定跳过" if skipped else "Redlisten 本月免费额度不足一页，最早重试 2027-01-01T00:00:00+00:00")
+            return Ran(1)
+
+        self.run_once(setup)
+        self.assertEqual(self.state("reddit")["resume"], "2027-01-01T00:00:00+00:00")
+        self.run_once(setup, at=NOW + timedelta(days=1))
+        self.assertEqual(self.commands.calls[-1][-2:], ["--skip-host", "api.redlisten.com"])
 
     def test_a_search_that_was_sent_is_only_checked_and_saved_the_next_time(self):
         setup = only("x-discover", tasks={"x-discover": dict(enabled=True)})
@@ -732,11 +778,12 @@ class Readback(RoutineCase):
         self.assertEqual(self.commands.calls, [["gather", "--channel", "x", "--x-handle", "claudeai"]])
 
     def test_turnover_and_archive_lag_reach_the_status_page(self):
-        setup = only("v2ex", "reddit")
+        setup = only("v2ex", "reddit", tasks={"reddit": dict(options={"source": "arctic-shift", "back": 4})})
         self.commands.clock = NOW - timedelta(hours=5)
         self.commands.read("v2ex", 1, 2)
 
         def reddit(argv, env):
+            self.assertEqual(argv[-2:], ["--reddit-back", "4"])
             self.commands.read("reddit/LocalLLaMA", 4, day="2026-12-22")
             self.commands.read("reddit/LocalLLaMA", status="error", day="2026-12-21", note="Arctic Shift 查询超时")
             with database(self.directory) as db, db:
@@ -868,6 +915,47 @@ class Browser(RoutineCase):
         # Written down once in each slot it stays that way, then once when it is done.
         self.assertEqual(self.book("SELECT outcome FROM attempts WHERE task='linuxdo' ORDER BY id"),
                          [("blocked",), ("blocked",), ("ok",)])
+
+    def test_codex_keeps_news_tabs_after_collection_and_review(self):
+        ctx = daily.Context(self.directory, config(browser_client="codex"), NOW)
+        for key in ("news-chrome", "news-review"):
+            with self.subTest(key=key), patch.object(daily, "_spawn", return_value=Ran(0)) as spawn:
+                daily_collect.hand_over(ctx, daily_collect.BUILT_IN, key, daily_collect.BROWSER[key][0], {})
+                brief = spawn.call_args.kwargs["given"]
+                self.assertIn("六家媒体在 Chrome 和 Firefox 里的标签页都保留", brief)
+                self.assertIn("其他网站只关自己新开的非验证页", brief)
+                self.assertNotIn("做完后关掉自己打开的标签页", brief)
+
+    def test_codex_only_takes_browser_work_when_configured_and_available(self):
+        self.assertEqual(daily.load([daily.CONFIG]).browser_client, "")
+        setup = only("linuxdo", browser_client="codex")
+        started = []
+
+        def spawn(command, timeout, environment, echo, *, given=None, cwd=None):
+            started.append((command, given, cwd))
+            self.landed(self.commands.clock)
+            return Ran(0)
+
+        with patch.object(daily_collect.shutil, "which", return_value="/usr/bin/codex"), \
+                patch.object(daily, "_spawn", side_effect=spawn):
+            self.assertIn("Linux.do（每 12 小时），要在浏览器里做，交给 Codex 用本机 Chrome 做",
+                          daily_report.plan(self.directory, setup, NOW))
+            code, out = self.run_once(setup)
+        self.assertIn("Linux.do：有新增。浏览器 agent 读到的内容已经入库，新增 2 条", out)
+        (command, brief, cwd), = started
+        work = self.directory / "browser-agent"
+        self.assertEqual(command[:4], ["codex", "exec", "--ephemeral", "--skip-git-repo-check"])
+        # Its shell may write inside the data directory only, and every command it runs is told which one.
+        self.assertEqual((command[command.index("-C") + 1], command[command.index("--add-dir") + 1], cwd),
+                         (str(work), str(self.directory), str(work)))
+        self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", command)
+        for wanted in ('"task": "linuxdo"', "docs/sources/communities/how-to-collect-linuxdo.md",
+                       f"--data-dir {self.directory}", "不要操作验证控件", "不登录"):
+            self.assertIn(wanted, brief)
+        # Without Codex on this machine, or with the setting left empty, the work is only written down.
+        for setup, there in ((setup, None), (only("linuxdo"), "/usr/bin/codex")):
+            with patch.object(daily_collect.shutil, "which", return_value=there):
+                self.assertIsNone(daily_collect.agent(setup))
 
     def test_the_agent_is_handed_a_task_once_a_slot_and_is_judged_by_the_library(self):
         setup = only("linuxdo")
@@ -1054,7 +1142,8 @@ class Reviewing(RoutineCase):
             ["judge", "run", "--client", "claude", "--late-since", late, "--limit", "300"],
             ["community-review", "--collect-only", "--offline", "--tasks",
              str(self.directory / ".daily-community-bodies.new.json"), "--late-since", late],
-            ["events", "run", "--client", "codex", "--late-since", late, "--limit", "300"]])
+            # No limit on the merge: it starts from the oldest day, so a limit would keep today waiting.
+            ["events", "run", "--client", "codex", "--late-since", late]])
         self.assertIn("公众号全文处理：有新增。写入 20 条，调用模型 3 次，等了 90 秒", out)
         self.assertIn("官网初筛：确认无新增。没有要处理的新内容，未调用模型", out)
         self.assertIn("集中处理：有新增。写入 25 条，调用模型 5 次", out)
@@ -1399,9 +1488,10 @@ class CommandLine(RoutineCase):
     def test_looking_never_writes_and_the_timer_files_are_only_generated(self):
         code, out = self.call("run", "--dry-run")
         self.assertEqual(code, 0)
-        self.assertIn("V2EX（每 30 分钟）", out)
-        self.assertIn("要在浏览器里做，程序只记待办", out)
-        self.assertNotIn("X 名单外发现", out)
+        self.assertIn("Google AI 开发者论坛（每 24 小时）", out)
+        self.assertNotIn("V2EX", out)
+        self.assertIn("），要在浏览器里做，", out)  # Who does it depends on what this machine has.
+        self.assertIn("X 名单外发现（每 24 小时）", out)
         # A pass writes to the libraries and spends a subscription: its steps are named before it is run.
         self.assertIn("这一轮到期。依次做这几步，冒号后面是这一步用的客户端", out)
         self.assertIn("\n  - 事件合并：", out)

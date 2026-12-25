@@ -36,16 +36,18 @@ events = "codex"       # 跨平台事件合并
 # 每次集中处理时，每一步最多处理多少条。积压多的时候分几次做完，避免一次用光订阅额度。不写就不限。
 # official、github、papers 也可以写。其中 github 和 papers 的上限是按每个观察日、每一期分别算的，
 # 一轮处理 7 天就可能用到 7 倍，不是整轮合计。
+# 事件合并（events）不设上限。它从最早的日子开始处理，设了上限，积压多的时候当天的条目要等几轮才合并。
+# 它也很省：2026-12-24 实测 978 条用了 19 次调用。要限制时写 events = 条数。
 wechat = 160
 community = 300
 general = 300
-events = 300
 
 [browser]
-# 需要在本机 Chrome 里读的任务，程序自己不操作浏览器，默认只记成待办，等人或有浏览器能力的 agent 来做。
-# 如果有一个能无交互运行、并能操作获准 Chrome 的程序，把它的路径写在这里，到期时程序会把待办交给它。
-# 留空时找 ~/.config/my-ai-news/daily/browser-agent，没有就只记待办。约定见 docs/daily-run.md。
+# 需要在本机 Chrome 里读的任务（Linux.do、Product Hunt、六家媒体补采、要在浏览器里读的正文），程序自己不操作浏览器，
+# 到期时记在 ./news daily todo 里，由你正在用的 agent 来做。约定见 docs/daily-run.md。
+# 先找自己装的程序：agent 写的路径，留空时找 ~/.config/my-ai-news/daily/browser-agent。没有就看 client。
 agent = ""
+client = ""            # 留空就只记待办，由正在用的 agent 接着做。写 "codex" 时，到期自动交给 Codex，用它的 Chrome DevTools 连接已经开着的本机 Chrome 去做
 timeout = "45m"
 
 # ---- 采集任务 ----
@@ -53,12 +55,9 @@ timeout = "45m"
 # timeout 是这一项最长运行多久，超过就结束它并记为超时。
 
 [[task]]
-id = "v2ex"            # 最新主题全表
+id = "v2ex"            # 2026-12-24 起不再采集，原因见 docs/decisions/communities.md。每个任务都要在配置里，所以留着这一项
 every = "30m"
-
-[[task]]
-id = "forum-google"    # Google AI 开发者论坛：当前活动页和新帖订阅
-every = "30m"
+enabled = false
 
 [[task]]
 id = "techmeme"        # 当前首页全部列表，按新闻清单的范围收录
@@ -141,10 +140,16 @@ every = "24h"
 offset = "1h"
 
 [[task]]
-id = "reddit"          # 按版块回查前几个完整 UTC 日。最近 7 天没读成功的日子一并补读
+id = "reddit"          # 每天读一次清单里各版块的周榜，保留至少 50 分的主帖
 every = "24h"
 offset = "2h"
-back = 4
+source = "redlisten"   # 免费版，密钥放在 ~/.config/my-ai-news/redlisten.key
+back = 4               # 只在手动切回 arctic-shift 时生效，按完整 UTC 日回查
+
+[[task]]
+id = "forum-google"    # 每天读一次 Google AI 开发者论坛近 7 天热门榜，保留整个主题至少 20 赞的主帖
+every = "24h"
+offset = "2h"
 
 [[task]]
 id = "producthunt"     # 浏览器任务：太平洋时间刚结束的日榜，再复查前一日
@@ -158,8 +163,8 @@ every = "24h"
 offset = "9h"
 
 [[task]]
-id = "x-discover"      # X 名单外发现。每天消耗 Grok Bot 和 Build 各一次搜索额度，确认要用再启用
+id = "x-discover"      # X 名单外发现。2026-12-24 起启用，每天用掉 Grok Bot 和 Build 各一次搜索额度。没配置 Grok 的电脑写 enabled = false
 every = "24h"
 offset = "10h"
-enabled = false
+enabled = true
 timeout = "40m"

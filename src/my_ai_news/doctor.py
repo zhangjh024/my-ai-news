@@ -212,13 +212,14 @@ def _communities(_):
     from .community_review import PROMPTS, prompt
     from .jike import circles
     from .reddit import subreddits
+    from .redlisten import key_status
     from .web import _catalog_rows
     forums = subreddits()
     groups = circles([name for name, url, _ in _catalog_rows("communities") if "okjike.com" in url])
     _prompts(*PROMPTS)
     for kind in ("screen", "review"):
         prompt(kind)  # Both are cut from the method document, so a renamed heading would break them.
-    return f"{len(forums)} 个 subreddit，{len(groups)} 个即刻圈子，初筛和读正文的提示词齐全"
+    return f"{len(forums)} 个 subreddit，{len(groups)} 个即刻圈子，初筛和读正文的提示词齐全。{key_status()}"
 
 
 def _x(_):

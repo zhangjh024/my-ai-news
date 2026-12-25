@@ -272,6 +272,10 @@ def report(directory, config, now, days=7) -> str:
     requests = sum(json.loads(row["detail"]).get("requests", 0) for row in by_task.get("x", ()))
     if requests:
         lines += ["", f"X 固定账号共发出 {requests} 次 FxTwitter 请求。"]
+    reddit = [json.loads(row["detail"]) for row in by_task.get("reddit", ())]
+    if calls := sum(entry.get("requests", 0) for entry in reddit):
+        items = sum(entry.get("items", 0) for entry in reddit)
+        lines += ["", f"Redlisten 日常采集共请求 {calls} 次，返回 {items} 条，含重试和重复帖。"]
     with library(directory) as raw:
         if daily._has(raw, "channel_runs"):
             shared = _overlaps(raw, since)
@@ -402,10 +406,13 @@ def plan(directory, config, now, *, only=None, tasks=(), force=False, client="")
         place, start, _ = daily_process.due(db, ctx)
         late = daily_process.late_since(db, ctx)
         idle = daily.resting(db, now)
+    helper = daily_collect.agent(config)
+    doer = ("，要在浏览器里做，交给 Codex 用本机 Chrome 做" if helper == daily_collect.BUILT_IN
+            else "，要在浏览器里做，交给自己装的 agent 程序" if helper else "，要在浏览器里做，程序只记待办")
     if only == "process":
         lines.append("- 采集：这次不做，只做集中处理")
     else:
-        lines += [f"- {task.title}（每 {spoken(task.every)}）" + ("，要在浏览器里做，程序只记待办" if task.browser else "")
+        lines += [f"- {task.title}（每 {spoken(task.every)}）" + (doer if task.browser else "")
                   for task in due] or ["- 没有到期的采集任务"]
         if idle:
             lines.append("- 这些网站前不久挡住了程序，这次不请求：" + "、".join(

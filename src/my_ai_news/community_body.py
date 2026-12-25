@@ -206,7 +206,7 @@ def read(m, client):
 
 def _content(text):
     if not isinstance(text, str) or len(text.strip()) > MAX_CHARS or "\0" in text:
-        raise ValueError("正文不是文字或超出长度限制")
+        raise ValueError(f"正文不是文字或超出长度限制，最多 {MAX_CHARS} 字")
     text = text.strip()
     if re.fullmatch(r"\[(?:removed|deleted|removed by reddit)\]", text, re.I):
         raise Unreadable(GONE, "主帖已删除")
@@ -373,6 +373,8 @@ def import_file(directory, path, eligible):
                 rows.append((m, r["url"], stamp, kind, _content(r["body"])))
             except Unreadable as exc:
                 raise ValueError(f"{key} {exc}。没有可读文字的帖子请把 body 留空，另写 unavailable") from exc
+            except ValueError as exc:
+                raise ValueError(f"{key} {exc}") from exc  # Which of a hundred records it was.
             tries.append((m, "浏览器", r["url"], stamp, OK, ""))
         elif r["body"] or missing not in (*FINAL, BLOCKED):
             raise ValueError(f"{key} 的 unavailable 只能是{'、'.join((*FINAL, BLOCKED))}，同时 body 留空")

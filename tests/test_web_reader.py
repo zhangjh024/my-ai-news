@@ -1,4 +1,4 @@
-"""The second reader is a client of the local, read-only news library."""
+"""The reader is a client of the local, read-only news library."""
 from datetime import datetime, timedelta
 from http.client import HTTPConnection
 import json
@@ -7,11 +7,11 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 from unittest import TestCase
 
-from my_ai_news import gather, judge, news_chrome, news_text, web, web_v2
+from my_ai_news import gather, judge, news_chrome, news_text, web, web_overview
 from my_ai_news.state import database, read_database
 
 
-class ReaderV2Tests(TestCase):
+class ReaderTests(TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         now = datetime.now().astimezone()
@@ -44,20 +44,19 @@ class ReaderV2Tests(TestCase):
         self.serve()
         for url, (name, mime) in web.ASSETS.items():
             self.assertEqual(self.get(url), (mime, (web.STATIC / name).read_bytes()))
-        for url, (name, mime) in web_v2.ASSETS.items():
-            self.assertEqual(self.get(url), (mime, (web_v2.STATIC / name).read_bytes()))
-        reader = self.get("/v2?tab=events")[1]
-        daily = self.get("/v2/overview")[1]
+        self.assertEqual({name for name, _ in web.ASSETS.values()}, {p.name for p in web.STATIC.iterdir()})
+        reader = self.get("/?tab=events")[1]
+        daily = self.get("/overview")[1]
         self.assertNotIn(b'id="metrics"', reader)
         self.assertNotIn(b'id="warning"', reader)
         self.assertNotIn(b'id="feed"', daily)
         self.assertIn(b'id="metrics"', daily)
-        for path in ("/v2/index.html", "/v2/../web.py", "/v2/%2e%2e/reader.js", "/api/v2/other"):
+        for path in ("/index.html", "/../web.py", "/overview/%2e%2e/web.py", "/api/other", "/v2", "/papers.js"):
             self.get(path, 404)
-        self.get("/v2", 403, {"Host": "other.example"})
+        self.get("/", 403, {"Host": "other.example"})
         for site in ("cross-site", "same-site"):
-            self.get("/api/v2/overview", 403, {"Sec-Fetch-Site": site})
-        mime, body = self.get("/api/v2/overview?refresh=1")
+            self.get("/api/overview", 403, {"Sec-Fetch-Site": site})
+        mime, body = self.get("/api/overview?refresh=1")
         self.assertEqual(mime, "application/json")
         page = json.loads(body)
         self.assertFalse(page["has_db"])
@@ -86,7 +85,7 @@ class ReaderV2Tests(TestCase):
             judge._store(db, judge._snapshot(post), judge.standard(), "human", "tester", self.seen, None, result)
         before = {p:p.read_bytes() for p in self.root.glob("*.sqlite3")}
         self.serve()
-        daily = json.loads(self.get("/api/v2/overview")[1])
+        daily = json.loads(self.get("/api/overview")[1])
         self.assertEqual(daily["history"][-1], dict(day=self.today, raw=1, judged=1, selected=1,
                                                      ready=0, pending=1, multiple=0))
         self.assertEqual(daily["history"][-2]["raw"], 1)
@@ -119,7 +118,7 @@ class ReaderV2Tests(TestCase):
             for section, state in (("ai", "paused"), ("finance", "done")):
                 db.execute("INSERT INTO news_chrome_progress VALUES ('reuters',?,'',?,'secret',?,'secret')",
                            (section, state, self.seen))
-        daily = web_v2.overview(web.Library(self.root), self.root)
+        daily = web_overview.overview(web.Library(self.root), self.root)
         self.assertNotIn("secret", json.dumps(daily))
         issues = {r["feed"]:r for r in daily["issues"]}
         self.assertEqual(set(issues), {"hn", "news/reuters", "news/bbc"})
@@ -144,4 +143,3 @@ class ReaderV2Tests(TestCase):
         self.assertEqual(len(multi["items"]), 2)
         self.assertEqual(library.feed({"tab": "events", "related": "flat"})["matched"], web.PAGE + 3)
         self.assertEqual(library.feed({"tab": "events"})["matched"], web.PAGE + 2)
-

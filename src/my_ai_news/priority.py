@@ -88,12 +88,8 @@ def classify(event: Event, *, edition=None) -> Choice:
         return choice("review", "原采集记录待核对，不能据此确认新发布")
     if channel in ("official", "hf-blog", "wechat", "news") and not _utc_day(item.published):
         return choice("review", "只有首次观察时间或不完整日期")
-    if channel in ("terminal-bench", "arena"):
-        return choice("review", "榜单快照，不能由名次或发布日期判定新上榜")
     if channel == "models":
         return choice("review", "热门模型样本，需核实首次发布和模型归属")
-    if channel == "skills":
-        return choice("review", "只有技能榜卡片，安装统计窗口和项目归属待核对")
     if channel == "papers":
         if "github" in channels:
             if "hn" in channels:
@@ -129,7 +125,7 @@ def classify(event: Event, *, edition=None) -> Choice:
             return choice("review", "项目简介未能确认 AI 用途")
         if item.metrics.get("homepage") is True and channels & {"v2ex", "forum"}:
             return choice("keep", "社区介绍的项目有明确的 AI 用途说明，未验证功能或使用量")
-        if channels & {"hn", "v2ex", "reddit", "skills"}:
+        if channels & {"hn", "v2ex", "reddit"}:
             return choice("keep", "项目简介与 AI 相关，另有同仓库线索，星数真实性未核实")
         return choice("review", "仅有 GitHub 候选，尚需核对项目用途和独立讨论")
 

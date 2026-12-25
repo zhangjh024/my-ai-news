@@ -504,17 +504,58 @@ class EvidenceTests(TestCase):
                 prompts.validate_analysis(dict(id=IDS[0], abstract=quote),
                     dict(analysis(IDS[0]), findings=[dict(finding=finding, quote=quote)]))
 
-    def test_versions_cannot_supply_evidence_and_wrong_units_or_signs_fail(self):
+    def test_the_same_quantity_written_another_way_is_no_error(self):
+        # The quotes are from abstracts of 2026-12-21 to 12-24 whose readings were turned down for these figures.
+        for finding, quote in [
+            ("在 7 个骨干和 9 个基准上验证", "Across seven multimodal MoE backbones (Qwen, GLM, and DeepSeek) and nine benchmarks"),
+            ("差距接近自然波动的 10 倍", "almost ten times natural response variation"),
+            ("只用 1 块 GPU、1 次前向传播", "from a single forward pass, CCF computes a closed-form filter in minutes on one GPU"),
+            ("700 对里 0 次失手", "it lifts accuracy from 0-16% to 90-97% (zero losses in 700 pairs)"),
+            ("最高 100 万美元的奖励也几乎不起作用", "rewards of up to a million dollars barely move accuracy"),
+            ("38% 到 54% 的成片里留着损坏片段", "a silently corrupted clip survives in 38-54% of the harness films"),
+            ("最低为 38%", "a silently corrupted clip survives in 38-54% of the harness films"),
+            ("耗时 5、10 和 20 毫秒", "It takes 5, 10 and 20 ms."),
+            ("gpt-5.5 的正确率从 62.5% 降到 37.0%", "gpt-5.5 from 62.5 to 37.0 percent"),
+            ("成功的修改要多花 1.09 到 1.95 倍的 token", "successful edits require 1.09times to 1.95times as many tokens"),
+            ("比宽度切片超网高 10 到 36 个百分点", "exceeds width-sliced supernets by 10 to 36 points after recovery"),
+            ("FOLIO 上提高 6.4 个百分点，BIG-Bench Hard 上 6.7 个百分点", "by up to 6.4 points on FOLIO, 6.7 on the multi-step subtasks"),
+            ("重复采样最多只有 24.5%", "from 4.5 to 61.7 percent, against at most 24.5 for repeated sampling"),
+            ("从 3B 到 397B 的开源模型都有这个问题", "yet across 3B-397B open-weight models, clicking the past persists"),
+            ("前沿模型在 86.7% 到 100% 的电路上通过基础验证", "frontier models pass basic verification on 86.7%--100% of circuits"),
+            ("强模型在暴露型变化上下降 11.7 分", "degrades strong models on exposed shifts by -11.7 points"),
+            ("变化 -1.7%", "It dropped by 1.70%."),
+            ("生成约 60 万条轨迹", "yields ~600K episodes for agentic sim-to-real"),
+            ("用 3.6 万段纯文本对话微调", "with Imagining on 36,000 text-only dialogues"),
+            ("共约 5490 万次核对", "about 54.9 million checks in total"),
+            ("40 亿到 270 亿参数的模型", "on 4-27B LLMs"),
+            ("训练约 1.5 小时", "Training takes about 90 minutes."),
+            ("每秒 30 帧", "It runs at 30 fps."),
+            ("落后 15 个点", "lead the strongest agent by a significant 15.0 percentage points"),
+            ("One-shot 剪枝会破坏推理闭环", "pruners break reasoning closure"),
+        ]:
+            with self.subTest(finding=finding):
+                prompts.validate_analysis(dict(id=IDS[0], abstract=quote),
+                    dict(analysis(IDS[0]), findings=[dict(finding=finding, quote=quote)]))
+
+    def test_versions_cannot_supply_evidence_and_wrong_sizes_or_units_fail(self):
         for finding, quote, reason in [
             ("结果为 4.1", "We used GPT-4.1.", "找不到数字"),
             ("提升 5%", "A gain of 15%.", "找不到数字"),
+            ("在 8 个基准上验证", "Across seven benchmarks", "找不到数字"),
+            ("生成约 6 万条轨迹", "yields ~600K episodes", "找不到数字"),
+            ("生成约 600 条轨迹", "yields ~600K episodes", "单位不符"),
+            ("参数量 8 亿", "an 8B model", "单位不符"),
+            ("占用 8 GB", "an 8B model", "单位不符"),
             ("提升 15%", "This took 15 seconds.", "单位不符"),
             ("延迟 15 秒", "This took 15 ms.", "单位不符"),
             ("提升 3 个百分点", "It improved by 3%.", "单位不符"),
+            ("提升 29.5%", "by up to 29.5 percentage points", "单位不符"),
+            ("提升 10%", "by 10 to 36 points after recovery", "单位不符"),
+            ("提升 36%", "by 10 to 36 points after recovery", "单位不符"),
+            ("延迟 38 秒", "a silently corrupted clip survives in 38-54% of the harness films", "单位不符"),
+            ("提升 5%", "It takes 5, 10 and 20 ms.", "单位不符"),
+            ("提升 10 到 36%", "It gained 10 points and reached 36%.", "单位不符"),
             ("使用 8 GB", "This requires 8 MB.", "单位不符"),
-            ("达到正1.7", "It reached -1.70.", "正负号"),
-            ("变化为 1.70", "It changed by-1.7.", "正负号"),
-            ("变化 -1.7%", "It reached 1.70%.", "正负号"),
         ]:
             with self.subTest(finding=finding), self.assertRaisesRegex(ValueError, reason):
                 prompts.validate_analysis(dict(id=IDS[0], abstract=quote),

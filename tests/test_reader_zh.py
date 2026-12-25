@@ -26,7 +26,7 @@ class ReaderTranslationTests(TestCase):
         for text in ("新模型 GPT-3", "https://example.org/ai", "org/Model-V4", "3.14", "日本語の AI",
                      "Grok 4.1", "GPT‑6.3", "OpenAI API", "DeepSeek-V4.1-Flash-1214"):
             self.assertFalse(zh.needs_translation(text))
-        for channel in ("github", "models", "arena", "skills", "terminal-bench", "producthunt"):
+        for channel in ("github", "models", "producthunt"):
             info = dict(channel=channel, title="Model Pro", preview="A new tool")
             self.assertEqual(list(zh.translate_fields(info, {})), [("preview", "A new tool", None)])
 

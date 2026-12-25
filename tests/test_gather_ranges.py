@@ -94,7 +94,8 @@ class HackerNewsDays(RangeCase):
 
 class RedditDays(RangeCase):
     def read(self, answer, *args):
-        with patch("my_ai_news.reddit.posts", side_effect=answer) as posts:
+        with patch("my_ai_news.reddit.posts", side_effect=answer) as posts, \
+                patch("my_ai_news.redlisten._key", side_effect=AssertionError("归档测试不应使用 Redlisten")):
             code, out, err = self.call("--channel", "reddit", "--subreddit", "alpha", "--subreddit", "beta", *args)
         return code, err, [(c.args[1], (self.today - c.args[2]).days) for c in posts.call_args_list]
 
@@ -115,13 +116,14 @@ class RedditDays(RangeCase):
         with self.assertRaises(reddit.Outage):
             reddit._read(client, "https://archive.example/api")
 
-    def test_four_days_back_when_asked_and_three_by_default(self):
+    def test_four_days_back_when_asked_and_three_for_an_explicit_archive(self):
         full = lambda client, name, day: [post(1, datetime(day.year, day.month, day.day, 23, 30, tzinfo=timezone.utc))]
         code, err, calls = self.read(full, "--reddit-back", "4")
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(calls, [(name, n) for name in ("alpha", "beta") for n in (1, 2, 3, 4)])
         self.assertEqual(self.gaps(), [])
-        self.assertEqual(self.read(full)[2], [(name, n) for name in ("alpha", "beta") for n in (1, 2, 3)])
+        self.assertEqual(self.read(full, "--reddit-source", "arctic-shift")[2],
+                         [(name, n) for name in ("alpha", "beta") for n in (1, 2, 3)])
         self.assertEqual(self.read(full, "--reddit-back", "2", "--reddit-date", str(self.today - timedelta(days=2)))[0], 1)
 
     def test_an_archive_that_stops_early_is_put_on_record(self):
@@ -274,11 +276,11 @@ class Turnover(TestCase):
         self.assertIn("Discussions 栏目", self.gaps()[0][4])
 
     def test_a_reading_that_keeps_part_of_a_list_is_compared_by_all_the_list_showed(self):
-        def read(at, kept, shown):
+        def read(at, kept, shown, address="https://example.org/top"):
             with database(self.directory) as db:
                 gather.prepare(db)
                 return _record(db, "forum/google", at, Batch([self.topic(n) for n in kept],
-                                                             window=tuple(map(str, shown))))
+                                                             window=(address, *map(str, shown))))
 
         self.record("forum/google", "t0", self.topic(50))
         # The reading before did not say what its list showed, so there is nothing sound to compare with.
@@ -287,6 +289,8 @@ class Turnover(TestCase):
         self.assertNotIn("没有重合", read("t2", [7, 8], range(3, 33)))
         self.assertEqual(self.gaps(), [])
         self.assertIn("和上次读到的列表没有重合", read("t3", [101], range(100, 130)))
+        # A source that is now read from another list shares nothing with the old one, and nothing follows from that.
+        self.assertNotIn("没有重合", read("t4", [1], range(1, 31), "https://example.org/hot"))
         self.assertEqual([(g[0], g[1], g[2]) for g in self.gaps()], [("forum/google", "列表断档", "t2")])
         with read_database(self.directory) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM channel_windows").fetchone()[0], 1)

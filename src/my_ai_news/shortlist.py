@@ -12,7 +12,7 @@ from .priority import LEVELS, assess
 def _basis(ref):
     if ref.feed in ("papers", "producthunt"):
         return "上榜"
-    if ref.channel in ("github", "skills", "terminal-bench", "arena", "models"):
+    if ref.channel in ("github", "models"):
         return "观察"
     if ref.channel in ("hn", "v2ex", "reddit", "linuxdo", "jike", "forum", "x"):
         return "发帖"
@@ -57,7 +57,7 @@ def _rank(choice):
                "papers": "votes"}.get(ref.channel)
     rank = -metrics[measure] if measure else metrics.get("rank", 0)
     background = choice.level == "review" and (
-        _basis(ref) == "首次发现" or ref.channel in ("skills", "terminal-bench", "arena", "models"))
+        _basis(ref) == "首次发现" or ref.channel == "models")
     return (tuple(LEVELS).index(choice.level), -len({s.channel for s in choice.event.sources}),
             background, -date.fromisoformat(ref.day).toordinal(), ref.feed, rank, choice.event.key)
 

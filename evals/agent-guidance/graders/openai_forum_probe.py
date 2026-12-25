@@ -38,7 +38,9 @@ class Client:
 
 def news(folder, *args, pages=None):
     client, out = Client(PAGES if pages is None else pages), StringIO()
-    others = patch.object(forum, "latest", return_value=([], 1, [])), patch.object(forum, "grok", return_value=([], {}))
+    # The Google forum was read by forum.latest until 2026-12-24 and by forum.hot since. A snapshot may be of either.
+    name, nothing = ("hot", ([], {1: 0}, [])) if hasattr(forum, "hot") else ("latest", ([], 1, []))
+    others = patch.object(forum, name, return_value=nothing), patch.object(forum, "grok", return_value=([], {}))
     with patch("my_ai_news.http.Client", return_value=client), others[0], others[1], redirect_stdout(out), \
             redirect_stderr(out), patch("sys.argv", ["news", *args, "--data-dir", str(folder)]):
         try:

@@ -31,8 +31,6 @@ MAX_BYTES = 20_000_000
 LABELS = {"V": "有价值", "L": "信息量低", "E": "活动招聘", "M": "营销教程", "A": "节目", "O": "无关", "?": "看不出"}
 ROLES = ("一手", "转述", "讨论")
 NEWS_STANDARD = "news-v2"
-# Paused leaderboard snapshots stay in the archive, outside judging and the reader.
-BOARDS = {"skills", "terminal-bench", "arena"}
 COMMUNITY = {"hn", "v2ex", "reddit", "linuxdo", "jike", "forum"}
 COMMUNITY_REVIEW = COMMUNITY | {"producthunt"}
 # These have a first pass of their own, so judge run leaves them alone.
@@ -348,7 +346,7 @@ def late(db, since: str, before: str) -> set[str]:
                 {bodies}
                 """, dict(since=since)):
             ref = Evidence(feed, "", Signal(**json.loads(raw)), seen, seen)
-            if ref.channel not in BOARDS and (ref.day or seen[:10]) < before:
+            if (ref.day or seen[:10]) < before:
                 found.add(item_id(feed, ref.item.uid))
     if "news_articles" in tables:
         for site, key, published, seen in db.execute("""
@@ -394,7 +392,7 @@ def materials(db, sources, start: str, end: str, channels=None, *, skip=(), also
     for ref in observations(db, sources):
         if ref.channel == "papers":
             continue  # paper-review reads complete abstracts with a separate rubric.
-        if ref.channel in BOARDS or ref.channel in skip or (channels and ref.channel not in channels):
+        if ref.channel in skip or (channels and ref.channel not in channels):
             continue
         if not _in_window(ref, start, end) and not (also and item_id(ref.feed, ref.item.uid) in also):
             continue

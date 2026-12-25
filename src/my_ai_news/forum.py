@@ -1,7 +1,9 @@
 """Public topics of the Google AI and Grok developer forums, dated by their original posts."""
 
+from dataclasses import replace
 from datetime import timezone
 from email.utils import parsedate_to_datetime
+import json
 import re
 from urllib.parse import urlsplit
 
@@ -11,10 +13,15 @@ from .catalog import is_changelog
 from .discussions import FORUMS, Topic, _collect_link
 from .http import CollectionError
 from .items import clean
-from .readers import post_text, text
+from .readers import post_text
 
 ORIGIN = FORUMS["google"][0]
-LATEST = ORIGIN + "/latest"
+# Most new topics on the Google forum ask for help with one account, one bill or one error. What many people run
+# into gathers likes, so only the ranking of the last seven days is read, and only the topics over this line kept.
+# The forum counts the likes of a whole topic, replies included. Few first posts get that many of their own.
+MIN_LIKES = 20
+_WEEK = "per_page=50&period=weekly"
+HOT = f"{ORIGIN}/top?{_WEEK}"
 GROK = FORUMS["grok"][0]
 # Category feeds kept on the Grok forum, with the parent name the forum shows.
 # Support, Ideas, Account & Billing and Meta are left out: mostly personal bug
@@ -29,32 +36,11 @@ _GROK_SKIP = {"Extension Verification"}  # publishers asking to verify an extens
 _FOOTER = re.compile(r"<small>([1-9][0-9]*) posts? - ([1-9][0-9]*) participants?</small>")
 
 
-def _number(url, origin=ORIGIN):
+def _number(url, origin):
     match = re.fullmatch(re.escape(origin) + r"/t/[a-zA-Z0-9_%~-]+/([1-9][0-9]*)", url)
     if not match:
         raise CollectionError("论坛主题地址或编号异常")
     return int(match[1])
-
-
-def _cards(data):
-    page = html.fromstring(data.decode("utf-8"))
-    if (page.xpath("//link[@rel='canonical']/@href") != [LATEST]
-            or LATEST + ".rss" not in page.xpath("//link[@rel='alternate'][@type='application/rss+xml']/@href")):
-        raise CollectionError("论坛首页或新帖订阅入口与预期不符")
-    cards = {}
-    for pos, row in enumerate(page.xpath("//tr[@class='topic-list-item']"), 1):
-        a, = row.xpath(".//a[@itemprop='url'][@href]")
-        category, = row.xpath(".//span[@class='category-name']")
-        count, = row.xpath(".//td[@class='replies']/span")
-        url = a.get("href")
-        tid = _number(url)
-        if (tid in cards or not text(a) or not text(category) or not text(count).isdecimal()
-                or row.xpath(".//meta[@itemprop='position']/@content") != [str(pos)]):
-            raise CollectionError("论坛主题重复、缺标题或分类、位置或回复计数异常")
-        cards[tid] = (url, text(a), text(category), int(text(count)))
-    if not cards:
-        raise CollectionError("论坛主题列表为空")
-    return cards
 
 
 def _references(description):
@@ -78,80 +64,88 @@ def _post(description, url):
     return post_text(body)
 
 
-def latest(client):
-    """The HTML activity column can date a reply. Use only verified feed dates."""
-    try:
-        cards = _cards(client.get(LATEST, follow=False))
-        parser = etree.XMLParser(resolve_entities=False, load_dtd=False, no_network=True)
-        root = etree.fromstring(client.get(LATEST + ".rss", follow=False), parser)
-        if (root.getroottree().docinfo.doctype or root.tag != "rss" or len(root.findall("channel")) != 1
-                or root.findtext("channel/link") != LATEST):
-            raise CollectionError("论坛订阅不属于当前主题列表")
-        topics, seen = [], set()
-        for node in root.findall("channel/item"):
-            url, title = clean(node.findtext("link")), clean(node.findtext("title"))
-            tid = _number(url)
-            category = clean(node.findtext("category"))
-            source, = node.findall("source")
-            stamp = parsedate_to_datetime(clean(node.findtext("pubDate")))
-            if (not stamp.tzinfo or not title or not category or tid in seen
-                    or node.findtext("guid") != f"{urlsplit(ORIGIN).hostname}-topic-{tid}"
-                    or source.get("url") != url + ".rss" or clean(source.text) != title):
-                raise CollectionError("论坛订阅的编号、原帖、标题或时间无法核实")
-            seen.add(tid)
-            if tid not in cards or cards[tid][:3] != (url, title, category):
-                continue
-            if is_changelog(title, url, (category,)):
-                continue
-            description = node.findtext("description") or ""
-            topics.append(Topic(tid, title, url, stamp.astimezone(timezone.utc), cards[tid][3], category,
-                                _references(description), _post(description, url)))
-        if not topics:
-            raise CollectionError("论坛列表与新帖订阅没有可核实的共同主题")
-        # Every topic the feed showed goes back too. Only part of them is kept, and whether the list
-        # turned over since the last reading can only be told from all of it.
-        return topics, len(cards), sorted(seen)
-    except (ValueError, TypeError, OverflowError, etree.LxmlError) as exc:
-        raise CollectionError("没能核实论坛主题列表、订阅结构或时间") from exc
-
-
-def _grok_category(client, path, parent, parser):
-    page = f"{GROK}/c/{path}"
-    root = etree.fromstring(client.get(page + ".rss", follow=False), parser)
+def _entries(client, address, page):
+    """What a feed lists, once it is known to be the feed of that page and nothing else."""
+    parser = etree.XMLParser(resolve_entities=False, load_dtd=False, no_network=True)
+    root = etree.fromstring(client.get(address, follow=False), parser)
     if (root.getroottree().docinfo.doctype or root.tag != "rss" or len(root.findall("channel")) != 1
             or root.findtext("channel/link") != page):
-        raise CollectionError("论坛栏目订阅不属于预期的栏目")
-    topics, seen, previous = [], 0, None
-    for node in root.findall("channel/item"):
-        url, title = clean(node.findtext("link")), clean(node.findtext("title"))
-        tid = _number(url, GROK)
-        category = clean(node.findtext("category"))
-        source, = node.findall("source")
-        stamp = parsedate_to_datetime(clean(node.findtext("pubDate")))
-        description = node.findtext("description") or ""
-        footer = _FOOTER.findall(description)
-        if (not stamp.tzinfo or not title or not category or len(footer) != 1
-                or node.findtext("guid") != f"{urlsplit(GROK).hostname}-topic-{tid}"
-                or source.get("url") != url + ".rss" or clean(source.text) != title):
-            raise CollectionError("论坛订阅的编号、原帖、标题、帖数或时间无法核实")
-        if previous and stamp > previous:
+        raise CollectionError("论坛订阅不属于预期的列表")
+    return root.findall("channel/item")
+
+
+def _topic(node, origin):
+    """One feed entry, once its number, address, title, time and post count hold together."""
+    url, title = clean(node.findtext("link")), clean(node.findtext("title"))
+    tid = _number(url, origin)
+    category = clean(node.findtext("category"))
+    source, = node.findall("source")
+    stamp = parsedate_to_datetime(clean(node.findtext("pubDate")))
+    description = node.findtext("description") or ""
+    footer = _FOOTER.findall(description)
+    if (not stamp.tzinfo or not title or not category or len(footer) != 1
+            or node.findtext("guid") != f"{urlsplit(origin).hostname}-topic-{tid}"
+            or source.get("url") != url + ".rss" or clean(source.text) != title):
+        raise CollectionError("论坛订阅的编号、原帖、标题、帖数或时间无法核实")
+    return Topic(tid, title, url, stamp.astimezone(timezone.utc), int(footer[0][0]) - 1, category,
+                 _references(description), _post(description, url))
+
+
+def _likes(data):
+    """How many likes each topic of the weekly ranking has."""
+    ranking = json.loads(data)["topic_list"]
+    likes = {row["id"]: row["like_count"] for row in ranking["topics"]}
+    if (ranking["for_period"] != "weekly" or not likes or len(likes) != len(ranking["topics"])
+            or not all(type(n) is int and n >= 0 for pair in likes.items() for n in pair)):
+        raise CollectionError("论坛热门榜是空的、不是近 7 天的，或者编号和赞数无法核实")
+    return likes
+
+
+def hot(client):
+    """Google topics over the line, the likes of everything ranked, and the numbers of those that could not be read.
+
+    The ranking has the likes and its feed has the posts. A topic stays there for a week, so one that the feed
+    lacks or garbles is handed back by number. It must not keep the others out for just as long.
+    """
+    try:
+        likes = _likes(client.get(f"{ORIGIN}/top.json?{_WEEK}", follow=False))
+        wanted = {tid for tid, count in likes.items() if count >= MIN_LIKES}
+        topics = {}
+        for node in _entries(client, f"{ORIGIN}/top.rss?{_WEEK}", HOT) if wanted else ():
+            try:
+                topic = _topic(node, ORIGIN)
+            except (CollectionError, ValueError, TypeError, OverflowError, etree.LxmlError):
+                continue
+            if topic.id in topics:
+                raise CollectionError("同一主题在热门榜的订阅里出现两次")
+            if topic.id in wanted:
+                topics[topic.id] = topic
+        return list(topics.values()), likes, sorted(wanted - topics.keys())
+    except (KeyError, ValueError, TypeError, OverflowError, etree.LxmlError) as exc:
+        raise CollectionError("没能核实论坛的周热门榜或它的订阅") from exc
+
+
+def _grok_category(client, path, parent):
+    page = f"{GROK}/c/{path}"
+    nodes = _entries(client, page + ".rss", page)
+    topics, previous = [], None
+    for node in nodes:
+        topic = _topic(node, GROK)
+        if previous and topic.created > previous:
             raise CollectionError("栏目订阅没有按发帖时间倒序")
-        previous, seen = stamp, seen + 1
-        if category in _GROK_SKIP or is_changelog(title, url, (category,)):
+        previous = topic.created
+        if topic.node in _GROK_SKIP or is_changelog(topic.title, topic.url, (topic.node,)):
             continue
-        name = parent if category == parent else f"{parent} / {category}"
-        topics.append(Topic(tid, title, url, stamp.astimezone(timezone.utc), int(footer[0][0]) - 1, name,
-                            _references(description), _post(description, url)))
-    return topics, seen
+        topics.append(topic if topic.node == parent else replace(topic, node=f"{parent} / {topic.node}"))
+    return topics, len(nodes)
 
 
 def grok(client):
     """New topics in the categories worth reading. Each category feed lists its newest topics."""
-    parser = etree.XMLParser(resolve_entities=False, load_dtd=False, no_network=True)
     try:
         topics, counts = {}, {}
         for path, parent in GROK_CATEGORIES.items():
-            found, seen = _grok_category(client, path, parent, parser)
+            found, seen = _grok_category(client, path, parent)
             for topic in found:
                 if topic.id in topics:
                     raise CollectionError("同一主题出现在两个栏目")

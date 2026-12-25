@@ -270,10 +270,6 @@ def main() -> int:
     models = commands.add_parser("models", help="只读抽查 Hugging Face 热门模型的量化关系")
     models.add_argument("--rank", type=int, action="append", help="首页名次，可重复指定，最多三项，默认前三")
     commands.add_parser("hf-blog", help="只读核对 Hugging Face 博客首页的署名")
-    bench = commands.add_parser("terminal-bench", help="只读核对 Terminal-Bench 首页当前显示的成绩")
-    bench.add_argument("--browser", action="store_true", help="使用未登录的 Chrome 等待成绩表显示")
-    skills = commands.add_parser("skills", help="只读核对 skills.sh Trending 的可见项和折叠项")
-    skills.add_argument("--name", help="按完整技能名称查不同来源，默认看前十项")
     papers = commands.add_parser("papers", help="单独核对 Hugging Face 每日论文榜")
     papers.add_argument("--data-dir", type=Path, help="本地状态目录")
     paper_mode = papers.add_mutually_exclusive_group()
@@ -462,9 +458,8 @@ def main() -> int:
                             help="补采并复核初筛入选或模型看不出的 GitHub 项目，gather 需同时加 --review")
         action.add_argument("--client", choices=news_clients if action is gather else ("codex", "claude"),
                             help="指定筛选客户端，local 仅用于新闻")
-    channels = ("official", "github", "wechat", "hn", "v2ex", "reddit", "papers", "hf-blog")
-    available = (*channels, "skills", "terminal-bench", "models", "jike", "news", "forum", "x", "linuxdo",
-                 "producthunt", "arena")
+    channels = ("official", "github", "wechat", "hn", "reddit", "papers", "hf-blog")
+    available = (*channels, "v2ex", "models", "jike", "news", "forum", "x", "linuxdo", "producthunt")
     gather.add_argument("--channel", action="append", choices=available,
                         help="只采指定渠道，可重复，默认采 " + "、".join(channels))
     gather.add_argument("--source", action="append", help="限制官网采集到指定来源 ID，可重复")
@@ -496,14 +491,14 @@ def main() -> int:
                         help="agent 在浏览器里读 Linux.do 当天热门后写出的 JSON 文件，只做校验和入库")
     gather.add_argument("--producthunt-file", type=Path, metavar="FILE",
                         help="agent 在浏览器里读 Product Hunt 某天全部发布榜后写出的 JSON 文件")
-    gather.add_argument("--arena-file", type=Path, metavar="FILE",
-                        help="agent 在浏览器里读 Arena 各子榜后写出的 JSON 文件")
     gather.add_argument("--subreddit", action="append", metavar="NAME",
                         help="要采的 subreddit，不带 r/，可重复，默认采社区清单里列出的")
+    gather.add_argument("--reddit-source", choices=("redlisten", "arctic-shift"),
+                        help="默认用 Redlisten 免费周榜，指定日期或回看天数时用 Arctic Shift 归档")
     gather.add_argument("--reddit-date", type=date.fromisoformat, metavar="YYYY-MM-DD",
-                        help="Reddit 的 UTC 发帖日，默认回看前三个完整日")
+                        help="用 Arctic Shift 补查一个已结束的 UTC 发帖日")
     gather.add_argument("--reddit-back", type=int, choices=range(1, 8), metavar="N",
-                        help="Reddit 回看前 N 个完整 UTC 日，1 到 7，默认 3。最近 7 天没读成功的日子照常补读")
+                        help="用 Arctic Shift 回看前 N 个完整 UTC 日，1 到 7，归档默认 3，补查最近 7 天没读成功的日子")
     gather.add_argument("--papers-date", type=date.fromisoformat, metavar="YYYY-MM-DD",
                         help="只查这一个上榜日的每日论文，默认查首页显示的榜单")
     gather.add_argument("--papers-back", type=int, choices=range(1, 15), metavar="N",
@@ -784,16 +779,6 @@ def main() -> int:
         if args.command == "events":
             from .event_merge import main as merge_events
             return merge_events(args)
-        if args.command == "skills":
-            from .http import Client
-            from .skills import check
-            print(check(Client(), args.name), end="")
-            return 0
-        if args.command == "terminal-bench":
-            from .http import Client
-            from .terminal_bench import check
-            print(check(Client(browser=args.browser)), end="")
-            return 0
         if args.command == "hf-blog":
             from .hf_blog import check
             from .http import Client
