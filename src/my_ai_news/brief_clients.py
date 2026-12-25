@@ -74,9 +74,18 @@ def codex(task, model, effort, *, output_schema=None, timeout=600):
         return agent_files.read(path, keys, "模型结果")
 
 
+def _said(text) -> str:
+    """Why a client gave up, when its last line of output says so: a limit that is used up, for one."""
+    try:
+        said = json.loads((text or "").strip().splitlines()[-1]).get("result")
+    except (ValueError, IndexError, AttributeError):
+        return ""
+    return f"：{' '.join(said.split())[:160]}" if isinstance(said, str) and said.strip() else ""
+
+
 def _object(result, label, *, model_output=False):
     if result.returncode:
-        raise ValueError(f"{label}未完成，退出码 {result.returncode}")
+        raise ValueError(f"{label}未完成，退出码 {result.returncode}{_said(result.stdout)}")
     try:
         value = json.loads(result.stdout, object_pairs_hook=agent_files._unique)
         if isinstance(value, dict):
@@ -255,7 +264,9 @@ def _run_batches(tasks, read, workers, write, validate, label, defer_invalid, on
                     except (OSError, ValueError, CollectionError) as exc:
                         errors.append(str(exc))
                 if errors:
-                    raise ValueError("。".join(errors) + f"。已写入 {applied} 条，未完成条目下次继续")
+                    # Several batches that failed for one reason say it once.
+                    told = [f"{text}（{n} 批）" if n > 1 else text for text, n in Counter(errors).items()]
+                    raise ValueError("。".join(told) + f"。已写入 {applied} 条，未完成条目下次继续")
                 if not wave:
                     break
     summary = f"{label}调用 {calls} 次，用时 {time.monotonic()-start:.1f} 秒"

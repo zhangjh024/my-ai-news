@@ -1100,7 +1100,8 @@ class Reviewing(RoutineCase):
             ["judge", "run", "--client", "claude", "--late-since", late, "--limit", "300"],
             ["community-review", "--collect-only", "--offline", "--tasks",
              str(self.directory / ".daily-community-bodies.new.json"), "--late-since", late],
-            ["events", "run", "--client", "codex", "--late-since", late, "--limit", "300"]])
+            # No limit on the merge: it starts from the oldest day, so a limit would keep today waiting.
+            ["events", "run", "--client", "codex", "--late-since", late]])
         self.assertIn("公众号全文处理：有新增。写入 20 条，调用模型 3 次，等了 90 秒", out)
         self.assertIn("官网初筛：确认无新增。没有要处理的新内容，未调用模型", out)
         self.assertIn("集中处理：有新增。写入 25 条，调用模型 5 次", out)

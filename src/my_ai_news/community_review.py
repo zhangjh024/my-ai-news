@@ -597,7 +597,7 @@ def execute(directory, *, since=None, channels=None, status=False, offline=False
         def plan():
             return _plan(db, snapshot(), version, include_flagged, _tries(directory), audit, keep=True)
 
-        output, unfinished = [], []
+        output, unfinished, down = [], [], []
 
         def step(run):
             # Rows that failed a check wait for the next run. The other stages still go ahead.
@@ -606,6 +606,14 @@ def execute(directory, *, since=None, channels=None, status=False, offline=False
             except brief_clients.InvalidItems as exc:
                 output.append(str(exc))
                 unfinished.append(exc)
+            except ValueError as exc:
+                # The client gave out: no quota, no login, no answer. What needs no model still goes ahead,
+                # so a text someone read in a browser is stored whether or not the reader is there.
+                if "未完成条目下次继续" not in str(exc):
+                    raise
+                output.append(str(exc))
+                unfinished.append(exc)
+                down.append(exc)
 
         if not collect_only:
             if ruled := _prescreen(db, version, plan()):
@@ -630,7 +638,7 @@ def execute(directory, *, since=None, channels=None, status=False, offline=False
             with tasks.open("x", encoding="utf-8") as file:
                 json.dump(records, file, ensure_ascii=False, indent=2)
             output.append(f"已导出 {len(records)} 条待补材料清单")
-        if not collect_only and stage != "screen":
+        if not collect_only and stage != "screen" and not down:
             failed = _failed(db)
             todo = [m for m, s in plan() if (s.stage == "待复核" and not s.reread) or s.stage == WAITING[1]
                     and not judge._rule(m.initial)]
