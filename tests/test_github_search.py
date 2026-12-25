@@ -259,6 +259,35 @@ class TestSearchCapture(TestCase):
             page_day = capture(db, client, 1, api=False)
             self.assertEqual(batches(snapshot(db, page_day)), {})
 
+    def test_accounts_that_make_and_push_within_minutes_are_one_person(self):
+        def row(ident, repo, made, pushed, stars=200, forks=9):
+            return dict(repo_id=ident, repo=repo, stars=stars, forks=forks, position=ident,
+                        created=f"2026-01-02T{made}+00:00", pushed=f"2026-01-03T{pushed}+00:00")
+
+        farm = [row(1, "ann/skills", "20:07:10", "22:56:00", 492), row(2, "Bob/orca", "20:07:26", "22:58:30", 512),
+                row(3, "cy/t3code", "20:08:20", "23:00:40", 119)]  # Nothing alike in their stars.
+        more = [row(4, "bob/other", "03:00:00", "09:00:00", 175),  # Made alone, by one of the same accounts.
+                row(5, "cy/dsh", "22:17:21", "22:57:00", 130), row(6, "dee/dsh", "22:17:33", "22:57:20", 131),
+                row(7, "eve/dsh", "22:17:43", "22:57:40", 900)]  # A second group, tied to the first by one account.
+        real = [row(20, "real/one", "20:07:30", "11:00:00", 210, 40),  # Made in the same minute, pushed at another time.
+                row(21, "real/two", "12:00:00", "22:57:00", 340, 12),
+                row(30, "org/a", "09:00:00", "10:00:00", 505, 60), row(31, "org/b", "09:00:10", "10:00:10", 620, 71),
+                row(32, "org/c", "09:00:20", "10:00:20", 760, 88), row(33, "org2/d", "09:00:30", "10:00:30", 880, 95)]  # Two accounts.
+        found = batches([*real, *farm, *more])
+        self.assertEqual(sorted(found), [1, 2, 3, 4, 5, 6, 7])
+        batch, = set(found.values())
+        self.assertEqual((batch.accounts, batch.size, batch.stars), (5, 7, (119, 900)))
+        self.assertEqual(batch.why, "5 个账号在几分钟内接连建库和推送，名下共 7 个")
+        self.assertEqual(batches([*real, *farm[:2], *more[:1]]), {})  # Two accounts prove nothing.
+        slow = [dict(r, created=r["created"].replace("20:08:20", "20:09:30")) for r in farm]
+        self.assertEqual(batches(slow), {})
+        # A snapshot from before pushes were kept.
+        self.assertEqual(batches([dict(r, pushed="") for r in farm]), {})
+        self.assertEqual(batches([{k: v for k, v in r.items() if k != "pushed"} for r in farm]), {})
+        # Those that are alike in number as well keep that description.
+        alike = [row(n, f"bot{n}/tool", f"08:00:0{n}", f"09:00:0{n}", 111, 0) for n in range(1, 7)]
+        self.assertEqual({b.why for b in batches(alike).values()}, {"同批 6 个"})
+
 
 def repo(rid, name, stars, created, forks=None, **extra):
     """One API item. `created` is a day; the hour is fixed."""

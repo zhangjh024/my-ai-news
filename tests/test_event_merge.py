@@ -231,6 +231,42 @@ class Joins(TestCase):
         event_merge._fold(self.sdb, 3, 4, SEEN)
         self.assertEqual({k: v for k, v in self.stands().items() if k > 2}, {4: (None, ""), 5: (4, "评测")})
 
+    def test_an_event_that_took_in_only_part_of_a_group_is_not_given_the_words_for_all_of_it(self):
+        self.events(None, None, None)
+        self.sdb.execute("UPDATE events SET title='原来的标题', summary='原来的概括' WHERE id=1")
+        for number in 1, 2, 3:
+            event_merge._join(self.sdb, card(f"c{number}", f"报道 {number}"), number, "alone", SEEN)
+        self.sdb.execute("INSERT INTO event_tasks (id,at,kind,model,prompt,cards,seconds) VALUES (9,?,'cards','','',2,0)", (SEEN,))
+        self.sdb.executemany("INSERT INTO event_task_members VALUES (9,?)", [(1,), (2,)])  # 1 and 2 were kept apart.
+
+        def settle(*numbers):
+            rows = event_merge._stored(self.sdb)[0]
+            units = [Unit(f"e{n}", [card(f"c{n}", f"报道 {n}")], rows[n]) for n in numbers]
+            group = dict(key="g1", adds={u.ref: "" for u in units}, title="合在一起的标题", summary="合在一起的概括",
+                         parent="", relation="")
+            counts = event_merge.settle(self.sdb, units, [group], "tester", SEEN, "", 1.0)
+            return counts["merged"], {r["id"]: r["title"] for r in self.sdb.execute(
+                "SELECT id, title FROM events WHERE merged_into IS NULL")}
+
+        self.assertEqual(settle(1, 2, 3), (1, {1: "原来的标题", 2: ""}))  # 3 went into 1, 2 did not.
+        self.events(None)
+        event_merge._join(self.sdb, card("c4", "报道 4"), 4, "alone", SEEN)
+        self.assertEqual(settle(1, 4), (1, {1: "合在一起的标题", 2: ""}))  # All of this group is in 1 now.
+
+    def test_the_fuller_event_is_named_first_so_that_its_words_are_kept(self):
+        self.events(None, None, None)
+        found = {ident: card(ident, f"报道 {ident}") for ident in "abcd"}
+        for ident, number in ("a", 1), ("b", 2), ("c", 2), ("d", 3):
+            event_merge._join(self.sdb, found[ident], number, "alone", SEEN)
+        self.sdb.executemany("INSERT INTO event_doubts VALUES (?,?,1)", [(1, 2), (1, 3)])
+        told = event_merge.stories(self.sdb, found)
+        lines = event_merge.doubts(self.sdb, told, {"1"})
+        self.assertEqual([line.split("./news ")[1] for line in lines], ["events merge 2 1", "events merge 1 3"])
+        self.assertEqual(event_merge.doubts(self.sdb, told, {"9"}), [])  # Neither is in the days asked about.
+        event_merge._fold(self.sdb, 3, 2, SEEN)  # What is said of 3 is now said of 2, once.
+        told = event_merge.stories(self.sdb, found)
+        self.assertEqual([line.split("./news ")[1] for line in event_merge.doubts(self.sdb, told, {"2"})], ["events merge 2 1"])
+
 
 class Runs(TestCase):
     def setUp(self):
@@ -404,14 +440,17 @@ class Runs(TestCase):
         first, second = sorted(int(e["id"]) for e in self.events().values())
         self.same = ["Model X"]
         self.add("v2ex", "Acme 发布 Model X 了，上下文 100 万")
-        self.cli("events", "run", "--client", "claude")
+        self.assertNotIn("以前分开过", self.cli("events", "status"))
+        self.assertIn("以前分开过的 1 对没有合并", self.cli("events", "run", "--client", "claude"))
         told = self.events()
         self.assertEqual(sorted(len(e["members"]) for e in told.values()), [1, 2])  # The new one joined only the older.
+        self.assertTrue(self.cli("events", "status").endswith(f"./news events merge {first} {second}\n"))
         self.assertEqual(max(told.values(), key=lambda e: len(e["members"]))["id"], str(first))
 
         self.assertIn(f"并入事件 {first}", self.cli("events", "merge", str(first), str(second)))
         merged, = self.events().values()
         self.assertEqual((merged["id"], len(merged["members"])), (str(first), 3))
+        self.assertNotIn("以前分开过", self.cli("events", "status"))
         # Only what the person moved is marked as theirs.
         self.assertEqual(sorted(m["basis"] for m in merged["members"]), ["alone", "human", "model"])
         self.assertIn("同一个事件", self.cli("events", "merge", str(first), str(second), code=1))
@@ -420,13 +459,36 @@ class Runs(TestCase):
         self.assertEqual(sorted(len(e["members"]) for e in self.events().values()), [1, 2])
         # A later reading that wants them together again is not followed.
         self.add("hn", "又一篇：Acme 发布 Model X，上下文 100 万")
-        self.cli("events", "run", "--client", "claude")
+        self.assertNotIn("以前分开过", self.cli("events", "run", "--client", "claude"))
+        self.assertNotIn("以前分开过", self.cli("events", "status"))  # Nor is the person asked again.
         told = self.events()
         self.assertEqual(sorted(len(e["members"]) for e in told.values()), [1, 3])
         self.assertEqual(next(e for e in told.values() if len(e["members"]) == 1)["members"][0]["id"], item)
         for args, message in ((("merge", "1"), "至少要给两个"), (("merge", "1", "999"), "没有编号为 999"),
                               (("split", "nothing"), "还没有归入"), (("split", item), "只有这一条")):
             self.assertIn(message, self.cli("events", *args, code=1))
+
+    def test_words_written_for_events_that_stay_apart_go_to_neither(self):
+        self.same = ["Model X 实测"]
+        self.add("hf-blog", "Acme 发布 Model X，上下文 100 万")
+        self.add("hn", "Acme 的 Model X 实测，上下文 100 万")
+        self.add("wechat/测试号", "又一篇 Model X 实测，上下文 100 万")
+        self.cli("events", "run", "--client", "claude")
+
+        def told():
+            return {e["id"]: (title, e["summary"]) for title, e in self.events().items()}
+
+        apart = told()
+        self.assertEqual(sorted(title for title, _ in apart.values()), ["Acme 发布 Model X，上下文 100 万", "事件：Model X 实测"])
+        # Later readings take the two for one event, first beside something new and then together with it.
+        self.same = ["Model X"]
+        for title, sizes in ("Acme 发布 Model Y，上下文 100 万", [1, 1, 2]), ("Acme 发布 Model X 了，上下文 100 万", [1, 1, 3]):
+            self.add("v2ex", title)
+            text = self.cli("events", "run", "--client", "claude")
+            self.assertEqual("以前分开过的 1 对" in text, "Model Y" in title)  # The pair is news only once.
+            self.assertLessEqual({words[0] for words in apart.values()}, set(self.reads[-1]))
+            self.assertEqual(sorted(len(e["members"]) for e in self.events().values()), sizes)
+            self.assertLessEqual(apart.items(), told().items())
 
     def test_an_answer_that_fails_twice_leaves_its_items_for_the_next_run(self):
         self.same = ["Model X"]

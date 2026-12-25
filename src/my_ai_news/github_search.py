@@ -35,6 +35,9 @@ SPLITS = ((101, 150), (151, 200), (201, 300), (301, 500), (501, None))
 PER_MINUTE = 9  # Unauthenticated search allows 10 requests a minute. Keep one spare.
 RISING = 20
 BATCH = 5  # Smallest group reported as a likely star-farming batch.
+# One person at several accounts: seconds from one creation to the next and from one push to the next, and
+# how few accounts are enough. Four snapshots of December 2026, 3772 rows, held no innocent group of three.
+MADE, PUSHED, HANDS = 60, 300, 3
 _clock, _sleep = time.monotonic, time.sleep
 _CREATED = re.compile(r"created:(>?)(\d{4}-\d\d-\d\d)")
 COLUMNS = ("day", "position", "page", "observed", "total", "pages", "repo_id", "repo", "stars", "description",
@@ -465,10 +468,83 @@ class Batch:
     size: int
     stars: tuple[int, int]
     forks: tuple[int, int]
+    accounts: int = 0  # How many accounts one person was caught using. 0 when only the numbers are alike.
+
+    @property
+    def why(self) -> str:
+        return describe(self.stored())
+
+    def stored(self) -> dict:
+        """What is kept with an entry."""
+        kept = dict(size=self.size, stars=self.stars, forks=self.forks)
+        return dict(kept, accounts=self.accounts) if self.accounts else kept
+
+
+def describe(batch) -> str:
+    """What gave a batch away, from what is kept with an entry."""
+    if batch.get("accounts"):
+        return f"{batch['accounts']} 个账号在几分钟内接连建库和推送，名下共 {batch['size']} 个"
+    return f"同批 {batch['size']} 个"
+
+
+def _close(rows, field, gap):
+    """The rows in the order of that time, cut wherever the next one comes more than gap seconds later."""
+    runs, last = [], None
+    for row in sorted(rows, key=lambda row: row[field]):
+        at = datetime.fromisoformat(row[field])
+        if last and (at - last).total_seconds() <= gap:
+            runs[-1].append(row)
+        else:
+            runs.append([row])
+        last = at
+    return runs
+
+
+def _span(rows, field):
+    values = [row[field] or 0 for row in rows]
+    return min(values), max(values)
+
+
+def one_hand(rows) -> dict[int, Batch]:
+    """Everything here by accounts that one person runs, by repository ID.
+
+    The accounts make their repositories one after another within minutes, and later push to all of them within
+    minutes. In December 2026 eleven accounts collected stars with stock tools made that way and four days later
+    renamed all eleven after well-known AI tools. Their star counts were far apart, so the numbers gave nothing away.
+    """
+    owner = lambda row: row["repo"].split("/")[0].casefold()  # noqa: E731
+    dated = [row for row in rows if "pushed" in row.keys() and row["created"] and row["pushed"]]
+    hands = []
+    for made in _close(dated, "created", MADE):
+        for group in _close(made, "pushed", PUSHED):
+            owners = {owner(row) for row in group}
+            if len(owners) < HANDS:
+                continue
+            # Groups that share an account are the same person's.
+            for other in [known for known in hands if known & owners]:
+                hands.remove(other)
+                owners |= other
+            hands.append(owners)
+    found = {}
+    for owners in hands:
+        members = [row for row in rows if owner(row) in owners]
+        batch = Batch(min(row["created"] for row in members)[:10], len(members), _span(members, "stars"),
+                      _span(members, "forks"), len(owners))
+        found.update((row["repo_id"], batch) for row in members)
+    return found
+
+
+def given_away(db: sqlite3.Connection, day: date) -> dict[int, Batch]:
+    """`one_hand` over the snapshots of the last days. What gave a batch away may have left today's results."""
+    found = {}
+    for when, in db.execute("SELECT DISTINCT day FROM github_search WHERE day BETWEEN ? AND ? ORDER BY day",
+                            ((day - timedelta(days=DAYS - 1)).isoformat(), day.isoformat())).fetchall():
+        found.update(one_hand(snapshot(db, date.fromisoformat(when))))
+    return found
 
 
 def batches(rows) -> dict[int, Batch]:
-    """Repositories that look like one star-farming batch, by repository ID.
+    """Repositories that look like star farming, by repository ID: alike in number, or made by one hand.
 
     Organic repositories spread out. A batch is created on one UTC day and its
     star and fork counts are both nearly identical. Requiring the forks to agree
@@ -500,7 +576,7 @@ def batches(rows) -> dict[int, Batch]:
                 batch = Batch(created, len(best), (best[0]["stars"], best[-1]["stars"]),
                               (min(row["forks"] for row in best), max(row["forks"] for row in best)))
                 found.update((row["repo_id"], batch) for row in best)
-    return found
+    return {**one_hand(rows), **found}
 
 
 def baseline(db: sqlite3.Connection, day: date) -> str:
@@ -571,7 +647,7 @@ def render_search(db: sqlite3.Connection, day: date, *, everything: bool = False
             growth = "" if row["growth"] is None else f"{row['growth']:+d}"
             repo = row["repo"]
             batch = suspect.get(row["repo_id"])
-            remark = f"疑似成批刷量，同批 {batch.size} 个" if batch else ""
+            remark = f"疑似成批刷量，{batch.why}" if batch else ""
             lines.append(f"| [`{repo}`]({SITE}/{repo}) | {row['stars']} | {growth} | "
                          f"{row['created'][:10]} | {remark} |")
 
@@ -587,7 +663,8 @@ def render_search(db: sqlite3.Connection, day: date, *, everything: bool = False
         table(f"涨得快（较前一日新增最多的 {len(rising)} 个）", rising)
         if groups:
             lines.extend(["", "## 疑似成批刷量", "",
-                          f"同一天建、star 数和 fork 数都几乎一样、至少 {BATCH} 个的仓库算一批。",
+                          f"同一天建、star 数和 fork 数都几乎一样、至少 {BATCH} 个的仓库算一批。"
+                          f"至少 {HANDS} 个账号在几分钟内接连建库、又接连推送的，这些账号名下的全部算一批。",
                           "", "| 创建日 | 个数 | star | fork | 例子 |", "|---|---:|---|---|---|"])
             for batch in groups:
                 names = [row["repo"] for row in rows if suspect.get(row["repo_id"]) is batch][:3]

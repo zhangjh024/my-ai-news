@@ -743,11 +743,11 @@ function renderList(start) {
 }
 
 let currentUrl = "";
-// What the screening of a title and lead concluded, with the exact text it relied on.
+// What the screening concluded from the title and lead, or from the page, with the exact text it relied on.
 function screeningBox(s) {
   const box = el("section","analysis screening");
   const head = el("div","box-title");
-  head.append(icon("spark"),"初筛判断",el("small","muted",s.lead ? "只依据标题和导语" : "只依据标题"));
+  head.append(icon("spark"),"初筛判断",el("small","muted",s.basis==="原文" ? "读过原文" : s.lead ? "只依据标题和导语" : "只依据标题"));
   box.append(head,el("p","summary",s.reason),el("blockquote","",s.quote));
   if (s.check_points.length) {
     const list = el("ul");
@@ -860,7 +860,7 @@ function renderReading(item) {
     }
     if (brief) {
       article.append(screening.summary ? el("p","brief-copy",screening.summary) :
-        el("p","muted",screening.decision==="待核对" ? "现有信息不足，还不能判断值不值得关注，所以没有写介绍。" :
+        el("p","muted",screening.decision==="待核对" ? (screening.basis==="原文" ? "读过原文" : "现有信息不足")+"，还不能判断值不值得关注，所以没有写介绍。" :
           "这条没有入选，所以没有写介绍。"));
       if (screening.significance) article.append(el("h2","","对谁有用"),el("p","brief-copy",screening.significance));
     }

@@ -7,6 +7,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from my_ai_news.__main__ import main
+from my_ai_news import gather
 from my_ai_news.gather import Batch, Signal, _record
 from my_ai_news.http import CollectionError, Restricted
 from my_ai_news.state import database, read_database
@@ -147,6 +148,42 @@ class GatherTest(TestCase):
             self.assertTrue(all(not r["published"] for r in rows.values()))
             self.assertEqual(json.loads(db.execute(
                 "SELECT item FROM channel_entries WHERE uid='id:21'").fetchone()[0])["summary"], "")
+
+    def test_a_repository_recognized_later_is_marked_where_it_already_is(self):
+        """What passes for genuine on its first day would otherwise keep that verdict: it is passed on only once."""
+        from datetime import datetime, timedelta, timezone
+        from my_ai_news import github_search, judge
+        from test_github_search import api
+
+        now = datetime.now(timezone.utc)
+        made = {n: f"{(now - timedelta(days=1)).date()}T08:00:{10 * n}Z" for n in (1, 2, 3)}
+
+        def hits(day, pushed, *more):
+            page = json.loads(api((1, "ann/skills", 492), (2, "bob/orca", 412), (3, "cy/t3code", 319), (4, "real/tool", 300),
+                                  *more, day=day.date(), created=made))
+            for item in page["items"]:
+                item["pushed_at"] = pushed.get(item["id"], f"{(day - timedelta(days=1)).date()}T09:00:00Z")
+            return json.dumps(page).encode()
+
+        apart = {n: f"{(now - timedelta(days=1)).date()}T{10 + n}:00:00Z" for n in (1, 2, 3)}
+        together = {n: f"{now.date()}T00:00:{10 * n}Z" for n in (1, 2, 3)}
+        marks = lambda: {r[0]: r[1] for r in db.execute(  # noqa: E731
+            "SELECT uid, json_extract(item,'$.metrics.batch.accounts') FROM channel_entries WHERE feed='github-search'")}
+        with database(self.directory) as db, patch.object(github_search, "datetime", wraps=datetime) as clock:
+            db.executescript(gather._SCHEMA)
+            clock.now.return_value = now
+            self.client.get.side_effect = [hits(now, apart), hits(now + timedelta(days=1), together, (5, "new/one", 150))]
+            gather.collect_feed(db, "github-search", lambda: gather._github(db, self.client, search_pages=1))
+            self.assertEqual(marks(), {"id:1": None, "id:2": None, "id:3": None, "id:4": None})
+            clock.now.return_value = now + timedelta(days=1)
+            gather.collect_feed(db, "github-search", lambda: gather._github(db, self.client, search_pages=1))
+            self.assertEqual(marks(), {"id:1": 3, "id:2": 3, "id:3": 3, "id:4": None, "id:5": None})
+            note, = db.execute("SELECT note FROM channel_runs ORDER BY id DESC LIMIT 1").fetchone()
+            self.assertIn("另给已入库的 3 个补上刷量标记", note)
+            found = {m.uid: m for m in judge.materials(db, [], "2020-01-01", "2099-01-01", {"github"})}
+        self.assertEqual(judge._rule(found["id:1"]), ("?", "疑似成批刷量，3 个账号在几分钟内接连建库和推送，名下共 3 个，"
+                                                           "只按数字规律标出，没有逐个核实"))
+        self.assertIsNone(judge._rule(found["id:4"]))
 
     def test_paper_uses_publication_and_listing_days_rechecks_votes_without_duplicate(self):
         self.client.get.side_effect = [page(paper()), page(paper(votes=20)), Restricted("停止", host="example.org")]
