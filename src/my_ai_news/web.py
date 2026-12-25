@@ -13,16 +13,18 @@ from urllib.parse import parse_qsl, urlsplit
 
 from . import catalog, judge, news_text, official_review, paper_prompts, paper_review, reader_zh, wechat_review
 from . import community_body, community_review, event_merge, news_chrome, news_review, x_accounts, x_timeline
-from . import web_v2
+from . import web_overview
 from .events import observations, utc_time
 from .http import CollectionError
 from .state import read_database
 
 STATIC = Path(__file__).with_name("reader")
-ASSETS = {"/": ("index.html", "text/html"), "/reader.js": ("reader.js", "text/javascript"),
-          "/papers.js": ("papers.js", "text/javascript"), "/papers.css": ("papers.css", "text/css"),
-          "/events.js": ("events.js", "text/javascript"), "/events.css": ("events.css", "text/css"),
-          "/reader.css": ("reader.css", "text/css"), "/mark.svg": ("mark.svg", "image/svg+xml")}
+# The reader and the daily overview are separate documents. Only these files are served.
+ASSETS = {"/": ("index.html", "text/html"), "/overview": ("overview.html", "text/html"),
+          "/overview/": ("overview.html", "text/html"), "/style.css": ("style.css", "text/css"),
+          "/icons.svg": ("icons.svg", "image/svg+xml"), "/mark.svg": ("mark.svg", "image/svg+xml"),
+          **{"/" + name: (name, "text/javascript") for name in (
+              "common.js", "query.js", "controls.js", "reader.js", "detail.js", "overview.js")}}
 GROUPS = {"official": "官网", "wechat": "微信公众号", "news": "新闻媒体", "x": "X",
           "code": "GitHub 与 Hugging Face", "community": "社区", "papers": "论文"}
 TIERS = {"selected": "推荐", **{name: name for name in official_review.DECISIONS}}
@@ -758,10 +760,7 @@ class Handler(BaseHTTPRequestHandler):
         if url.path in ASSETS:
             name, mime = ASSETS[url.path]
             return self.send(200, mime, (STATIC / name).read_bytes())
-        if url.path in web_v2.ASSETS:
-            name, mime = web_v2.ASSETS[url.path]
-            return self.send(200, mime, (web_v2.STATIC / name).read_bytes())
-        if url.path not in ("/api/feed", "/api/item", "/api/v2/overview"):
+        if url.path not in ("/api/feed", "/api/item", "/api/overview"):
             return self.send(404, "text/plain", b"Not found")
         if self.headers.get("Sec-Fetch-Site") in ("cross-site", "same-site"):
             return self.send(403, "text/plain", b"Forbidden")
@@ -770,8 +769,8 @@ class Handler(BaseHTTPRequestHandler):
             library = self.server.library(params.get("refresh") == "1")
             if url.path == "/api/feed":
                 result = library.feed(params)
-            elif url.path == "/api/v2/overview":
-                result = web_v2.overview(library, self.server.directory)
+            elif url.path == "/api/overview":
+                result = web_overview.overview(library, self.server.directory)
             else:
                 key = params.get("id", "")
                 item = library.entries.get(key)

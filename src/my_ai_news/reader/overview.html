@@ -6,13 +6,13 @@
     <meta name="color-scheme" content="light dark" />
     <title>今日概览 · My AI News</title>
     <link rel="icon" href="/mark.svg" />
-    <link rel="stylesheet" href="/v2/style.css" />
-    <script type="module" src="/v2/overview.js"></script>
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/overview.js"></script>
   </head>
   <body class="summaryPage">
     <div id="app">
       <header class="topbar">
-        <a class="identity" href="/v2">
+        <a class="identity" href="/">
           <span class="logomark"><i data-icon="layers"></i></span>
           <span>My AI News</span>
         </a>
@@ -22,7 +22,7 @@
           <i data-icon="refresh-cw"></i>
         </button>
         <button class="round" id="theme" aria-label="切换深色模式"><i data-icon="moon"></i></button>
-        <a id="backReading" class="button prime" href="/v2">
+        <a id="backReading" class="button prime" href="/">
           <i data-icon="arrow-left"></i>
           <span>返回阅读</span>
         </a>
@@ -49,7 +49,7 @@
                 今日入选
                 <span id="priorityCount"></span>
               </h2>
-              <a class="more" id="allSelected" href="/v2?tab=screened&amp;days=1">
+              <a class="more" id="allSelected" href="/?tab=screened&amp;days=1">
                 查看全部
                 <i data-icon="arrow-right"></i>
               </a>

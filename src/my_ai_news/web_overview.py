@@ -1,28 +1,11 @@
-"""Read-only daily overview for the second reader. No collectors or model clients."""
+"""Read-only daily overview for the reader. No collectors or model clients."""
 
 from datetime import date, timedelta
-from pathlib import Path
 import re
 
 from . import catalog, shortlist
 from .events import utc_time
 from .state import read_database
-
-STATIC = Path(__file__).with_name("reader_v2")
-ASSETS = {
-    "/v2": ("index.html", "text/html"),
-    "/v2/": ("index.html", "text/html"),
-    "/v2/overview": ("overview.html", "text/html"),
-    "/v2/overview/": ("overview.html", "text/html"),
-    "/v2/icons.svg": ("icons.svg", "image/svg+xml"),
-    "/v2/style.css": ("style.css", "text/css"),
-    "/v2/common.js": ("common.js", "text/javascript"),
-    "/v2/query.js": ("query.js", "text/javascript"),
-    "/v2/controls.js": ("controls.js", "text/javascript"),
-    "/v2/reader.js": ("reader.js", "text/javascript"),
-    "/v2/detail.js": ("detail.js", "text/javascript"),
-    "/v2/overview.js": ("overview.js", "text/javascript"),
-}
 
 
 def _reason(note):
@@ -96,4 +79,3 @@ def overview(library, directory):
                 issues=_issues(directory, library.tree, today) if page["has_db"] else [],
                 warnings=[label for label, error in (("本机翻译缓存读取失败", library.cache_error),
                                                      ("中文提炼缓存读取失败", library.brief_error)) if error])
-

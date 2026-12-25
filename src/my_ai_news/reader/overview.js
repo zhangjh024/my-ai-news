@@ -30,7 +30,7 @@ if (location.hash === "#from-reader") {
     from = sessionStorage.getItem("my-ai-news:v2:from") === "reader";
     sessionStorage.removeItem("my-ai-news:v2:from");
   } catch {}
-  history.replaceState({ from }, "", "/v2/overview");
+  history.replaceState({ from }, "", "/overview");
 }
 if (history.state?.from && history.length > 1) {
   $("backReading").onclick = ev => {
@@ -322,7 +322,7 @@ async function update(refresh = false) {
   const state = $("dailyState"),
     details = document.querySelector(".overviewDetails");
   try {
-    const data = await request("/api/v2/overview", refresh ? { refresh: 1 } : {});
+    const data = await request("/api/overview", refresh ? { refresh: 1 } : {});
     const date = new Date(data.history.at(-1).day + "T12:00:00");
     $("dateline").textContent = date.toLocaleDateString("zh-CN", {
       month: "long",

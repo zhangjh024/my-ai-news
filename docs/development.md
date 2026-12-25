@@ -57,7 +57,7 @@ grep -m1 '"""' src/my_ai_news/*.py
 | 初筛和判断 | `judge.py`（筛选库、导出导入和校验）、`judge_run.py`（通用筛选）、`official_review.py`、`official_body.py`（待核对的官网文章读原文）、`github_review.py`、`paper_review.py`、`paper_prompts.py`、`paper_numbers.py`、`wechat_review.py`、`community_review.py`、`community_body.py`、`brief_clients.py`（调用 Claude Code、Codex 和本机程序）、`briefs.py` |
 | 合成事件 | `events.py`（按硬依据分组）、`priority.py`（规则分档，社区的促销招聘预筛也在这里）、`shortlist.py`、`event_merge.py`（模型合并） |
 | 日常运行 | `daily.py`、`daily_collect.py`、`daily_process.py`、`daily_report.py` |
-| 阅读页 | `web.py`、`web_v2.py`、`reader_zh.py`（本机翻译），页面文件在 `reader/` 和 `reader_v2/` |
+| 阅读页 | `web.py`（阅读服务和列表）、`web_overview.py`（今日概览）、`reader_zh.py`（本机翻译），页面文件在 `reader/` |
 | 环境检查 | `doctor.py` |
 
 - 给已有的一类信源加一个新成员时，它的名字会登记在采集、补正文、事件、阅读页、日常配置和文档里。先搜一个相邻成员的名字把这些地方找全，比如 `grep -rn "forum/grok" src tests config docs`。
