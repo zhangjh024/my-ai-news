@@ -195,6 +195,7 @@ function screening(item, summary) {
   return block(
     ["初筛依据", badge(s.decision)],
     s.sections?.length > 0 && note(s.sections.join(" · ")),
+    s.basis === "原文" && note("读过原文后判断"),
     s.summary !== summary && text(s.summary),
     text(s.significance),
     text(s.reason),

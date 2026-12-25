@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from my_ai_news import brief_clients, catalog, judge, official_review as review, state, web
+from my_ai_news import brief_clients, catalog, http, judge, official_body, official_review as review, state, web
 from my_ai_news.__main__ import main
 from my_ai_news.brief_clients import InvalidOutput
 from my_ai_news.catalog import Source
@@ -21,6 +21,7 @@ BLOG = Source("lab-blog", "Lab", "Blog", "https://lab.org/blog", feed="https://l
 EVENTS = Source("lab-events", "Lab", "Events", "https://lab.org/events", feed="https://lab.org/events.xml", rule="feed")
 PAPERS = Source("lab-papers", "Lab", "Papers", "https://lab.org/papers", feed="https://lab.org/papers.xml",
                 rule="feed", review_only=True)
+MIRROR = Source("other-lab", "Lab", "Mirror", "https://mirror.org/news", feed="https://mirror.org/news.xml", rule="feed")
 LEAD = "We’re introducing GPT‑Ada, a model for   physics. " + "More detail. " * 40 + "It helps researchers."
 
 
@@ -38,9 +39,18 @@ def answer(item, decision="普通收录", **changes):
                      check_points=["怎么使用？"] if more else []), **changes)
 
 
+def page(title, text="Ada now solves problems it could not solve before. " * 20):
+    return f"<html><head><title>{title} | Lab</title></head><body><nav>Products</nav><article><h1>{title}</h1>" \
+           f"<p>{text}</p></article></body></html>".encode()
+
+
 class OfficialReview(TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.pages, self.asked = {}, []
+        web_client = Mock()
+        web_client.get.side_effect = self.fetch
+        self.enterContext(patch.object(official_body.http, "Client", return_value=web_client))
         self.enterContext(patch.object(catalog, "load", return_value=[NEWS, BLOG, EVENTS, PAPERS]))
         self.enterContext(patch.object(brief_clients.subprocess, "run", side_effect=AssertionError))
         self.codex = self.enterContext(patch.object(brief_clients, "codex", side_effect=self.reply))
@@ -53,6 +63,28 @@ class OfficialReview(TestCase):
         self.seen.append(items)
         self.assertEqual(list(output_schema["properties"]["items"]["items"]["properties"]), list(review.ROW["properties"]))
         return {"items": self.arrange([self.answers.get(i["title"], answer)(i) for i in items])}
+
+    def fetch(self, url, follow=True):
+        self.asked.append(url)
+        found = self.pages.get(url, http.NotFound("HTTP 404"))
+        if isinstance(found, Exception):
+            raise found
+        return found
+
+    def undecided(self, *titles):
+        """Articles whose title says too little, the newest first. With the page before it the reader can tell."""
+        self.collect(NEWS, *((t, f"https://lab.org/{t.lower()}", (NOW - timedelta(days=n)).date().isoformat(), "", "")
+                             for n, t in enumerate(titles)))
+        for title in titles:
+            self.answers[title] = lambda i: answer(i, "重点关注", quote="Ada now solves problems") if i["lead"] \
+                else answer(i, "待核对", reason="看不出是什么。")
+
+    def later(self, hours):
+        """As if the last tries had been made that much earlier."""
+        with state.database(self.root, supplement=True) as raw, raw:
+            for row in raw.execute("SELECT id, at FROM official_bodies").fetchall():
+                at = datetime.fromisoformat(row["at"]) - timedelta(hours=hours)
+                raw.execute("UPDATE official_bodies SET at=? WHERE id=?", (at.isoformat(timespec="seconds"), row["id"]))
 
     def collect(self, source, *rows, when=NOW):
         client = Mock()
@@ -291,6 +323,114 @@ class OfficialReview(TestCase):
         library = web.Library(self.root)
         screening, = (e.detail["screening"] for e in library.entries.values() if e.detail.get("screening"))
         self.assertEqual(screening["reason"], "看不出 Ada 是什么。")
+
+    def test_an_undecided_article_is_judged_once_more_with_its_page(self):
+        self.undecided("Ada")
+        self.collect(BLOG, ("Tips", "https://lab.org/tips", TODAY, "", ""))
+        self.pages["https://lab.org/ada"] = page("Ada")
+        text = self.cli("official-review")
+        self.assertEqual([sorted(i["title"] for i in items) for items in self.seen], [["Ada", "Tips"], ["Ada"]])
+        again, = self.seen[1]
+        self.assertTrue(again["lead"].startswith("Ada now solves problems"))
+        self.assertEqual(self.asked, ["https://lab.org/ada"])  # Only the undecided one.
+        self.assertIn("补读原文：待核对 1 篇，读到 1 篇", text)
+        self.assertIn("重点关注 1，普通收录 1，待核对 0，略过 0", text)
+        self.assertEqual([(r["decision"], r["basis"]) for r in self.stored() if r["link"].endswith("/ada")],
+                         [("待核对", "标题和导语"), ("重点关注", "原文")])
+        self.assertEqual({r["prompt_version"] for r in self.stored()}, {"screening-v3"})
+        # The reader follows the later verdict, and still shows the lead as it was collected.
+        entry, = (e.detail for e in web.Library(self.root).entries.values() if e.detail["title"] == "Ada")
+        self.assertEqual((entry["screening"]["decision"], entry["screening"]["basis"], entry["screening"]["lead"], entry["label"]),
+                         ("重点关注", "原文", "", "V"))
+        self.assertIn("读过原文", self.cli("official-review", "--list"))
+        calls = len(self.seen)
+        self.cli("official-review")
+        self.assertEqual((len(self.seen), len(self.asked)), (calls, 1))
+        # Asked for by hand it starts over from the title, and the page it already has is used again.
+        self.cli("official-review", "--recheck", again["id"])
+        self.assertEqual((len(self.seen), len(self.asked)), (calls + 2, 1))
+        self.assertIn("重点关注 1", self.cli("official-review", "--status"))
+
+    def test_one_that_stays_undecided_with_its_page_is_not_asked_about_again(self):
+        self.undecided("Ada")
+        self.pages["https://lab.org/ada"] = page("Ada")
+        self.answers["Ada"] = lambda i: answer(i, "待核对", reason="还是看不出。")
+        self.assertIn("待核对 1，略过 0。待核对里读过原文的 1 篇", self.cli("official-review"))
+        self.cli("official-review")
+        self.assertEqual((len(self.seen), len(self.asked)), (2, 1))
+
+    def test_a_page_that_was_read_is_kept_when_the_second_verdict_fails_its_checks(self):
+        self.undecided("Ada")
+        self.pages["https://lab.org/ada"] = page("Ada")
+        good, self.answers["Ada"] = self.answers["Ada"], lambda i: answer(
+            i, "重点关注", quote="Never written") if i["lead"] else answer(i, "待核对")
+        text = self.cli("official-review", code=1)
+        self.assertIn("读原文后再判", text)
+        self.assertIn("待核对 1", text)
+        self.assertNotIn("没读到", text + self.cli("official-review", "--status") + self.cli("official-review", "--list"))
+        self.answers["Ada"] = good
+        self.assertIn("重点关注 1", self.cli("official-review"))
+        self.assertEqual(len(self.asked), 1)
+
+    def test_a_page_that_cannot_be_read_says_why_and_is_not_asked_for_without_end(self):
+        self.undecided("Gone", "Moved", "Other", "Quiet", "Shy")
+        self.pages.update({"https://lab.org/shy": http.Restricted("HTTP 403 访问受限，已停止", host="lab.org"),
+                           "https://lab.org/quiet": page("Quiet", "Short."), "https://lab.org/other": page("Page not found"),
+                           "https://lab.org/moved": http.Redirect("https://elsewhere.net/moved")})
+        text = self.cli("official-review")
+        self.assertIn("补读原文：待核对 5 篇，读到 0 篇", text)
+        for reason in ("HTTP 404", "清单以外的网站", "页面标题是「Page not found | Lab」", "没有可读的正文", "HTTP 403"):
+            self.assertIn(reason, text)
+        self.assertEqual((len(self.asked), len(self.seen)), (5, 1))
+        self.assertIn("原文没读到的 5 篇", self.cli("official-review", "--status"))
+        self.cli("official-review")
+        self.assertEqual(len(self.asked), 5)  # Nothing is due again so soon.
+        self.later(13)
+        self.pages["https://lab.org/shy"] = page("Shy")
+        self.cli("official-review")  # The missing page is left for good.
+        self.assertEqual(self.asked[5:], [f"https://lab.org/{t}" for t in ("moved", "other", "quiet", "shy")])
+        for _ in range(3):
+            self.later(13)
+            self.cli("official-review")
+        self.assertEqual(len(self.asked), 5 + 4 + 3)  # Three tries each, no more.
+
+    def test_a_refusing_site_is_not_asked_for_its_other_pages(self):
+        self.undecided("One", "Two")
+        self.pages.update({f"https://lab.org/{t}": http.Restricted("HTTP 403 访问受限，已停止", host="lab.org") for t in ("one", "two")})
+        self.cli("official-review")
+        self.assertEqual(len(self.asked), 1)
+        self.later(2)
+        self.cli("official-review")
+        self.assertEqual(len(self.asked), 1)
+
+    def test_a_page_may_have_moved_to_another_official_site_only(self):
+        with patch.object(catalog, "load", return_value=[NEWS, MIRROR]):
+            self.undecided("Ada")
+            self.pages.update({"https://lab.org/ada": http.Redirect("https://mirror.org/ada/?utm_source=lab"),
+                               "https://mirror.org/ada/?utm_source=lab": page("Ada")})
+            self.assertIn("重点关注 1", self.cli("official-review"))
+        self.assertEqual(len(self.asked), 2)
+
+    def test_results_from_before_pages_were_read_are_carried_on(self):
+        self.undecided("Ada")
+        self.cli("official-review")
+        with judge.screened(self.root) as db, db:  # As an older version left it.
+            db.execute("ALTER TABLE official_screenings DROP COLUMN basis")
+        with state.database(self.root, supplement=True) as raw, raw:
+            raw.execute("DROP TABLE official_bodies")
+        self.assertIn("待核对 1", self.cli("official-review", "--status"))
+        self.assertIn("看不出是什么", self.cli("official-review", "--list"))
+        self.pages["https://lab.org/ada"] = page("Ada")
+        self.assertIn("重点关注 1", self.cli("official-review"))
+        self.assertEqual(len(self.seen), 2)  # The first verdict stood. Only the second look was new.
+
+    def test_a_long_page_is_handed_over_as_an_outline_with_the_lead_it_lacks(self):
+        long = "\n".join(f"Paragraph {n} says something new about Ada." + " More." * 40 for n in range(200))
+        text = review._with_page("The lead only the listing has.", long)
+        self.assertTrue(text.startswith("The lead only the listing has.\n\nParagraph 0"))
+        self.assertIn("此处省略约", text)
+        self.assertLess(len(text), 12_000)
+        self.assertEqual(review._with_page("says something", "Ada says something."), "Ada says something.")
 
     def test_output_contract(self):
         item = dict(id="1", title="Meet Ada", lead="Ada is “new”.")

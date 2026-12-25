@@ -1,4 +1,4 @@
-"""Screen official articles by title and lead. One judgment per original, whatever lists it."""
+"""Screen official articles by title and lead, and by their page when that says too little. One verdict per original."""
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass
@@ -7,11 +7,12 @@ import fcntl
 from hashlib import sha256
 import json
 import re
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
-from . import brief_clients, catalog, judge, state
+from . import brief_clients, catalog, judge, official_body, state
 from .brief_clients import InvalidOutput
 from .catalog import Source
+from .community_body import outline
 from .events import _utc_day
 from .http import CollectionError
 from .paper_prompts import TEXT, _array, _object, _require, _shape
@@ -28,6 +29,8 @@ ROW = _object(id=TEXT, quote=TEXT, reason=TEXT, decision=dict(TEXT, enum=DECISIO
 # Well above anything seen in trials. These only stop a runaway answer.
 LIMITS = {"title_zh": 100, "summary": 400, "significance": 200, "reason": 500}
 BATCH, WORKERS = 25, 3
+PAGES = 8  # Articles in one request when their pages go along.
+LISTED, PAGE = "标题和导语", "原文"  # What a verdict rests on.
 LATE = timedelta(days=30)  # A site that lists an article later than this is filing it, not announcing it.
 
 SCHEMA = """
@@ -45,7 +48,8 @@ CREATE TABLE IF NOT EXISTS official_screenings (
     check_points TEXT NOT NULL,
     model TEXT NOT NULL,
     prompt_version TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    basis TEXT NOT NULL DEFAULT '标题和导语'
 );
 CREATE INDEX IF NOT EXISTS official_by_link ON official_screenings(link,material,id);
 CREATE TABLE IF NOT EXISTS official_validation_failures (
@@ -202,8 +206,9 @@ def results(db) -> dict[tuple[str, str], dict]:
     """The latest screening for each version of an article, as shown. The stored reason stays as written."""
     if not db.execute("PRAGMA table_info(official_screenings)").fetchone():
         return {}
-    return {(r["link"], r["material"]): dict(r, need_more=bool(r["need_more"]), reason=_plain_reason(r["reason"]),
-                                             check_points=json.loads(r["check_points"]))
+    return {(r["link"], r["material"]): dict({"basis": LISTED}, **dict(
+                r, need_more=bool(r["need_more"]), reason=_plain_reason(r["reason"]),
+                check_points=json.loads(r["check_points"])))
             for r in db.execute("SELECT * FROM official_screenings ORDER BY id")}
 
 
@@ -241,9 +246,41 @@ def _run(db, rows, client, limit, recheck):
     if not pending:
         return ""
     pending = sorted(pending, key=lambda a: a.day, reverse=True)[:limit]
+    return _judge(db, {a.input["id"]: (a, a.input) for a in pending}, client, LISTED, BATCH, "官网初筛")
+
+
+def _with_page(lead, body):
+    """What stands in for the lead once the page was read. A lead that only the listing has still goes first."""
+    text, _ = outline(body)
+    return text if " ".join(lead.split()) in " ".join(body.split()) else f"{lead}\n\n{text}"
+
+
+def _reread(directory, db, rows, client, limit, said):
+    """Judge the undecided once more with the page itself, as the prompt promises. Each material gets one such look."""
+    known = results(db)
+    waiting = [a for a in sorted(rows.values(), key=lambda a: a.day, reverse=True)
+               if (row := known.get((a.link, a.material))) and row["decision"] == "待核对" and row["basis"] != PAGE][:limit]
+    if not waiting:
+        return
+    hosts = {urlsplit(source.url).hostname for source in catalog.load() if source.rule}
+    pages = official_body.collect(directory, waiting, hosts)
+    ready, lines = {}, []
+    for article in waiting:
+        page = pages.get((article.link, article.material), {})
+        if page.get("body"):
+            ready[article.input["id"]] = article, dict(article.input, lead=_with_page(article.input["lead"], page["body"]))
+        else:
+            lines.append(f"没读到 {article.input['title']}（{page.get('reason') or '同一网站刚拒绝过访问，先不请求'}）")
+    said.append("\n".join([f"补读原文：待核对 {len(waiting)} 篇，读到 {len(ready)} 篇", *lines]))
+    if ready:
+        said.append(_judge(db, ready, client, PAGE, PAGES, "读原文后再判"))
+
+
+def _judge(db, chosen, client, basis, batch, label):
+    """Have the chosen articles judged and store what holds up. Each id maps to its article and what is handed over of it."""
     # Neutral order, so that neighbours are not all from one company or day.
-    items = sorted((a.input for a in pending), key=lambda item: item["id"])
-    parts = -(-len(items) // BATCH)
+    items = sorted((given for _, given in chosen.values()), key=lambda item: item["id"])
+    parts = -(-len(items) // batch)
     tasks = (dict(items=items[n * len(items) // parts:(n + 1) * len(items) // parts]) for n in range(parts))
 
     def check(task, result):
@@ -253,11 +290,11 @@ def _run(db, rows, client, limit, recheck):
         # The key includes the exact material read, so a collection in the meantime cannot be mislabelled.
         with db:
             for item, row in zip(task["items"], result["items"], strict=True):
-                article, checked = rows[item["id"]], validate(item, row)
+                article, checked = chosen[item["id"]][0], validate(item, row)
                 checked["check_points"] = json.dumps(checked["check_points"], ensure_ascii=False)
                 del checked["id"]
                 _insert(db, "official_screenings",
-                        dict(link=article.link, material=article.material, **checked, **_stamp(model)))
+                        dict(link=article.link, material=article.material, basis=basis, **checked, **_stamp(model)))
         return len(task["items"])
 
     def record(task, issues, model, attempt):
@@ -265,10 +302,10 @@ def _run(db, rows, client, limit, recheck):
             for item in task["items"]:
                 if issue := issues.get(item["id"]):
                     _insert(db, "official_validation_failures", dict(
-                        link=rows[item["id"]].link, attempt=attempt, field=getattr(issue, "field", "result"),
+                        link=chosen[item["id"]][0].link, attempt=attempt, field=getattr(issue, "field", "result"),
                         reason=getattr(issue, "reason", str(issue)), **_stamp(model or " ".join(MODELS[client]))))
 
-    return brief_clients.run_batches(tasks, _reader(client), WORKERS, write, check, "官网初筛",
+    return brief_clients.run_batches(tasks, _reader(client), WORKERS, write, check, label,
                                      defer_invalid=True, on_invalid=record)
 
 
@@ -282,21 +319,26 @@ def _failures(db, rows, after=0):
             if r["link"] in names]
 
 
-def _report(db, rows, since):
+def _report(db, rows, since, pages):
     known = results(db)
+    left = [a for a in rows.values() if known.get((a.link, a.material), {}).get("decision") == "待核对"]
+    read = sum(known[a.link, a.material]["basis"] == PAGE for a in left)
+    missed = sum(not pages.get((a.link, a.material), {"body": True})["body"] for a in left)
+    more = [f"{label} {n} 篇" for label, n in (("读过原文的", read), ("原文没读到的", missed)) if n]
     counts = Counter(known[a.link, a.material]["decision"] if (a.link, a.material) in known else "待初筛"
                      for a in rows.values())
     return (f"{since} 起发布或新发现的官网文章共 {len(rows)} 条，"
-            + "，".join(f"{name} {counts[name]}" for name in ("待初筛", *DECISIONS)) + "。")
+            + "，".join(f"{name} {counts[name]}" for name in ("待初筛", *DECISIONS)) + "。"
+            + (f"待核对里{'，'.join(more)}。" if more else ""))
 
 
-def _listing(db, rows, since):
+def _listing(db, rows, since, pages):
     known = results(db)
     groups = defaultdict(list)
     for article in sorted(rows.values(), key=lambda a: a.day, reverse=True):
         if row := known.get((article.link, article.material)):
             groups[row["decision"]].append((article, row))
-    lines = [f"# 官网初筛结果 · {since} 起", "", _report(db, rows, since)]
+    lines = [f"# 官网初筛结果 · {since} 起", "", _report(db, rows, since, pages)]
     for decision in DECISIONS:
         if groups[decision]:
             lines.extend(["", f"## {decision}　{len(groups[decision])} 条", ""])
@@ -308,6 +350,11 @@ def _listing(db, rows, since):
             lines.extend(f"  - {label}{_safe(row[key])}" for label, key in
                          (("", "summary"), ("适合谁：", "significance"), ("理由：", "reason")) if row[key])
             lines.extend(f"  - 要核对：{_safe(question)}" for question in row["check_points"])
+            page = pages.get((article.link, article.material), {})
+            if row["basis"] == PAGE:
+                lines.append("  - 读过原文后判断")
+            elif decision == "待核对" and page and not page["body"]:
+                lines.append(f"  - 原文没读到：{_safe(page['reason'])}")
     return "\n".join(lines)
 
 
@@ -320,13 +367,13 @@ def execute(directory, *, since=None, client=None, limit=None, recheck=None,
         raise ValueError("不能从未来开始")
     start = (since or today - timedelta(days=6)).isoformat()
     with state.read_database(directory) as raw:
-        rows = articles(raw, catalog.load(), start)
+        rows, pages = articles(raw, catalog.load(), start), official_body.known(raw)
     if status or listing or failures:
         with judge.screened(directory, create=False) as db:
             if failures:
                 history = _failures(db, rows)
                 return "\n".join([f"{start} 起的文章校验失败 {len(history)} 次，包含后来已通过的。", *history])
-            return _listing(db, rows, start) if listing else _report(db, rows, start)
+            return (_listing if listing else _report)(db, rows, start, pages)
     with (directory / ".official-review.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -334,16 +381,23 @@ def execute(directory, *, since=None, client=None, limit=None, recheck=None,
             raise ValueError("已有官网初筛任务在运行") from exc
         with judge.screened(directory) as db:
             db.executescript(SCHEMA)
+            if "basis" not in {column["name"] for column in db.execute("PRAGMA table_info(official_screenings)")}:
+                db.execute(f"ALTER TABLE official_screenings ADD COLUMN basis TEXT NOT NULL DEFAULT '{LISTED}'")
             before = db.execute("SELECT coalesce(max(id),0) FROM official_validation_failures").fetchone()[0]
-            stuck = False
-            try:
-                message = _run(db, rows, client or "claude", limit, recheck)
-            except brief_clients.InvalidItems as exc:
-                message, stuck = str(exc), True
+            said, stuck, client = [], False, client or "claude"
+            for step in (lambda: said.append(_run(db, rows, client, limit, recheck)),
+                         lambda: _reread(directory, db, {recheck: rows[recheck]} if recheck else rows, client, limit, said)):
+                try:
+                    step()
+                except brief_clients.InvalidItems as exc:
+                    said.append(str(exc))
+                    stuck = True
+            with state.read_database(directory) as raw:
+                pages = official_body.known(raw)
             problems = _failures(db, rows, before)
             if problems:
                 problems.insert(0, f"本次校验失败 {len(problems)} 次，含补跑后通过的")
-            report = "\n".join(filter(None, [message, *problems, _report(db, rows, start)]))
+            report = "\n".join(filter(None, [*said, *problems, _report(db, rows, start, pages)]))
             if stuck:
                 raise ValueError(report)
             return report

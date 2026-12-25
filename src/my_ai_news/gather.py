@@ -141,12 +141,19 @@ def _github(db, client, *, search_pages=None):
         fresh, rising = github_search.highlights(found)
         chosen = {row["repo_id"] for row in fresh + rising}
         rows = [row for row in found if row["repo_id"] in chosen]
-        suspect = github_search.batches(found)
+        proven = github_search.given_away(db, day)
+        suspect = {**proven, **github_search.batches(found)}
         source = "搜索接口" if found[-1]["source"] == "api" else "网页搜索"
         note = (f"搜索 {len(found)} / {found[-1]['total']} 个仓库（{source}），"
                 f"今天第一次出现 {len(fresh)} 个，涨得快 {len(rising)} 个")
         if marked := sum(row["repo_id"] in suspect for row in rows):
             note += f"，其中疑似成批刷量 {marked} 个"
+        # A repository is passed on only once. One recognized later would keep the verdict of its first day.
+        late = {f"id:{rid}": batch for rid, batch in proven.items() if rid not in chosen and db.execute(
+            "SELECT 1 FROM channel_entries WHERE feed='github-search' AND uid=? "
+            "AND json_type(item,'$.metrics.batch') IS NULL", (f"id:{rid}",)).fetchone()}
+        if late:
+            note += f"，另给已入库的 {len(late)} 个补上刷量标记"
         # After days without a snapshot the capture also asked for the creation days that left the window meanwhile.
         span = github_search.window(found)
         if span > github_search.DAYS:
@@ -171,7 +178,7 @@ def _github(db, client, *, search_pages=None):
             metrics.update(rank=row["position"], growth=row["growth"], fresh=bool(row["fresh"]),
                            created=row["created"])
             if batch := suspect.get(rid):
-                metrics["batch"] = dict(size=batch.size, stars=batch.stars, forks=batch.forks)
+                metrics["batch"] = batch.stored()
             details = dict(forks=row["forks"], language=row["language"], topics=json.loads(row["topics"] or "[]"),
                            license=row["license"], owner_type=row["owner_type"], homepage=row["homepage"],
                            pushed=row["pushed"], size=row["size"], open_issues=row["open_issues"])
@@ -186,7 +193,16 @@ def _github(db, client, *, search_pages=None):
         metrics.update({key: value for key, value in details.items() if value not in (None, "", [])})
         items.append(Signal(uid, repo, f"https://github.com/{repo}",
                             summary=row["description"], via=via, metrics=metrics))
-    return Batch(items, f"{day} UTC {note}，项目用途和星数真实性待核对")
+    return Batch(items, f"{day} UTC {note}，项目用途和星数真实性待核对",
+                 store=_mark(late) if search_pages and late else None)
+
+
+def _mark(late):
+    def store(db, run, kept):
+        db.executemany("UPDATE channel_entries SET item=json_set(item,'$.metrics.batch',json(?)) "
+                       "WHERE feed='github-search' AND uid=?",
+                       [(json.dumps(batch.stored()), uid) for uid, batch in late.items()])
+    return store
 
 
 def _papers(db, client, requested=None):

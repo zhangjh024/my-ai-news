@@ -6,6 +6,7 @@ import re
 from statistics import median
 import unicodedata
 
+from . import github_search
 from .events import Event, _launch, _utc_day
 from .x_timeline import OUTSIDE
 
@@ -116,7 +117,8 @@ def classify(event: Event, *, edition=None) -> Choice:
         return choice("review", "作者标记不全或含外部署名，不能认作平台发布")
     if channel == "github":
         if batch := item.metrics.get("batch"):
-            return choice("review", f"疑似成批刷量：同一天建、star 和 fork 数几乎一样，同批 {batch['size']} 个")
+            alike = "" if batch.get("accounts") else "同一天建、star 和 fork 数几乎一样，"
+            return choice("review", f"疑似成批刷量：{alike}{github_search.describe(batch)}")
         if _MODEL.search(item.summary):
             return choice("skip", "模型或推理框架不按 GitHub 工具收录")
         if _COLLECTION.search(item.summary):

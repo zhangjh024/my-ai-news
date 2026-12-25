@@ -16,7 +16,7 @@ import re
 import sqlite3
 import unicodedata
 
-from . import x_timeline
+from . import github_search, x_timeline
 from .agent_files import _unique, utc
 from .events import Evidence, _utc_day, observations
 from .gather import Signal
@@ -275,7 +275,7 @@ def _from_evidence(ref, bodies, supplements=None) -> Material:
         | (x_timeline.about(ref.feed, metrics) if ref.channel == "x" else {}),
         tuple(u for u in _links(refs, metrics.get("links", ()), [metrics.get("quoted_url")], _URL.findall(text))
               if u != item.url),
-        f"疑似成批刷量，同批 {batch['size']} 个" if batch else "原帖后来读不到，可能已被删除" if metrics.get("gone") else "")
+        f"疑似成批刷量，{github_search.describe(batch)}" if batch else "原帖后来读不到，可能已被删除" if metrics.get("gone") else "")
     if supplements and material.channel == "github" and not material.note:
         cached = supplements.get((material.feed, material.uid, material.digest))
         if cached:

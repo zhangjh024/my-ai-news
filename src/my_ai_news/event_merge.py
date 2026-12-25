@@ -85,6 +85,13 @@ CREATE TABLE IF NOT EXISTS event_task_members (
     event_id INTEGER NOT NULL REFERENCES events(id),
     PRIMARY KEY (task_id, event_id)
 );
+-- Two events kept apart by one reading that a later one took for the same. They stay apart until a person joins them.
+CREATE TABLE IF NOT EXISTS event_doubts (
+    event_id INTEGER NOT NULL REFERENCES events(id),
+    other_id INTEGER NOT NULL REFERENCES events(id),
+    task_id INTEGER NOT NULL REFERENCES event_tasks(id),
+    PRIMARY KEY (event_id, other_id)
+);
 """
 OUTPUT = """三、输出
 
@@ -638,9 +645,11 @@ def _fold(sdb, number, into, stamp):
         sdb.execute("UPDATE events SET parent=NULL, relation='' WHERE id=?", (into,))
 
 
-def _compared(sdb, a, b):
-    return sdb.execute("SELECT 1 FROM event_task_members x JOIN event_task_members y ON x.task_id=y.task_id "
-                       "WHERE x.event_id=? AND y.event_id=?", (a, b)).fetchone()
+def _apart(sdb, a, b):
+    """None when nothing yet had the two side by side. Otherwise whether it was a person who kept them apart."""
+    return sdb.execute("SELECT max(t.kind='human') FROM event_task_members x "
+                       "JOIN event_task_members y ON x.task_id=y.task_id JOIN event_tasks t ON t.id=x.task_id "
+                       "WHERE x.event_id=? AND y.event_id=?", (a, b)).fetchone()[0]
 
 
 def settle(sdb, units, groups, model, stamp, prompt, seconds):
@@ -652,14 +661,20 @@ def settle(sdb, units, groups, model, stamp, prompt, seconds):
     for group in groups:
         old = sorted(refs[ref].event["id"] for ref in group["adds"] if refs[ref].event)
         fresh = [refs[ref] for ref in group["adds"] if not refs[ref].event]
+        whole = True
         if old:
             number = old[0]
             for other in old[1:]:
-                if _compared(sdb, number, other):
-                    touched.add(other)  # An earlier reading had both and kept them apart.
-                else:
+                person = _apart(sdb, number, other)
+                if person is None:
                     _fold(sdb, other, number, stamp)
                     counts["merged"] += 1
+                    continue
+                touched.add(other)  # An earlier reading had both and kept them apart.
+                whole = False
+                if not person:  # Told once. ./news events status keeps listing it.
+                    counts["doubts"] += sdb.execute("INSERT OR IGNORE INTO event_doubts VALUES (?,?,?)",
+                                                    (number, other, task)).rowcount
         else:
             number = _event(sdb, "rule", "", stamp)
             counts["events"] += 1
@@ -669,7 +684,8 @@ def settle(sdb, units, groups, model, stamp, prompt, seconds):
                 _join(sdb, card, number, "alone" if alone else "hard" if place else "model", stamp,
                       "" if place else group["adds"][unit.ref])
             counts["joined" if old or len(group["adds"]) > 1 or len(unit.cards) > 1 else "single"] += len(unit.cards)
-        if group["title"] and (fresh or len(old) > 1):
+        # The words tell of the whole group. An event that took in only part of it keeps its own.
+        if group["title"] and whole and (fresh or len(old) > 1):
             sdb.execute("UPDATE events SET title=?, summary=?, source='model', model=?, updated_at=? "
                         "WHERE id=? AND source!='human'", (group["title"], group["summary"], model, stamp, number))
         made[group["key"]] = number
@@ -850,7 +866,9 @@ def execute(directory, *, since=None, through=None, client=None, limit=None, off
                     break  # A client that is out of quota or signed out fails the same way for every later day.
         lines = [head, f"按相同原文并入已有事件 {total['attached']} 条。没有相近条目、直接单独成事件 {total['lone']} 条。"
                        f"经模型核对后并入多出处事件 {total['joined']} 条，仍单独成事件 {total['single']} 条。"
-                       f"新建事件 {total['events']} 个，合并已有事件 {total['merged']} 次。",
+                       f"新建事件 {total['events']} 个，合并已有事件 {total['merged']} 次。"
+                       + (f"模型认为该合并、但以前分开过的 {total['doubts']} 对没有合并，见 ./news events status。"
+                          if total["doubts"] else ""),
                  f"通读标题 {total['scans']} 次，核对卡片 {total['calls']} 次，用时 {time.monotonic() - began:.0f} 秒。"
                  if total["calls"] or total["scans"] else "未调用模型。"]
         if problems:
@@ -950,6 +968,24 @@ def stories(sdb, found) -> dict[str, Story]:
     return result
 
 
+def doubts(sdb, told, inside) -> list[str]:
+    """One line for each pair a person should look at, with the command that joins it. inside names the events asked about."""
+    if not sdb.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='event_doubts'").fetchone():
+        return []
+    pairs = []
+    for row in sdb.execute("SELECT event_id, other_id FROM event_doubts ORDER BY event_id, other_id").fetchall():
+        pair = {str(_known(sdb, number)) for number in row}
+        if len(pair) == 2 and pair <= told.keys() and pair & inside and pair not in pairs:
+            pairs.append(pair)
+    lines = []
+    for pair in pairs:
+        # The one named first keeps its number and its words.
+        first, second = sorted((told[number] for number in pair), key=lambda s: (-len(s.members), int(s.id)))
+        lines.append("- " + "，和 ".join(f"[{s.id}] {s.title}（{len(s.members)} 个出处）" for s in (first, second))
+                     + f"：./news events merge {first.id} {second.id}")
+    return lines
+
+
 def status(directory, *, since=None, through=None):
     start, end = _window(datetime.now(timezone.utc), since, through)
     found, _ = _snapshot(directory)
@@ -958,7 +994,8 @@ def status(directory, *, since=None, through=None):
         tasks = sdb.execute("SELECT count(*), coalesce(sum(seconds),0), max(at) FROM event_tasks "
                             "WHERE kind!='human'").fetchone() \
             if sdb.execute("SELECT 1 FROM sqlite_master WHERE name='event_tasks'").fetchone() else (0, 0, None)
-    inside = [s for s in told.values() if start <= min(c.day for c in s.cards) <= end]
+        inside = [s for s in told.values() if start <= min(c.day for c in s.cards) <= end]
+        unsure = doubts(sdb, told, {s.id for s in inside})
     items = sum(len(s.members) for s in inside)
     waiting = sum(s.pending for s in inside)
     several = [s for s in inside if len(s.members) > 1]
@@ -969,6 +1006,8 @@ def status(directory, *, since=None, through=None):
              f"历次共调用模型 {tasks[0]} 次，{tasks[1]:.0f} 秒" + (f"，最近一次 {tasks[2]}。" if tasks[2] else "。")]
     if waiting:
         lines.append("运行 ./news events run --client claude（或 codex、local）处理还没有归入事件的条目。")
+    if unsure:
+        lines += [f"有 {len(unsure)} 对事件以前分开过，后来模型认为是同一件事。程序不会自动合并，确认是一件事就运行后面的命令：", *unsure]
     return "\n".join(lines)
 
 

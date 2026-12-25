@@ -54,7 +54,7 @@ grep -m1 '"""' src/my_ai_news/*.py
 | 已暂停的榜单 | `skills.py`、`terminal_bench.py` |
 | X | 固定名单：`x_accounts.py`、`x_timeline.py`、`fxtwitter.py`。名单外发现和 Grok 退路：`x_discover.py`、`x_found.py`、`grok_build.py`、`x_posts.py` |
 | 新闻 | `news_text.py`（找文章、存正文）、`article.py`、`news_chrome.py`（六家媒体补采）、`news_review.py`（初筛） |
-| 初筛和判断 | `judge.py`（筛选库、导出导入和校验）、`judge_run.py`（通用筛选）、`official_review.py`、`github_review.py`、`paper_review.py`、`paper_prompts.py`、`paper_numbers.py`、`wechat_review.py`、`community_review.py`、`community_body.py`、`brief_clients.py`（调用 Claude Code、Codex 和本机程序）、`briefs.py` |
+| 初筛和判断 | `judge.py`（筛选库、导出导入和校验）、`judge_run.py`（通用筛选）、`official_review.py`、`official_body.py`（待核对的官网文章读原文）、`github_review.py`、`paper_review.py`、`paper_prompts.py`、`paper_numbers.py`、`wechat_review.py`、`community_review.py`、`community_body.py`、`brief_clients.py`（调用 Claude Code、Codex 和本机程序）、`briefs.py` |
 | 合成事件 | `events.py`（按硬依据分组）、`priority.py`（规则分档，社区的促销招聘预筛也在这里）、`shortlist.py`、`event_merge.py`（模型合并） |
 | 日常运行 | `daily.py`、`daily_collect.py`、`daily_process.py`、`daily_report.py` |
 | 阅读页 | `web.py`、`web_v2.py`、`reader_zh.py`（本机翻译），页面文件在 `reader/` 和 `reader_v2/` |
@@ -77,6 +77,7 @@ grep -m1 '"""' src/my_ai_news/*.py
 
 - 提示词有没有被动到，`test_prompts_pinned.py` 会报。有意改的，按它的提示记下新的指纹。
 - 试提示词时用能力强的模型定标，比如 Claude Sonnet high 或 Codex Astra medium。Codex Luna 能力一般，只用来核对硬性规则（字段填全、没有遗漏、引文逐字），不要为了迁就它去加提示词。
+- 换提示词、换模型或改合并规则之前，先回放[2026-12-24 审查记录里的边界用例](research/quality-audit-2026-12-24.md#边界评测用例)。那里每条都写了编号、现在判成什么、考的是什么。“应该判成什么”是 Claude Code 定的，用户没有逐条确认。
 - 跨平台的文档、标准和表结构，起草前每个平台都取一小批现有数据看。只按一个渠道写出来的标准，套不上其他渠道的难例。
 
 ## 和别的会话共用的东西
