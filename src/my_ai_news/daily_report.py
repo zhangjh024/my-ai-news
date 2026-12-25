@@ -406,10 +406,13 @@ def plan(directory, config, now, *, only=None, tasks=(), force=False, client="")
         place, start, _ = daily_process.due(db, ctx)
         late = daily_process.late_since(db, ctx)
         idle = daily.resting(db, now)
+    helper = daily_collect.agent(config)
+    doer = ("，要在浏览器里做，交给 Codex 用本机 Chrome 做" if helper == daily_collect.BUILT_IN
+            else "，要在浏览器里做，交给自己装的 agent 程序" if helper else "，要在浏览器里做，程序只记待办")
     if only == "process":
         lines.append("- 采集：这次不做，只做集中处理")
     else:
-        lines += [f"- {task.title}（每 {spoken(task.every)}）" + ("，要在浏览器里做，程序只记待办" if task.browser else "")
+        lines += [f"- {task.title}（每 {spoken(task.every)}）" + (doer if task.browser else "")
                   for task in due] or ["- 没有到期的采集任务"]
         if idle:
             lines.append("- 这些网站前不久挡住了程序，这次不请求：" + "、".join(

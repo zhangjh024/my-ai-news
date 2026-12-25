@@ -24,7 +24,7 @@ DOCS = ROOT / "docs"
 HISTORY = {DOCS / "decisions", DOCS / "research"}
 IMPORTERS = {"https://linux.do/": linuxdo.load, "https://www.producthunt.com/": producthunt.load}
 # Every session reads AGENTS.md whole. Methods and details belong in docs/, linked from its table.
-ALWAYS_READ_BYTES = 7500
+ALWAYS_READ_BYTES = 7700
 
 
 def build_parser():

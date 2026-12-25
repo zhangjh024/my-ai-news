@@ -43,10 +43,11 @@ community = 300
 general = 300
 
 [browser]
-# 需要在本机 Chrome 里读的任务，程序自己不操作浏览器，默认只记成待办，等人或有浏览器能力的 agent 来做。
-# 如果有一个能无交互运行、并能操作获准 Chrome 的程序，把它的路径写在这里，到期时程序会把待办交给它。
-# 留空时找 ~/.config/my-ai-news/daily/browser-agent，没有就只记待办。约定见 docs/daily-run.md。
+# 需要在本机 Chrome 里读的任务（Linux.do、Product Hunt、六家媒体补采、要在浏览器里读的正文），程序自己不操作浏览器，
+# 到期时记在 ./news daily todo 里，由你正在用的 agent 来做。约定见 docs/daily-run.md。
+# 先找自己装的程序：agent 写的路径，留空时找 ~/.config/my-ai-news/daily/browser-agent。没有就看 client。
 agent = ""
+client = ""            # 留空就只记待办，由正在用的 agent 接着做。写 "codex" 时，到期自动交给 Codex，用它的 Chrome DevTools 连接已经开着的本机 Chrome 去做
 timeout = "45m"
 
 # ---- 采集任务 ----

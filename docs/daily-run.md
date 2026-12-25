@@ -4,7 +4,7 @@
 > 频率、回看范围和取舍的来由见[决定记录](decisions/general.md#2026-12-23-统一日常运行流程)，实现时定下的细节见[同一份记录的下一节](decisions/general.md#2026-12-23-日常运行流程的实现)。
 > 依赖：调度本身是普通命令行程序和配置文件，哪个 agent 都能用，也可以不用 agent。有三处依赖要注意：
 > - 集中处理依赖 `config/daily.toml` 里给每一步指定的客户端，Claude Code、Codex 或装在仓库外的本机程序。换别的 agent 时把对应步骤留空，改用各命令自己的导出和导入。
-> - Linux.do、Product Hunt、六家媒体补采和需要浏览器读的正文，程序自己不做，只记成待办。要有人或者能操作获准 Chrome 的 agent 来做，换 agent 时它得有浏览器能力。
+> - Linux.do、Product Hunt、六家媒体补采和需要浏览器读的正文，程序自己不操作浏览器，到期时默认只记待办，由能操作本机浏览器的当前 agent 接着做。想到期自动做，改 `[browser]` 的设置，见[下文](#到期时交给谁做)。
 > - X 名单外发现每天跑一次，依赖 Grok Bot 和 Grok Build，要先做[一次性配置](sources/x/x-discover.md#一次性配置)。每次用掉两边各一次搜索额度。没有配置的电脑上这一项会报失败，写 `enabled = false` 关掉。
 
 ## 怎么用
@@ -126,13 +126,13 @@
 
 ## 浏览器任务和人工待办
 
-程序不操作浏览器。下面这些到期时记成一条待办，等人或有浏览器能力的 agent 来做。
+下面这些任务到期时记成待办，默认由你正在用的 agent 在本机 Chrome 里接着做。只有 `news-chrome` 和 `news-review` 中的新闻网站在 Chrome 受阻时[转用 Firefox 续采](sources/news/chrome.md#用-firefox-续采)。遇到人工验证按[下节](#遇到人机验证)处理，不换浏览器。没有 agent 在场时保留待办。
 
 | 待办 | 做什么 | 方法 |
 |---|---|---|
 | `linuxdo` | 读当天热门，写成文件入库 | [怎么采 Linux.do](sources/communities/how-to-collect-linuxdo.md) |
 | `producthunt` | 读太平洋时间刚结束的日榜，再复查前一日。漏读的日子最多往回补 7 天 | [怎么采 Product Hunt](sources/communities/how-to-collect-producthunt.md) |
-| `news-chrome` | 六家媒体补采，每个栏目记进度 | [六家新闻媒体的 Chrome 补采](sources/news/chrome.md) |
+| `news-chrome` | 六家媒体补采，每个栏目记进度 | [六家新闻媒体的浏览器补采](sources/news/chrome.md) |
 | `news-review` | 读初筛要求补读的新闻原文，记下复核结果 | 同上，第 4 节 |
 | `community-bodies` | 读程序读不到的社区帖正文，按待办里写的命令导入并复核 | [社区帖的初筛、补正文和定案](sources/communities/review.md) |
 
@@ -159,7 +159,22 @@
 
 ### 到期时交给谁做
 
-默认只记待办。如果有一个能无交互运行、并能操作获准 Chrome 的程序，可以让日常流程到期时调用它。
+按下面的顺序找，找到一个就用它：
+
+1. 自己装的 agent 程序：配置里 `[browser] agent` 写的路径，留空时是 `~/.config/my-ai-news/daily/browser-agent`。
+2. `[browser] client = "codex"`（要自己写上，仓库里默认留空）：运行 `codex exec`，把任务、方法文档和[浏览器约定](browser-rules.md)交给它。
+3. 都没有，或者 `client` 留空（仓库里的默认值）、本机没装 Codex：只记待办，由正在用的 agent 接着做。
+
+第 2 种是无人值守的 Codex 命令行任务，现有指令指定 Chrome DevTools。它不会自动切换 Firefox。新闻待办没做完时，可由能操作本机 Firefox 的 Codex 或 Claude Code 按上面的流程接手。
+
+- Chrome 开着，并且 Codex 的用户配置里有能连上它的 Chrome DevTools。连不上时这一条待办算没做成，留到下一个时段。
+- Codex 的命令行只能写数据目录，工作文件放在数据目录的 `browser-agent/` 下，不会改仓库。没有人批准工具调用，由 Codex 自己的自动审核代替，不使用同时关掉审批和沙箱的那个选项。
+- 它在你自己的 Chrome 里用你的登录状态只读操作，只动自己新开的标签页。读文章会用掉你在这些网站的免费篇数。
+- 六家媒体补采或复核后保留标签页。其他网站只关自己新开的非验证页。
+- 用的是 Codex 订阅的额度。`./news daily run --dry-run` 和 `./news doctor` 会说浏览器任务交给谁。
+- 依赖 Codex 和它的 Chrome DevTools 连接。换 agent 时写一个自己的 agent 程序放在第 1 条的位置。
+
+下面是自己装的 agent 程序要遵守的约定，Codex 那条路也按同样的规则计次和判定。
 
 - 位置是 `~/.config/my-ai-news/daily/browser-agent`，或者配置里 `[browser] agent` 写的路径。必须归当前用户所有、可执行、别人不可写，否则整轮运行报错。文件本身启动不了时，比如脚本缺首行的解释器，只算这一条待办失败。
 - 每条待办调用一次，一个时段最多一次。读新闻原文和社区正文的两条待办，每一轮集中处理最多交一次，这一轮重试时不再交。
@@ -216,6 +231,6 @@
 
 - 频率是按很少的样本定的。运行一周后看 `./news daily report`，再调。
 - 时段按 UTC 对齐，集中处理的整点按本机时间。换夏令时不影响。换时区的那一天，已经做完的一轮可能再跑一遍，多数步骤会发现没有新内容。
-- 浏览器任务没有 agent 程序时不会自己完成，Linux.do 错过的时段补不回来。
+- 浏览器任务在 Chrome 没开、Codex 连不上或额度用尽时不会自己完成，Linux.do 错过的时段补不回来。六家媒体补采、Product Hunt 和读正文这几项还没有用 Codex 无人值守地真跑过，只真跑过 Linux.do。
 - 模型用量只能看调用次数和等待时间。程序没有读订阅客户端返回的 token 用量，原因和两轮实测的用时见[审查记录](research/quality-audit-2026-12-24.md#性能和成本数据)。
 - 采集库同一时间只能有一个命令写。日常流程碰上别的命令在写时，这个任务留到这一轮最后再试一次，还不行就等下一轮。

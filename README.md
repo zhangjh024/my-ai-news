@@ -121,7 +121,7 @@ curl -fL https://argos-net.com/v1/translate-en_zh-1_9.argosmodel -o "$model_dir/
 - `--dry-run` 只看现在运行会做什么，集中处理到期时列出每一步和它用的客户端。`status` 看每个任务上次尝试和上次读全的时间、缺口和待办，把失败、部分完成、待人工和确认无新增分开显示。`report` 汇总最近几天的成功率、前后列表重合、复查新增和模型用量。
 - 每个任务是一条现有的采集或筛选命令，在单独的进程里运行，有时限。一个任务失败不影响别的，失败的只补没读到的部分，同一个时段最多再试 2 次。网站要求验证或限流后，6 小时内所有采集任务都不再请求这个网站，其余信源照常采。
 - 集中处理的每一步只用配置里 `[ai]` 给它指定的客户端，失败不换别的。客户端额度用尽或没登录时，用它的步骤停下，已经写入的都在，采集照常，之后自动再试。想临时换一种，加 `--client codex`。
-- Linux.do、Product Hunt、六家媒体补采和要在浏览器里读的正文，程序自己不做，记成待办。`./news daily todo` 列出每一项和做法。遇到人机验证时保留页面、只停那一个网站，见[遇到人机验证](docs/daily-run.md#遇到人机验证)。`./news daily report --last` 看最近一轮每个任务的明细。
+- Linux.do、Product Hunt、六家媒体补采和要在浏览器里读的正文，到期时记成待办，由你正在用的 agent 先用本机 Chrome 做。仅新闻网站在 Chrome 受阻时[转用 Firefox](docs/browser-rules.md#仅新闻网站在-chrome-受阻时转用-firefox)。`./news daily todo` 列出每一项和做法。遇到人机验证时保留页面、只停那一个网站，见[遇到人机验证](docs/daily-run.md#遇到人机验证)。`./news daily report --last` 看最近一轮每个任务的明细。
 - 程序不会自己安装定时任务。`./news daily schedule` 生成 launchd 和 cron 的写法，只显示，不安装。加 `--task 任务编号` 只为这几项采集任务生成一个定时，用来先把过后补不回来的 GitHub 日榜、新仓库搜索和热门模型采上，别的照旧手动运行，见[定时](docs/daily-run.md#定时)。
 - 试跑加 `--data-dir 目录`，程序启动的每条命令都会带上它。个人设置写在 `~/.config/my-ai-news/daily.toml`，只写要改的项。
 
@@ -153,7 +153,7 @@ curl -fL https://argos-net.com/v1/translate-en_zh-1_9.argosmodel -o "$model_dir/
 - `--channel x` 需明确指定。默认通过第三方免费服务 [FxTwitter](https://docs.fxembed.com/api/twitter/) 读 [X 清单](docs/sources/x/x.md)里的全部账号，不用登录，一轮约 10 分钟，读完一个账号就存一个。它有免费次数限制，每个 IP 每分钟最多 1000 次，一轮用 150 到 200 次。默认往回读 48 小时，停采更久时自动从上次读全的时刻接着读。用 `--x-handle` 点名，`--x-hours` 指定只读多久。收原创、引用、作者自己的线程，以及 200 个字符以上或 1000 赞以上的回复。清单加了账号后运行 `./news x-accounts --fill` 查数字 ID。[收什么、怎么看结果、改名怎么办](docs/sources/x/how-to-collect-x.md#固定名单用-fxtwitter-采)。
 - FxTwitter 用不了时，X 可以退回 Grok。首次在终端完成 `grok login`，运行 `./news gather --channel x --x-build --x-handle OpenAI` 让 Grok Build CLI 在 Auto 下查上个完整 UTC 日。也可换用 `--x-bot`，需 macOS、Swift、辅助功能权限和已登录的 Grok Bot 专用窗口。[前提、超时恢复和离线导入](docs/sources/x/how-to-collect-x.md#1-用-grok-收集退路)。
 - `--channel news` 目前只试读新闻清单中 The Verge 的公开首页主列表。核对可见标题、地址和发布时间，区分报道与快讯，不访问正文和外链。未覆盖其他媒体或站内栏目。
-- Bloomberg、Reuters、WSJ、FT、纽约时报和华盛顿邮报用 `./news news-chrome plan` 查看任务。Codex 和 Claude Code 按[六家媒体补采流程](docs/sources/news/chrome.md)操作获准使用的本机 Chrome，预览后与 RSS、Techmeme 记录合并入库。用 `./news news-chrome status` 核对数量和断点。采集不调用模型，初筛另选一个客户端。
+- Bloomberg、Reuters、WSJ、FT、纽约时报和华盛顿邮报用 `./news news-chrome plan` 查看任务。Codex 和 Claude Code 按[六家媒体补采流程](docs/sources/news/chrome.md)先用本机 Chrome，受阻时用获准的 Firefox 接着读。两个浏览器共用断点，预览后与 RSS、Techmeme 记录合并入库。用 `./news news-chrome status` 核对数量和断点。采集不调用模型，初筛另选一个客户端。
 - 每日论文默认读首页显示的一期。用 `--channel papers --papers-date YYYY-MM-DD` 可补查一个上榜日。加 `--papers-back 2` 会沿页面给出的上一期再重读 2 期，之后遇到本地没存过的期次接着补，一次最多 14 期。页面日期不符会提示缺口，不把跳转后的榜单当成请求日的新一期。
 - 核对论文与新项目时，可在指定 GitHub 或论文渠道后加 `--check-paper-repo 论文编号`。只对本地论文榜和新仓库搜索共同出现的项目，多读一个公开仓库首页。只核对 README 里的论文链接，不请求链接目标或下载代码。仅凭仓库同名不合并。
 - 两个论坛、即刻、公众号订阅、Hugging Face 博客和 Linux.do 只显示当前列表。这次读到的和上次没有一条相同时，采集提示里会写明，并在采集库的 `channel_gaps` 里记下这段时间，`./news daily status` 能查到。Google 论坛每次只留下热门榜里的几帖，所以按榜上的全部主题比。
@@ -172,8 +172,8 @@ curl -fL https://argos-net.com/v1/translate-en_zh-1_9.argosmodel -o "$model_dir/
 
 - 每次只选一个客户端。`local` 使用单独安装的本机 API 程序，`codex` 使用 Codex CLI 的 Luna high，`claude` 使用 Claude Code 的 Sonnet 5.6 high。不会在失败时切换客户端。安装和字段约定见[新闻初筛说明](docs/sources/news/review.md)。
 - 默认处理最近 7 个 UTC 日，按发布时间选取，缺失时用首次发现时间。可用 `--since YYYY-MM-DD` 或重复 `--site reuters` 等参数缩小范围。去掉 `--limit` 处理范围内全部待筛新闻。
-- `./news news-text --review --client local` 采集后接着筛选。单独运行 `news-text`、Chrome 补采或 `gather` 只采集。六家媒体也可单独运行 `./news news-chrome screen --client local`。这些入口与 `judge run --channel news` 共用结果。
-- 在 Web「新闻媒体」查看推荐、重点关注、普通收录、略过和原始数据。推荐包含前两档。详情保留原文入口、筛选依据、一手出处和补读问题。六家媒体的下一步见[Chrome 复核](docs/sources/news/chrome.md)。
+- `./news news-text --review --client local` 采集后接着筛选。单独运行 `news-text`、浏览器补采或 `gather` 只采集。六家媒体也可单独运行 `./news news-chrome screen --client local`。这些入口与 `judge run --channel news` 共用结果。
+- 在 Web「新闻媒体」查看推荐、重点关注、普通收录、略过和原始数据。推荐包含前两档。详情保留原文入口、筛选依据、一手出处和补读问题。六家媒体的下一步见[浏览器复核](docs/sources/news/chrome.md)。
 
 ## 社区帖的初筛、补正文和定案
 

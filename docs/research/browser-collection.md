@@ -12,7 +12,7 @@
 | Agent | 本机 Chrome 复测情况 |
 | --- | --- |
 | Skydive | 已用现有普通 Chrome 窗口试读下表中的社区和榜单。 |
-| Claude | 2026-12-15 由 Claude Code 通过 Claude in Chrome 扩展，在本机普通 Chrome 窗口复测了 Linux.do、Product Hunt、Arena 和 Grok 公告区；扩展不允许访问 reddit.com。结果见下文。 |
+| Claude | 2026-12-15 由 Claude Code 通过 Claude in Chrome 扩展，在本机普通 Chrome 窗口复测了 Linux.do、Product Hunt、Arena 和 Grok 公告区；扩展不允许访问 reddit.com。2026-12-24 用它补采了六家新闻媒体。结果见下文。 |
 | Codex | 使用 Chrome DevTools MCP 在本机普通 Chrome 中复测 Bloomberg（2026-12-19），以及 Reuters 和纽约时报正文（2026-12-23）。社区和榜单入口另行核实。 |
 
 ## 2026-12-15 社区与榜单
@@ -130,3 +130,64 @@
 | 纽约时报 | [OpenAI 智能体实验](https://www.nytimes.com/2026/12/21/business/openai-agents-experiment-model-wedding-daughter.html) 858、[美国芯片出口限制](https://www.nytimes.com/2026/12/22/business/ai-chips-export-us-china-eu-japan.html) 949、[如何界定 AI 音乐](https://www.nytimes.com/2026/12/22/arts/music/ai-music-labeling-detection.html) 1,333 | 前两篇能看到纸版信息，第三篇能看到作者简介和相关话题。 |
 
 这次两站各 3 篇都能读到文末。[12 月 19 日的复测](#2026-12-19-claude-code-复测新闻其余-25-家)曾遇到网站限制。未对比不同扩展状态，无法确定成功原因，也未验证跨日或批量采集的稳定性。抽查后，六家统一改为[初筛后复核重点和待核对项](../sources/news/chrome.md)。程序读取订阅的配置保持不变。
+
+## 2026-12-24 Claude Code 补采六家新闻媒体
+
+本机时间 01:46 至 02:11，Claude Code 通过 Claude in Chrome 在用户的普通 Chrome 里做日常流程的六家媒体补采，[步骤](../sources/news/chrome.md)照原来的。六家各占一个标签页轮流打开，同一家两次打开大多隔一分钟以上。没有登录、刷新，也没有操作验证。
+
+| 媒体 | 读到的 | 限制 |
+| --- | --- | --- |
+| Bloomberg | AI、Technology、Markets、最新列表、新闻地图，另开 1 篇原文 | 没有 |
+| WSJ | AI、Tech、Business、Finance、Politics，12-23 和 12-24 的档案。栏目只看第 1 页，靠两天的档案查全 | 没有 |
+| FT | AI、Technology，News Feed 第 1 至 4 页 | 每次打开都先过 Cloudflare 自动检查，等几秒到一分多钟后自己通过 |
+| 华盛顿邮报 | 8 个栏目，12-23 和 12-24 的 Site Map | 没有 |
+| 纽约时报 | AI、Technology，12-23 和 12-24 的 Site Map | 打开第 2 页时被拦，提示 “suspect that you're a robot”。约 9 分钟后页面恢复，原因没核实。再读 3 页后又被拦，之后没再试 |
+| 路透 | AI | 打开第 2 页时提示 “Access is temporarily restricted”，到 02:05 没有恢复 |
+
+选了 101 篇入库，新增 86 篇，合并 15 篇。新增的里面 Bloomberg 46、路透 11、WSJ 10、FT 7、华盛顿邮报 7、纽约时报 5。
+
+- **彭博的新闻地图比栏目页全。** 它在 robots.txt 里公开，[一个文件](https://www.bloomberg.com/sitemaps/news/latest.xml)给出 384 篇，带准确发布时间，大约覆盖两天半。从彭博选的 46 篇里，31 篇没有出现在读过的任何一个列表页上。栏目页首的文章不写日期，也靠它补上。
+- **提取脚本认不出纽约时报的部分地址。** [news-chrome.js](../../scripts/news-chrome.js) 只认以日期、`/athletic/` 或 `/video/` 开头的地址，`/interactive/` 和 `/article/` 开头的会漏。用 Google News 查漏时有两篇 AI 报道不在脚本读出的 Site Map 里，可能就是这个原因，网站被拦，没能打开核对。
+- **查漏的结果。** 六家各看 Google News 的前 10 条，共 60 条，有 4 篇库里没有。彭博 1 篇已补，纽约时报 2 篇和路透 1 篇拿不到原站地址，没有入库，标题记在栏目进度里。
+- **经 Techmeme 收进来的文章没有发布日期。** 这次用官方列表补了 5 篇，六家还剩 14 篇没有日期。
+- **用 Claude in Chrome 时要注意。** 脚本返回的单个字符串最多 1,000 字，数组最多约 100 项，要一条一项、分批取。FT 的自动检查会清空页面存储，读到的内容要当场取走。换别的 agent 不一定有这些限制。
+
+## 2026-12-24 Firefox 复测路透科技栏目
+
+07:26 至 07:28 UTC，Codex 在本机 Firefox Developer Edition 163 的普通窗口打开[路透科技栏目](https://www.reuters.com/technology/)。列表正常显示。Bypass Paywalls Clean 4.5.2.1 已启用，Reuters 默认勾选，未开启第三方取文。页面显示登录入口，全程未操作登录，未核实账号权益。
+
+从列表抽查[OpenAI 内部实验](https://www.reuters.com/business/openai-resumes-internal-experiment-after-agent-incident-2026-12-24/)、[SK 海力士投资](https://www.reuters.com/technology/sk-hynix-says-it-will-invest-10-billion-ai-semiconductors-2026-12-23/)和[欧洲机器人产业](https://www.reuters.com/world/china/europe-bets-factory-know-how-ai-robot-race-against-us-china-2026-12-23/)。3 篇都能滚动读到末段，随后可见采编署名和路透新闻准则，第三篇另有更正说明。未遇到验证或订阅拦截。未做关闭扩展的对照，无法判断扩展对结果的影响，也未验证批量采集。
+
+## 2026-12-24 Claude Code 连接本机 Firefox
+
+Claude Code 桌面端的桌面操作工具对浏览器只给只读权限：能截图看当前屏幕，打不开网页，也不能点击、打字或滚动，用户授权后也提升不了。所以改接 Mozilla 的 [Firefox DevTools MCP](https://github.com/mozilla/firefox-mcp)。它 11 月起改名为 `@mozilla/firefox-mcp`，这次用的是 0.11.2。在 Claude Code 里添加一次：
+
+```sh
+claude mcp add firefox-devtools -- npx -y @mozilla/firefox-mcp@0.11.2 --connect-existing --tools pages,snapshot,input,screenshot,script
+```
+
+每次要用时，先完全退出 Firefox，再用下面的命令打开，MCP 才连得上。Firefox 已经开着时，参数不生效。
+
+```sh
+open -a "Firefox Developer Edition" --args --marionette --remote-debugging-port=0
+```
+
+- **为什么写 `=0`**　官方示例不写端口号，默认用 9222，当时本机 Chrome 正占着它。按 Firefox 163 的代码，端口被占时它会直接退出。写 0 会自动选空闲端口。
+- **结果**　连上的是用户日常的配置，4 个扩展都开着。用维基百科的 [Web browser](https://en.wikipedia.org/wiki/Web_browser) 测试，打开网页、读正文、滚动都成功。正文 20,347 字一次读全，脚本单次能返回 5 万字的字符串和 500 项的数组，没有 Claude in Chrome 的 1,000 字限制。
+- **副作用**　受控期间 `navigator.webdriver` 是 `true`，网站能看出浏览器在被自动控制。按 Firefox 的代码，恶意网站拦截和密码自动填充会临时关闭，不写进用户配置。用完后退出，再照常打开。
+- **报错 `System access is required`**　窗口里只剩 Firefox 自带的新标签页时会出现，不影响再打开网页。
+- **提取脚本**　[news-chrome.js](../../scripts/news-chrome.js) 不用改，就能在 Firefox 里取列表。
+- **内置的远程控制**　Firefox 163 的代码里已有给 AI 助手用的远程控制功能，能在运行中开启。它默认关闭，也没找到打开它的按钮，暂时用不上。
+
+随后在受控的 Firefox 里试读六家新闻媒体，本机时间 03:22 至 03:24。每家开 AI 栏目页，能读的再开 1 篇文章，FT 另外误开了 1 个专题页。没有登录，也没有操作验证。
+
+| 媒体 | 栏目页 | 文章页 |
+| --- | --- | --- |
+| 华盛顿邮报 | 能读，22 条 | 能读到文末 |
+| FT | 能读，35 条，没遇到自动检查 | 正文没显示，只剩扩展给的第三方存档链接，没有点 |
+| Bloomberg | 能读，33 条 | 出现“按住”验证 |
+| 纽约时报 | 能读，28 条 | 出现滑块验证 |
+| 路透 | 先显示内容，随后被滑块验证盖住 | 没开 |
+| WSJ | 一打开就要求验证 | 没开 |
+
+受控的 Firefox 不适合读这几家。同一天凌晨用普通 Chrome 补采时，Bloomberg 和 WSJ 都没有被拦，差别可能来自受控标记。两次的时间、浏览器和当天的访问次数都不同，也没做对照，所以不能确定原因。

@@ -34,6 +34,7 @@ def named(kind, only=()):
 def config(**changes):
     """The schedule of the repository, never the one in the user's home. Tasks can be switched or retimed by id."""
     base = daily.load([daily.CONFIG])
+    changes.setdefault("browser_client", "")  # No test hands work to a real agent unless it says so.
     tasks = dict(base.tasks)
     for name, change in changes.pop("tasks", {}).items():
         tasks[name] = replace(tasks[name], **change)
@@ -915,6 +916,47 @@ class Browser(RoutineCase):
         self.assertEqual(self.book("SELECT outcome FROM attempts WHERE task='linuxdo' ORDER BY id"),
                          [("blocked",), ("blocked",), ("ok",)])
 
+    def test_codex_keeps_news_tabs_after_collection_and_review(self):
+        ctx = daily.Context(self.directory, config(browser_client="codex"), NOW)
+        for key in ("news-chrome", "news-review"):
+            with self.subTest(key=key), patch.object(daily, "_spawn", return_value=Ran(0)) as spawn:
+                daily_collect.hand_over(ctx, daily_collect.BUILT_IN, key, daily_collect.BROWSER[key][0], {})
+                brief = spawn.call_args.kwargs["given"]
+                self.assertIn("六家媒体在 Chrome 和 Firefox 里的标签页都保留", brief)
+                self.assertIn("其他网站只关自己新开的非验证页", brief)
+                self.assertNotIn("做完后关掉自己打开的标签页", brief)
+
+    def test_codex_only_takes_browser_work_when_configured_and_available(self):
+        self.assertEqual(daily.load([daily.CONFIG]).browser_client, "")
+        setup = only("linuxdo", browser_client="codex")
+        started = []
+
+        def spawn(command, timeout, environment, echo, *, given=None, cwd=None):
+            started.append((command, given, cwd))
+            self.landed(self.commands.clock)
+            return Ran(0)
+
+        with patch.object(daily_collect.shutil, "which", return_value="/usr/bin/codex"), \
+                patch.object(daily, "_spawn", side_effect=spawn):
+            self.assertIn("Linux.do（每 12 小时），要在浏览器里做，交给 Codex 用本机 Chrome 做",
+                          daily_report.plan(self.directory, setup, NOW))
+            code, out = self.run_once(setup)
+        self.assertIn("Linux.do：有新增。浏览器 agent 读到的内容已经入库，新增 2 条", out)
+        (command, brief, cwd), = started
+        work = self.directory / "browser-agent"
+        self.assertEqual(command[:4], ["codex", "exec", "--ephemeral", "--skip-git-repo-check"])
+        # Its shell may write inside the data directory only, and every command it runs is told which one.
+        self.assertEqual((command[command.index("-C") + 1], command[command.index("--add-dir") + 1], cwd),
+                         (str(work), str(self.directory), str(work)))
+        self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", command)
+        for wanted in ('"task": "linuxdo"', "docs/sources/communities/how-to-collect-linuxdo.md",
+                       f"--data-dir {self.directory}", "不要操作验证控件", "不登录"):
+            self.assertIn(wanted, brief)
+        # Without Codex on this machine, or with the setting left empty, the work is only written down.
+        for setup, there in ((setup, None), (only("linuxdo"), "/usr/bin/codex")):
+            with patch.object(daily_collect.shutil, "which", return_value=there):
+                self.assertIsNone(daily_collect.agent(setup))
+
     def test_the_agent_is_handed_a_task_once_a_slot_and_is_judged_by_the_library(self):
         setup = only("linuxdo")
         helper = self.directory / "agent"
@@ -1448,7 +1490,7 @@ class CommandLine(RoutineCase):
         self.assertEqual(code, 0)
         self.assertIn("Google AI 开发者论坛（每 24 小时）", out)
         self.assertNotIn("V2EX", out)
-        self.assertIn("要在浏览器里做，程序只记待办", out)
+        self.assertIn("），要在浏览器里做，", out)  # Who does it depends on what this machine has.
         self.assertIn("X 名单外发现（每 24 小时）", out)
         # A pass writes to the libraries and spends a subscription: its steps are named before it is run.
         self.assertIn("这一轮到期。依次做这几步，冒号后面是这一步用的客户端", out)

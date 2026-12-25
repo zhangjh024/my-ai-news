@@ -1,10 +1,10 @@
-# 六家新闻媒体的 Chrome 补采
+# 六家新闻媒体的浏览器补采
 
 在项目根目录给 Codex 或 Claude Code 同一句话就能开始。
 
-> 按 news-chrome 流程用本机 Chrome 增量补采六家媒体，核对日期，和已有新闻统一去重入库。报告每家新增、合并、待核日期和未完成的栏目。
+> 按 news-chrome 流程增量补采六家媒体。先用本机 Chrome，受阻时按约定转用 Firefox。核对日期，与已有新闻去重入库。报告每家新增、合并、待核日期和未完成的栏目，注明哪些页换了浏览器。
 
-两个客户端共用同一份栏目配置、提取脚本、数据库和断点。Codex 可用已连接本机 Chrome 的 Chrome DevTools，Claude Code 可用 Claude in Chrome。先确认能读取用户授权的浏览器。仅运行 `plan` 会列出任务，打开网页、翻页和核对需要有浏览器权限的 agent。换电脑后按 [README](../../../README.md) 安装，运行 `./news doctor`，再检查目标 Chrome 的授权。续采旧数据时沿用原来的数据目录，包括采集库、筛选库和未完成的列表文件。
+两个客户端共用同一份栏目配置、提取脚本、数据库和断点。列表补采和原文复核都按[本机浏览器约定](../../browser-rules.md#仅新闻网站在-chrome-受阻时转用-firefox)选浏览器。由当前 agent 操作浏览器，`./news news-chrome` 的命令名不变，程序不会自动切换。换电脑后按 [README](../../../README.md) 安装，运行 `./news doctor`，再检查浏览器授权。续采旧数据时沿用原来的数据目录，包括采集库、筛选库和未完成的列表文件。
 
 ## 1. 找到要补的栏目
 
@@ -17,9 +17,17 @@
 - [配置](../../../config/news-chrome.toml)给出栏目与逐日档案。`search` 是 Google News 查漏起点，按各站规则追加主题和相关机构。回媒体原站确认原址和日期，搜索摘要、索引时间和网址日期只能作线索。
 - 需要一起更新常规订阅时，可先运行 `./news news-text --site bloomberg --site reuters --site wsj --site ft --site nyt --site wapo --site techmeme`。Techmeme 按原有规则覆盖整个新闻清单。只做六家补采可跳过这条命令。`gather --channel news` 不执行浏览器补采。
 
-## 2. 在本机 Chrome 读取列表
+## 2. 在本机浏览器读取列表
 
-按 [本机浏览器约定](../../browser-rules.md)只读操作。保留原有登录状态，不改设置，不代做验证，不绕开访问限制。同站两次开页至少间隔 10 秒。自动检查先等，手动验证保留原标签页并立刻通知用户，暂停该站，继续其他站。页面恢复后先检查可见内容再续采。明确拒绝访问就停该站并记录原因。
+先用本机 Chrome。Codex 可用 Chrome DevTools，Claude Code 可用 Claude in Chrome。两个浏览器都只读，同站两次开页至少间隔 10 秒，换浏览器也要算上前一次。按[约定](../../browser-rules.md)处理验证和访问限制。六家媒体的标签页补采完保留。
+
+### 用 Firefox 续采
+
+1. **确认能读用户的窗口。** 符合[切换条件](../../browser-rules.md#仅新闻网站在-chrome-受阻时转用-firefox)时，选用获准的桌面操作工具或已连接用户配置的 Firefox 工具。Chrome DevTools 和 Claude in Chrome 都不能控制 Firefox。调试工具若另开独立配置，改用桌面工具选中用户日常使用的普通窗口，核对地址和可见内容。[本机试读](../../research/browser-collection.md#2026-12-24-firefox-复测路透科技栏目)用的是 Firefox Developer Edition。不要复制 Cookie、安装或调整扩展。
+2. **从中断处继续。** 保留 Chrome 已读的页面文件，按原来的媒体、栏目、日期范围在 Firefox 打开未读页。例如路透 Technology 的“加载更多”失效且网址不变，就在 Firefox 打开同一栏目，找到最后核对过的链接，接着读下一条。原文复核直接打开队列里的 `url`，按第 4 节做。
+3. **合并两个浏览器的列表。** 在同一工作目录按页续编号，一起预览、去重和导入。程序对新收的浏览器补采记录统一标“本机 Chrome”，报告中单列 Firefox 实际读到的范围。栏目未读全时按第 3 节记 `partial` 和续采位置，等待人工验证才记 `blocked`。原文复核不改栏目进度。
+
+### 读取栏目和档案
 
 ```sh
 umask 077
@@ -29,7 +37,9 @@ work=$(mktemp -d "$root/run-XXXXXX")
 ./news news-chrome script --site reuters --section ai
 ```
 
-1. 按 `plan` 的 `urls` 打开对应栏目，核对页名和日期。将 `script` 的输出作为 JavaScript 表达式在该标签页执行。需要函数的工具用 `() => 表达式`，例如 Chrome DevTools 的 `evaluate_script`。支持表达式的工具可以直接使用。将返回的 JSON 对象按页写到 `$work/page-001.json` 等文件，去掉工具外层说明。每次翻页、展开或切换日期后再取一份。脚本只读可见卡片，不翻页、不发请求、不取正文。
+1. 按 `plan` 的 `urls` 打开对应栏目，核对页名和日期。每次翻页、展开或切换日期后再取一份，按页写到 `$work/page-001.json` 等文件。
+   - **能执行脚本时**，在栏目页执行对应 `site` 和 `section` 的 `script` 输出。需要函数的工具用 `() => 表达式`，例如 Chrome DevTools 的 `evaluate_script`。只保留返回的 JSON，去掉工具外层说明。脚本只读可见卡片，不翻页、不发请求、不取正文。
+   - **只能操作窗口时**，逐屏读可见卡片，用“复制链接”或辅助功能核实原文网址，按下方格式整理。两种方式共用相同的字段，不加 `browser` 字段。
 2. 核对首尾、置顶、相邻标题和导语。混排时翻到整批都早于起点或列表结束。脚本若漏掉可见条目，按下方格式手工补。空结果、验证页、卡片缺失不能当成采完。保留原始文件和待核项在库外的工作目录，不保存正文、账号信息或整页 HTML。
 3. 日期优先查列表时间、官方订阅、按日档案或原文标注。WSJ 补查 News Archive，FT 补查 News Feed，纽约时报和华盛顿邮报按日查 Site Map。只有日期就存日期，禁止编造时刻。相对时间可能跨日就留待核实。核对出的同一原文可另建一页输入，与原来的页面一起预览。
 
@@ -69,11 +79,13 @@ work=$(mktemp -d "$root/run-XXXXXX")
 
 ```sh
 ./news news-chrome mark --site wsj --section archive --state done --until 2026-12-23
-./news news-chrome mark --site ft --section news --state partial --since 2026-12-20 --cursor "接第 4 页"
+./news news-chrome mark --site ft --section news --state partial --since 2026-12-20 --cursor "Chrome 第 3 页空白，Firefox 已核对第 3 页，接第 4 页"
 ./news news-chrome mark --site reuters --section legal --state blocked --since 2026-12-20 --cursor "第 2 页等待用户验证"
 ```
 
 ## 4. 另外要求筛选和复核时
+
+复核也先用 Chrome，受阻时[用 Firefox 续采](#用-firefox-续采)。只做原文复核时从 `queue` 开始，沿用同一条队列任务，不重跑初筛。
 
 ```sh
 ./news news-chrome screen --client codex
@@ -85,5 +97,5 @@ work=$(mktemp -d "$root/run-XXXXXX")
 
 - V2 只有 `need_more=true` 的报道进入队列。先列 `重点关注`，再列普通收录中需要补读的 `待核对` 任务。逐条查看 `check_points`，核实是否能读到末段及下方署名、版权行或相关阅读。手动验证先暂停，保留任务。材料充分的普通收录和略过项不进队列。
 - 旧通用筛选的 `判断是否重点` 任务仍可用 `未打开` 和依据确认普通收录。V2 补读任务不能这样完成。
-- `review` 输入 JSON 数组，每项原样带回任务里的 `id`、`version`、`url`，再填 `access`、`evidence`、`decision`、`summary`、`analysis`。`evidence` 只写判断依据、文末标志或限制原因。`decision` 选重点关注、普通收录、待核对或略过。读到文末才写完整概括，重点另用自己的话写解读。未打开时概括和解读都填空字符串。
+- `review` 输入 JSON 数组，每项原样带回任务里的 `id`、`version`、`url`，再填 `access`、`evidence`、`decision`、`summary`、`analysis`。`evidence` 写实际使用的浏览器和判断依据，例如“Chrome 加载不全，Firefox 可见末段、采编署名和新闻准则”。`decision` 选重点关注、普通收录、待核对或略过。读到文末才写完整概括，重点另用自己的话写解读。未打开时概括和解读都填空字符串。
 - 只读到开头填 `仅开头`，最多概括开头。无正文填 `正文未核实`，概括留空。这两种都填待核对，解读留空，保留初筛结论。`queue --retry` 可以重查。浏览器正文只用于当场理解，绝不写入文件或转发全文。

@@ -180,6 +180,7 @@ class Config:
     limits: dict
     agent: str
     agent_timeout: float
+    browser_client: str = ""  # Who does browser work when the user installed no program of their own.
 
 
 def span(value) -> timedelta:
@@ -246,7 +247,7 @@ def _config(data) -> Config:
     process = _table(data, "process", ("hours", "window_days", "retry_after", "translate", "timeout"))
     ai = dict(_table(data, "ai", (*STAGES, "limit")))
     limits = ai.pop("limit", {})
-    browser = _table(data, "browser", ("agent", "timeout"))
+    browser = _table(data, "browser", ("agent", "timeout", "client"))
     tasks = {}
     for row in data.get("task", ()):
         row = dict(row)
@@ -296,11 +297,13 @@ def _config(data) -> Config:
         raise ValueError("retries、quiet_days、track_days 和 window_days 要写不小于零的整数，window_days 至少为 1")
     if type(process.get("translate", True)) is not bool or not isinstance(browser.get("agent", ""), str):
         raise ValueError("translate 写 true 或 false，agent 写程序路径")
+    if browser.get("client", "") not in ("", "codex"):
+        raise ValueError("[browser] 的 client 只能写 codex，或者留空表示只记待办")
     return Config(tasks, numbers["retries"], span(run.get("retry_after", "10m")), span(run.get("host_rest", "6h")),
                   numbers["quiet_days"], numbers["track_days"], tuple(sorted(hours)), numbers["window_days"],
                   span(process.get("retry_after", "1h")), process.get("translate", True),
                   span(process.get("timeout", "90m")).total_seconds(), ai, dict(limits),
-                  browser.get("agent", ""), span(browser.get("timeout", "45m")).total_seconds())
+                  browser.get("agent", ""), span(browser.get("timeout", "45m")).total_seconds(), browser.get("client", ""))
 
 
 def check() -> str:
@@ -325,13 +328,15 @@ def check() -> str:
             raise ValueError("wechat-frequent 的 accounts 里这些号不在公众号清单里：" + "、".join(unknown))
     if not jike.listed():
         raise ValueError("社区清单里没有即刻圈子")
-    daily_collect.agent(config)  # A helper that is there but unsafe to run is a mistake worth knowing about.
+    helper = daily_collect.agent(config)  # A helper that is there but unsafe to run is a mistake worth knowing about.
     active = [task for task in config.tasks.values() if task.enabled]
     unset = [STAGES[stage] for stage in STAGES if not config.ai[stage] and stage != "news"]
     text = (f"{len(active)} 个任务启用，{len(config.tasks) - len(active)} 个停用。"
             f"每天 {'、'.join(f'{h:02d}:00' for h in config.hours)} 集中处理")
     if unset:
         text += "，没有指定客户端的步骤不会运行：" + "、".join(unset)
+    text += "。浏览器任务" + ("交给 Codex 在本机 Chrome 里做" if helper == daily_collect.BUILT_IN
+                         else "交给自己装的 agent 程序" if helper else "只记待办，等人或 agent 来做")
     return text + ("。另有个人设置 " + str(PERSONAL).replace(str(Path.home()), "~") if PERSONAL.is_file() else "")
 
 
