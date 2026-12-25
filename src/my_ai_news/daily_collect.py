@@ -208,6 +208,14 @@ def steps(ctx, due, again):
             argv = ["gather", "--channel", "x", *_flat("--x-handle", only)]
             made.append(Step({take(name)[0]: lambda r: r.name != OUTSIDE}, argv, "channel:x/", limit(name), "个账号",
                              expect={name: named("x", only)}))
+        elif name == "reddit" and tasks[name].options.get("source", "redlisten") == "redlisten":
+            boards = named("reddit")
+            # A retry of a dated archive run can still be on file when changing sources.
+            failed = {key.partition(" ")[0] for key in again.get(name, ())}
+            only = [board for board in boards if board in failed]
+            argv = ["gather", "--channel", "reddit", "--reddit-source", "redlisten", *_flat("--subreddit", only)]
+            made.append(Step({take(name)[0]: lambda r: not r.day}, argv, "channel:reddit/", limit(name),
+                             "个版块", expect={name: only or boards}))
         elif name == "reddit":
             back = tasks[name].options.get("back", 4)
             argv = ["gather", "--channel", "reddit", "--reddit-back", str(back)]
@@ -266,6 +274,10 @@ def _stopped(reading, observed, idle, rest) -> Reading:
     elif host:
         reading.host, reading.held = host, True
         reading.until = stamp(datetime.fromisoformat(observed).astimezone() + rest)
+        # Monthly quotas can mean a longer wait than the usual six hours.
+        if host == "api.redlisten.com" and (match := re.search(r"最早重试 (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00)$",
+                                                               reading.note)):
+            reading.until = max(reading.until, match[1])
     return reading
 
 
@@ -289,7 +301,7 @@ def readings(directory, mark, watch, idle=None, rest=timedelta(hours=6)) -> list
                 note = row["note"] if row["status"] != "running" else "采集中断，没有读完"
                 before = found.get((feed, row["query_day"]))
                 again = (feed.partition("/")[2] if feed.startswith("wechat/") else handles.get(feed, "")
-                         if prefix == "x/" else f"{feed.partition('/')[2]} {row['query_day']}"
+                         if prefix == "x/" else f"{feed.partition('/')[2]} {row['query_day']}".strip()
                          if feed.startswith("reddit/") else row["query_day"])
                 found[feed, row["query_day"]] = _stopped(
                     Reading(feed, status, note, row["query_day"], new + (before.new if before else 0),
@@ -441,6 +453,9 @@ def perform(ctx, step, idle=None) -> dict:
             outcome = Outcome("empty", note="没有留下读取记录")
         if name == "x" and (match := re.search(r"请求 (\d+) 次，其中重试 (\d+) 次", ran.out)):
             outcome.extra.update(requests=int(match[1]), retried=int(match[2]))
+        if name == "reddit" and (match := re.search(r"^Redlisten 本轮请求 (\d+) 次，返回 (\d+) 条.*$", ran.out, re.M)):
+            outcome.extra.update(requests=int(match[1]), items=int(match[2]))
+            outcome.note += "。" + match[0]
         results[name] = (outcome, ran)
     return results
 

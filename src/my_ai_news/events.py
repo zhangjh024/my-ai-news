@@ -34,6 +34,10 @@ def utc_time(value):
         return None
 
 
+# No longer collected: the weekly digest since 2026-12-14, the three leaderboards since 2026-12-25.
+DROPPED = ("weekly", "skills", "terminal-bench", "arena")
+
+
 def channel_for(feed):
     if feed in ("trending", "github-search"):
         return "github"
@@ -65,7 +69,7 @@ class Evidence:
             if self.item.metrics.get("homepage") is True:
                 return _utc_day(self.first_seen)
             return _utc_day(self.item.metrics["observed"])
-        if self.feed in ("skills", "terminal-bench", "arena", "models"):
+        if self.feed == "models":
             return _utc_day(self.observed)
         return _utc_day(self.item.published) or _utc_day(self.first_seen)
 
@@ -118,18 +122,10 @@ def observations(db, sources, snapshots=None):
             WHERE r.id IN (SELECT max(id) FROM channel_runs GROUP BY feed) AND r.status='ok'
         """):
             proofs[proof["paper_id"]] = proof
-    matched = {}
-    if db.execute("PRAGMA table_info(skill_matches)").fetchone():
-        for row in db.execute("SELECT * FROM skill_matches"):
-            key = (row["uid"], row["repo"])
-            # Name reuse is ambiguous, even if only one ID remains on a board.
-            matched[key] = (row["repo_id"], row["day"]) if key not in matched else None
     labels = {"trending": "GitHub Trending", "github-search": "GitHub 搜索",
               "hn": "Hacker News", "v2ex": "V2EX", "linuxdo": "Linux.do", "forum/google": "Google AI 开发者论坛", "forum/grok": "Grok 社区论坛",
-              "producthunt": "Product Hunt", "arena": "Arena",
-              "papers": "Hugging Face 每日论文",
-              "hf-blog": "Hugging Face 博客", "terminal-bench": "Terminal-Bench",
-              "skills": "skills.sh", "models": "Hugging Face 热门模型", "news/the-verge": "The Verge"}
+              "producthunt": "Product Hunt", "papers": "Hugging Face 每日论文",
+              "hf-blog": "Hugging Face 博客", "models": "Hugging Face 热门模型", "news/the-verge": "The Verge"}
     for row in db.execute("""
         SELECT e.feed, e.item, f.observed AS first_seen, l.observed, e.last_run
         FROM channel_entries e JOIN channel_runs f ON e.first_run=f.id
@@ -137,13 +133,11 @@ def observations(db, sources, snapshots=None):
     """):
         item = Signal(**json.loads(row["item"]))
         feed = row["feed"]
-        # Dropped on 2026-12-14; rows saved by older runs stay out of results.
-        if feed == "weekly" or (titled(feed) and is_changelog(item.title, item.url)):
+        # Rows saved by older runs stay out of results.
+        if feed in DROPPED or (titled(feed) and is_changelog(item.title, item.url)):
             continue
         if item.metrics.get("replaced_by"):
             continue  # Its author edited the post. The newer version is an entry of its own.
-        if feed == "skills" and (match := matched.get((item.uid, item.metrics["origin"].casefold()))):
-            item.metrics["same_day_rank"] = dict(repo_id=match[0], day=match[1])
         if feed.startswith("github/"):
             labels[feed] = "GitHub 项目页"
             latest = db.execute("SELECT max(id) FROM channel_runs WHERE feed=?", (feed,)).fetchone()[0]
@@ -198,21 +192,10 @@ def _sole_page(ref):
     return pages.pop() if len(pages) == 1 else ""
 
 
-def _identity(ref, repo_ids, ranked, checked, published=frozenset()):
+def _identity(ref, repo_ids, checked, published=frozenset()):
     item = ref.item
-    if ref.feed in ("terminal-bench", "arena"):
-        return ("benchmark", item.uid)
     if ref.feed == "models":
         return ("model", item.metrics["group"])
-    if ref.feed == "skills":
-        name = item.metrics["origin"].casefold()
-        # Require both a visible skill card naming the exact repository and
-        # an unambiguous same-day GitHub ID. A site or skill name alone is not a repo.
-        ids = repo_ids.get(name, set())
-        previous = item.metrics.get("same_day_rank", {})
-        if ("/" in name and len(ids) == 1
-                and ((name, ref.day) in ranked or previous.get("repo_id") in ids)):
-            return ("repo-id", str(next(iter(ids))))
     if ref.channel == "wechat":
         return ("wechat", item.uid)
     if ref.feed == "producthunt":
@@ -265,26 +248,23 @@ def _order(ref):
 def group(records, repo_ids=None):
     records = list(records)
     ids = defaultdict(set)
-    ranked, checked = set(), set()
+    checked = set()
     for name, rid in repo_ids or ():
         ids[name.casefold()].add(rid)
     for ref in records:
         if ref.channel == "github" and (rid := ref.item.metrics.get("repo_id")):
             name = ref.item.metrics["repo"].casefold()
             ids[name].add(rid)
-            if ref.item.metrics.get("homepage") is True:
-                if not ref.item.metrics.get("review"):
-                    checked.add((name, ref.day))
-            elif ref.item.metrics.get("observed"):
-                ranked.add((name, ref.day))
+            if ref.item.metrics.get("homepage") is True and not ref.item.metrics.get("review"):
+                checked.add((name, ref.day))
     groups = defaultdict(list)
     for ref in records:
         if ref.channel != "x":
-            groups[_identity(ref, ids, ranked, checked)].append(ref)
+            groups[_identity(ref, ids, checked)].append(ref)
     published = frozenset(groups)
     for ref in records:
         if ref.channel == "x":
-            groups[_identity(ref, ids, ranked, checked, published)].append(ref)
+            groups[_identity(ref, ids, checked, published)].append(ref)
     _join_paper_projects(groups, ids)
     return [Event(key, sorted(items, key=_order)) for key, items in groups.items()]
 
@@ -460,8 +440,6 @@ def from_archive(db, sources):
     # Detect name reuse even if the older repository is outside the selected window.
     ids = []
     snapshots = {}
-    if db.execute("PRAGMA table_info(skill_matches)").fetchone():
-        ids.extend(db.execute("SELECT DISTINCT repo,repo_id FROM skill_matches"))
     for table in ("github_search", "github_trending"):
         if "repo_id" in {r[1] for r in db.execute(f"PRAGMA table_info({table})")}:
             for repo, rid, observed in db.execute(f"""

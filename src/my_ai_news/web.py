@@ -150,8 +150,6 @@ def _records(db, sources):
     baseline = {"official/" + feed: seen for feed, seen in db.execute(
         "SELECT source,min(observed) FROM runs WHERE status='baseline' GROUP BY source")}
     for ref in observations(db, sources):
-        if ref.channel in judge.BOARDS:
-            continue
         m = judge._from_evidence(ref, heads, supplements)
         metrics = ref.item.metrics
         excluded = ""

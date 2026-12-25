@@ -35,7 +35,7 @@ class GatherTest(TestCase):
                 patch("my_ai_news.gather.collect_feed", return_value=True) as collect:
             self.assertEqual(self.call()[0], 0)
         self.assertEqual({call.args[1] for call in collect.call_args_list},
-                         {"trending", "github-search", "hn", "reddit/example", "v2ex", "papers", "hf-blog"})
+                         {"trending", "github-search", "hn", "reddit/example", "papers", "hf-blog"})
 
     def test_collect_together_one_failure_does_not_skip_next_source_or_publish(self):
         self.client.get.side_effect = [feed("new"), CollectionError("未连通"), page(paper())]
@@ -453,39 +453,6 @@ class GatherTest(TestCase):
             self.assertEqual([i["title"] for i in posts], ["all", "mixed", "unknown", "outside"])
             self.assertEqual([i["metrics"]["all_hf"] for i in posts], [True, False, False, False])
 
-    def test_only_linked_skills_with_distinct_origins_are_saved(self):
-        from test_skills import listing, URL
-
-        self.client.get.return_value = listing()
-        code, out, _ = self.call("--channel", "skills")
-        self.assertEqual(code, 0)
-        self.assertIn("折叠 1 项", out)
-        self.client.get.assert_called_once_with(URL)
-        with read_database(self.directory) as db:
-            items = [json.loads(r[0]) for r in db.execute("SELECT item FROM channel_entries ORDER BY rowid")]
-            self.assertEqual([i["uid"] for i in items], ["owner/tools/agent", "site.example/agent"])
-            self.assertEqual([i["title"] for i in items], ["agent", "agent"])
-            self.assertEqual([i["metrics"]["rank"] for i in items], [1, 3])
-            self.assertFalse(any(i["published"] for i in items))
-
-    def test_bench_shared_url_and_tied_rank_do_not_identify_a_result(self):
-        from test_terminal_bench import EMPTY, VERSION, RESULTS
-
-        raw = (VERSION + RESULTS).encode()
-        self.client.get.side_effect = [raw, raw.replace(b"50%", b"49%"), EMPTY.encode(),
-                                       raw.replace(b"1.3", b"1.4")]
-        args = ("--channel", "terminal-bench", "--browser")
-        self.assertIn("首次入库 3", self.call(*args)[1])
-        self.assertIn("首次入库 0", self.call(*args)[1])
-        self.assertEqual(self.call(*args)[0], 1)
-        self.assertIn("首次入库 3", self.call(*args)[1])
-        with read_database(self.directory) as db:
-            rows = [json.loads(r[0]) for r in db.execute("SELECT item FROM channel_entries ORDER BY rowid")]
-            self.assertEqual(len(rows), 6)
-            self.assertEqual(len({i["url"] for i in rows}), 1)
-            self.assertFalse(any(i["published"] for i in rows))
-            self.assertEqual(rows[0]["metrics"]["rate"], "49% ± 1.4%")
-
     def test_models_keep_original_links_and_stop_before_any_gated_selection(self):
         from test_models import NAMES, home, detail
 
@@ -502,7 +469,6 @@ class GatherTest(TestCase):
 
     def test_every_reading_of_a_board_is_kept_row_by_row_also_what_never_became_an_entry(self):
         from test_models import detail, home
-        from test_terminal_bench import EMPTY, VERSION, RESULTS
 
         names = ("Lab/App", "Lab/Small", "Lab/Extension", "Lab/Gated", "Lab/Bare")
 
@@ -534,30 +500,19 @@ class GatherTest(TestCase):
             self.assertIs(read[0][3][2]["gated"], True)  # Listed with that said, and never opened.
             self.assertEqual(read[0][4][2], {})  # An odd value stays empty.
 
-        # A board whose rows are all entries keeps what each reading said about them. The entry holds the newest.
-        raw = (VERSION + RESULTS).encode()
-        self.client.get.side_effect = [raw, raw.replace(b"50%", b"49%"), EMPTY.encode()]
-        args = ("--channel", "terminal-bench", "--browser")
-        self.assertEqual([self.call(*args)[0] for _ in range(3)], [0, 0, 1])
-        with read_database(self.directory) as db:
-            rows = [(r["run"], r["rank"], json.loads(r["metrics"])["rate"]) for r in db.execute(
-                "SELECT * FROM channel_readings WHERE feed='terminal-bench' ORDER BY run, rowid")]
-            self.assertEqual([rank for _, rank, _ in rows], [1, 1, 3, 1, 1, 3])
-            self.assertEqual([rate for _, _, rate in rows], ["50% ± 1.4%", "50% ± 1.4%", "35% ± 1.4%",
-                                                             "49% ± 1.4%", "49% ± 1.4%", "35% ± 1.4%"])
-            self.assertEqual(len({run for run, _, _ in rows}), 2)
         # Anything that is not a board has an entry and nothing else. A board never keeps half a reading.
         with database(self.directory) as db:
             _record(db, "hn", "now", Batch([Signal("1", "Post", "https://example.org/post", metrics={"rank": 1})]))
             self.assertFalse(db.execute("SELECT 1 FROM channel_readings WHERE feed='hn'").fetchall())
             before = db.execute("SELECT count(*) FROM channel_readings").fetchone()[0]
-            row = Signal("m", "Model", "https://example.org/m", metrics={"rank": "first"})
+            row = Signal("m", "Model", "https://example.org/m")
             for board in [(("m", 1, {}), ("m", 2, {})), (("", 1, {}),)]:
                 with self.assertRaises(CollectionError):
                     _record(db, "models", "now", Batch([row], board=board))
             self.assertEqual(db.execute("SELECT count(*) FROM channel_readings").fetchone()[0], before)
-            _record(db, "arena", "now", Batch([row]))
-            self.assertEqual(db.execute("SELECT rank, metrics FROM channel_readings WHERE feed='arena'").fetchone()[:],
+            # A rank that is not a whole number stays in what the board said only.
+            _record(db, "models", "now", Batch([row], board=(("m", "first", {"rank": "first"}),)))
+            self.assertEqual(db.execute("SELECT rank, metrics FROM channel_readings ORDER BY run DESC").fetchone()[:],
                              (None, '{"rank": "first"}'))
 
     def test_after_days_without_a_search_snapshot_the_run_says_how_far_back_it_asked(self):

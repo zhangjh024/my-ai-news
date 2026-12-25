@@ -272,6 +272,10 @@ def report(directory, config, now, days=7) -> str:
     requests = sum(json.loads(row["detail"]).get("requests", 0) for row in by_task.get("x", ()))
     if requests:
         lines += ["", f"X 固定账号共发出 {requests} 次 FxTwitter 请求。"]
+    reddit = [json.loads(row["detail"]) for row in by_task.get("reddit", ())]
+    if calls := sum(entry.get("requests", 0) for entry in reddit):
+        items = sum(entry.get("items", 0) for entry in reddit)
+        lines += ["", f"Redlisten 日常采集共请求 {calls} 次，返回 {items} 条，含重试和重复帖。"]
     with library(directory) as raw:
         if daily._has(raw, "channel_runs"):
             shared = _overlaps(raw, since)

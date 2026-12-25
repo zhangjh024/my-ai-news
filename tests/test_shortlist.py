@@ -140,12 +140,12 @@ class TestShortlist(TestCase):
 
     def test_dated_discussions_precede_single_board_snapshots_in_review(self):
         with database(self.root) as db:
-            _record(db, "skills", NOW, Batch([
-                Signal("a", "New skill", "https://skills.sh/a", metrics=dict(rank=1, origin="lab/repo"))]))
+            _record(db, "models", NOW, Batch([
+                Signal("lab/a", "New model", "https://huggingface.co/lab/a", metrics=dict(rank=1, group="lab/a"))]))
             _record(db, "wechat/News", "2026-02-01", Batch([
                 Signal("b", "AI 讨论", "https://example.org/story", "2026-01-30")]))
         rows = self.query(level="review")["items"]
-        self.assertEqual([s["title"] for s in rows], ["Ask HN: Claude?", "AI 讨论", "New skill"])
+        self.assertEqual([s["title"] for s in rows], ["Ask HN: Claude?", "AI 讨论", "New model"])
 
     def test_cli_never_fetches_or_changes_the_archive(self):
         data = self.root / "news.sqlite3"

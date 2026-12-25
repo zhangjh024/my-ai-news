@@ -53,12 +53,9 @@ timeout = "45m"
 # timeout 是这一项最长运行多久，超过就结束它并记为超时。
 
 [[task]]
-id = "v2ex"            # 最新主题全表
+id = "v2ex"            # 2026-12-24 起不再采集，原因见 docs/decisions/communities.md。每个任务都要在配置里，所以留着这一项
 every = "30m"
-
-[[task]]
-id = "forum-google"    # Google AI 开发者论坛：当前活动页和新帖订阅
-every = "30m"
+enabled = false
 
 [[task]]
 id = "techmeme"        # 当前首页全部列表，按新闻清单的范围收录
@@ -141,10 +138,16 @@ every = "24h"
 offset = "1h"
 
 [[task]]
-id = "reddit"          # 按版块回查前几个完整 UTC 日。最近 7 天没读成功的日子一并补读
+id = "reddit"          # 每天读一次清单里各版块的周榜，保留至少 50 分的主帖
 every = "24h"
 offset = "2h"
-back = 4
+source = "redlisten"   # 免费版，密钥放在 ~/.config/my-ai-news/redlisten.key
+back = 4               # 只在手动切回 arctic-shift 时生效，按完整 UTC 日回查
+
+[[task]]
+id = "forum-google"    # 每天读一次 Google AI 开发者论坛近 7 天热门榜，保留整个主题至少 20 赞的主帖
+every = "24h"
+offset = "2h"
 
 [[task]]
 id = "producthunt"     # 浏览器任务：太平洋时间刚结束的日榜，再复查前一日
@@ -158,8 +161,8 @@ every = "24h"
 offset = "9h"
 
 [[task]]
-id = "x-discover"      # X 名单外发现。每天消耗 Grok Bot 和 Build 各一次搜索额度，确认要用再启用
+id = "x-discover"      # X 名单外发现。2026-12-24 起启用，每天用掉 Grok Bot 和 Build 各一次搜索额度。没配置 Grok 的电脑写 enabled = false
 every = "24h"
 offset = "10h"
-enabled = false
+enabled = true
 timeout = "40m"

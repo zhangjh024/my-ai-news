@@ -35,8 +35,7 @@ GRACE = 3.0  # Seconds what a command started gets to stop by itself once the co
 # Every task the routine knows, in the order they are shown: title, seconds before it is ended, and whether
 # it can only be done in a browser. How often each runs is in the config file and nowhere else.
 KINDS = {
-    "v2ex": ("V2EX", 300, False), "forum-google": ("Google AI 开发者论坛", 300, False),
-    "techmeme": ("Techmeme", 300, False), "jike": ("即刻", 300, False),
+    "v2ex": ("V2EX", 300, False), "techmeme": ("Techmeme", 300, False), "jike": ("即刻", 300, False),
     "news": ("新闻媒体常规入口", 1200, False), "models": ("Hugging Face 热门模型", 300, False),
     "official": ("官网", 1800, False), "wechat-frequent": ("公众号高频号", 600, False),
     "wechat": ("公众号", 1800, False), "x": ("X 固定账号", 2400, False),
@@ -46,11 +45,12 @@ KINDS = {
     "papers-recheck": ("Hugging Face 每日论文回查", 600, False),
     "hf-blog": ("Hugging Face 博客", 300, False), "linuxdo": ("Linux.do", 2700, True),
     "github-search": ("GitHub 新仓库搜索", 900, False), "reddit": ("Reddit", 900, False),
+    "forum-google": ("Google AI 开发者论坛", 300, False),
     "producthunt": ("Product Hunt", 2700, True), "news-chrome": ("六家媒体 Chrome 补采", 2700, True),
     "x-discover": ("X 名单外发现", 2400, False),
 }
 OPTIONS = {"news": {"pages": int}, "official": {"browser": bool}, "wechat-frequent": {"accounts": list},
-           "hn-recheck": {"days": list}, "papers-recheck": {"back": int}, "reddit": {"back": int},
+           "hn-recheck": {"days": list}, "papers-recheck": {"back": int}, "reddit": {"back": int, "source": str},
            "producthunt": {"back": int}}
 STAGES = {"official": "官网初筛", "github": "GitHub 初筛和 README 复核", "papers": "论文初筛和解读",
           "wechat": "公众号全文处理", "community": "社区帖初筛、补正文和读正文", "news": "新闻初筛",
@@ -271,6 +271,8 @@ def _config(data) -> Config:
     days = tasks["hn-recheck"].options.get("days", [1, 2, 3, 6])
     if not all(type(n) is int and 1 <= n <= 30 for n in days):
         raise ValueError("hn-recheck 的 days 要写 1 到 30 之间的整数")
+    if tasks["reddit"].options.get("source", "redlisten") not in ("redlisten", "arctic-shift"):
+        raise ValueError("reddit 的 source 要写 redlisten 或 arctic-shift")
     if any(tasks[name].options.get("back", 1) > most for name, most in (("reddit", 7), ("papers-recheck", 14),
                                                                          ("producthunt", 7))):
         raise ValueError("reddit 的 back 最多 7，papers-recheck 最多 14，producthunt 最多 7")

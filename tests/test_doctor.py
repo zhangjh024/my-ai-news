@@ -13,8 +13,9 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase, skipIf
 from unittest.mock import patch
 
-from my_ai_news import (brief_clients, catalog, doctor, github_review, judge, reader_zh, state, wechat, wechat_review,
-                        x_discover)
+# Load modules that derive their paths before the tests replace judge.DOC and Path.home.
+from my_ai_news import (brief_clients, catalog, doctor, github_review, judge, news_review, reader_zh, redlisten,
+                        state, wechat, wechat_review, x_discover)
 from my_ai_news.__main__ import main
 
 LOGIN = dict(loggedIn=True, authMethod="claude.ai", apiProvider="firstParty", subscriptionType="pro")
@@ -42,6 +43,7 @@ class TestDoctor(TestCase):
         self.reader.write_text("#!/bin/sh\nexit 9\n")
         self.reader.chmod(0o700)
         self.enterContext(patch.object(Path, "home", return_value=self.root))
+        self.enterContext(patch.object(redlisten, "KEY_FILE", self.root / "redlisten.key"))
         self.enterContext(patch.object(state, "DEFAULT_DIR", self.data))
         self.enterContext(patch.object(doctor, "CHROME", {sys.platform: str(self.chrome)}))
         self.enterContext(patch.object(reader_zh, "MODEL", self.model))
@@ -88,6 +90,9 @@ class TestDoctor(TestCase):
 
     def test_ready_machine_passes_and_nothing_is_written(self):
         self.connect_bot()
+        credential = self.root / "redlisten.key"
+        credential.write_text("rl_live_" + "test" * 7)
+        credential.chmod(0o600)
         with closing(sqlite3.connect(self.data / "news.sqlite3")) as db:
             db.execute("CREATE TABLE runs (id INTEGER)")
         before = {p: p.stat().st_mtime_ns for p in self.root.rglob("*")}
@@ -95,6 +100,8 @@ class TestDoctor(TestCase):
         self.assertEqual((code, marks["✗"], marks["-"]), (0, set(), set()), self.text)
         self.assertLessEqual(OPTIONAL | SOURCES, marks["✓"])
         self.assertIn("筛选库还没建", self.notes["SQLite 数据库"])
+        self.assertIn("Redlisten 密钥已配置", self.notes["社区"])
+        self.assertNotIn(credential.read_text(), self.text)
         self.assertEqual({p: p.stat().st_mtime_ns for p in self.root.rglob("*")}, before)
 
     def test_missing_optional_tools_are_explained_but_never_fail(self):
@@ -107,6 +114,7 @@ class TestDoctor(TestCase):
         self.assertEqual((code, marks["✗"], marks["-"]), (0, set(), OPTIONAL), self.text)
         self.assertLessEqual(SOURCES, marks["✓"])
         self.assertIn("首次采集时自动创建", self.notes["数据目录"])
+        self.assertIn("redlisten.key", self.notes["社区"])
         self.assertFalse(self.data.exists())
         self.assertIn("标 - 的 8 项是可选的", self.text)
         self.assertIn("wechat-review --client local", self.notes["公众号本机处理程序"])

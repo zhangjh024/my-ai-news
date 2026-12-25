@@ -34,8 +34,7 @@ class TestEventIdentity(TestCase):
         home = "https://example.org/"
         rows = [ref("hn", home, uid="1"), ref("hn", home, uid="2"),
                 ref("wechat/A", home + "share?idx=1", uid="a:4:1"),
-                ref("wechat/A", home + "share?idx=2", uid="a:4:2"),
-                ref("terminal-bench", home, uid="model-A"), ref("terminal-bench", home, uid="model-B")]
+                ref("wechat/A", home + "share?idx=2", uid="a:4:2")]
         self.assertEqual(len(group(rows)), len(rows))
 
     def test_launches_listed_under_one_product_page_stay_apart(self):
@@ -71,24 +70,6 @@ class TestEventIdentity(TestCase):
         self.assertEqual(events[0].primary.day, "2026-02-02")
         self.assertEqual(events[0].primary.item.published, "2026-01-02")
 
-    def test_skills_need_visible_repository_full_name_and_same_day_unambiguous_id(self):
-        def repo(stamp, rid=1):
-            return ref("trending", "https://github.com/Owner/Tools", repo="Owner/Tools",
-                       observed=stamp, repo_id=rid)
-
-        def skill(origin, name="build"):
-            return ref("skills", f"https://www.skills.sh/{origin}/{name}", title=name, origin=origin)
-
-        items = [skill("owner/tools"), skill("owner/tools", "test"),
-                 skill("team/tools"), skill("tools.dev")]
-        groups = group([*items, repo(NOW)])
-        self.assertEqual(len(groups), 3)
-        self.assertEqual(groups[0].primary.feed, "trending")
-        self.assertEqual([i.item.title for i in groups[0].sources[1:]], ["build", "test"])
-        self.assertEqual(len(group([*items, repo("2026-02-02T23:59:59Z")])), 5)
-        self.assertEqual(len(group([*items, repo(NOW, None)])), 5)
-        self.assertEqual(len(group([*items, repo(NOW)], [("owner/tools", 2)])), 5)
-
     def test_quantized_groups_use_the_checked_parent_and_keep_originals(self):
         refs = [ref("models", "https://huggingface.co/" + slug, slug, slug, group=key) for slug, key in
                 [("org/q", "lab/base"), ("lab/base", "lab/base"), ("org/adapter", "org/adapter")]]
@@ -96,48 +77,6 @@ class TestEventIdentity(TestCase):
         self.assertEqual(a.title, "lab/base")
         self.assertEqual(len(a.sources), 2)
         self.assertEqual(b.title, "org/adapter")
-
-    def test_refreshing_either_board_retains_only_witnessed_skill_matches(self):
-        def skill(uid):
-            return Signal(uid, uid, "https://www.skills.sh/lab/app/" + uid, metrics=dict(origin="lab/app"))
-
-        def repo(stamp, rid=30):
-            return Signal(str(rid), "Lab/App", "https://github.com/Lab/App",
-                          metrics=dict(observed=stamp, repo="Lab/App", repo_id=rid))
-
-        later = "2026-02-04T01:00:00Z"
-        for first in ("trending", "skills"):
-            root = Path(self.enterContext(TemporaryDirectory()))
-            with self.subTest(first=first), database(root) as db:
-                db.executescript(_SCHEMA)
-                _record(db, "trending", NOW, Batch([repo(NOW)]))
-                _record(db, "skills", NOW, Batch([skill("build")]))
-                self.assertEqual(len(from_archive(db, [])), 1)
-                if first == "skills":
-                    _record(db, first, later, Batch([skill("build"), skill("new")]))
-                else:
-                    _record(db, first, later, Batch([repo(later)]))
-                events = from_archive(db, [])
-                self.assertEqual(len(events), 2 if first == "skills" else 1)
-                project, = [e for e in events if e.key == ("repo-id", "30")]
-                _, linked = project.sources
-                self.assertEqual(linked.item.uid, "build")
-                self.assertEqual(linked.item.metrics["same_day_rank"], dict(day=NOW[:10], repo_id=30))
-                _record(db, "trending", later, Batch([repo(later, 91)]))
-                self.assertTrue(all(len(e.sources) == 1 for e in from_archive(db, [])))
-
-    def test_no_overlap_inferred_from_days_between_skill_observations(self):
-        root = Path(self.enterContext(TemporaryDirectory()))
-        with database(root) as db:
-            db.executescript(_SCHEMA)
-            skill = Signal("s", "Skill", "https://www.skills.sh/lab/app/s", metrics=dict(origin="lab/app"))
-            repo = Signal("1", "lab/app", "https://github.com/lab/app",
-                          metrics=dict(repo_id=1, repo="lab/app", observed=NOW))
-            _record(db, "skills", "2026-02-02T10:00:00Z", Batch([skill]))
-            _record(db, "github-search", NOW, Batch([repo]))
-            _record(db, "skills", "2026-02-04T10:00:00Z", Batch([skill]))
-            self.assertEqual(len(from_archive(db, [])), 2)
-            self.assertEqual(db.execute("SELECT count(*) FROM skill_matches").fetchone()[0], 0)
 
     def test_community_project_needs_one_direct_link_matching_announcement_and_same_day_check(self):
         from dataclasses import replace

@@ -116,7 +116,7 @@ curl -fL https://argos-net.com/v1/translate-en_zh-1_9.argosmodel -o "$model_dir/
 ./news daily todo
 ```
 
-`daily run` 只做到期的事，做完就退出。各渠道多久采一次、每次读多大范围写在 [config/daily.toml](config/daily.toml)，比如 V2EX 每 30 分钟、官网每 6 小时、Reddit 每天回查前 4 个完整日。每天过了两个整点（默认本机时间 7 点和 19 点）后的第一次运行，接着做各渠道的初筛、补正文和复核、事件合并，并更新阅读页的译文。完整说明见[日常运行](docs/daily-run.md)。
+`daily run` 只做到期的事，做完就退出。各渠道多久采一次、每次读多大范围写在 [config/daily.toml](config/daily.toml)，比如 Techmeme 每 30 分钟、官网每 6 小时、Reddit 每天读一次近 7 天的周榜。每天过了两个整点（默认本机时间 7 点和 19 点）后的第一次运行，接着做各渠道的初筛、补正文和复核、事件合并，并更新阅读页的译文。完整说明见[日常运行](docs/daily-run.md)。
 
 - `--dry-run` 只看现在运行会做什么，集中处理到期时列出每一步和它用的客户端。`status` 看每个任务上次尝试和上次读全的时间、缺口和待办，把失败、部分完成、待人工和确认无新增分开显示。`report` 汇总最近几天的成功率、前后列表重合、复查新增和模型用量。
 - 每个任务是一条现有的采集或筛选命令，在单独的进程里运行，有时限。一个任务失败不影响别的，失败的只补没读到的部分，同一个时段最多再试 2 次。网站要求验证或限流后，6 小时内所有采集任务都不再请求这个网站，其余信源照常采。
@@ -134,11 +134,9 @@ curl -fL https://argos-net.com/v1/translate-en_zh-1_9.argosmodel -o "$model_dir/
   --channel hn --channel papers
 ```
 
-可以重复指定 `--channel`。省略时采集已接入的官网、GitHub 日榜和新仓库搜索、公众号清单里一级和二级的号、Hacker News、V2EX、社区清单里列出的 subreddit、Hugging Face 每日论文与博客。另可单独指定 `--channel models` 核对热门模型的公开卡片，入库的是前三名，首页 30 行的名次、点赞数和下载数每次另存一份。
+可以重复指定 `--channel`。省略时采集已接入的官网、GitHub 日榜和新仓库搜索、公众号清单里一级和二级的号、Hacker News、社区清单里列出的 subreddit、Hugging Face 每日论文与博客。V2EX 在 2026-12-24 从社区清单里去掉了，默认不采，`--channel v2ex` 还能单独读一次最新主题。另可单独指定 `--channel models` 核对热门模型的公开卡片，入库的是前三名，首页 30 行的名次、点赞数和下载数每次另存一份。
 
-[榜单](docs/sources/leaderboards/leaderboards.md)已暂停。默认采集、阅读页和增量提炼都跳过 Arena、skills.sh 和 Terminal-Bench。历史记录及其与 GitHub 项目的关联仍可用 `shortlist` 查看。手动采集需明确指定 `--channel skills`、`--channel terminal-bench --browser` 或 `--channel arena --arena-file 文件`。
-
-热门模型和这三个榜每次读取成功，榜上每一行的名次和读数都存进采集库的 `channel_readings` 表，按读取记录的编号对应 `channel_runs`。条目里只留最后一次的读数，这张表留着每一次的，用来比较前后两次。GitHub 和论文各有自己的快照表。
+热门模型每次读取成功，榜上每一行的名次和读数都存进采集库的 `channel_readings` 表，按读取记录的编号对应 `channel_runs`。条目里只留最后一次的读数，这张表留着每一次的，用来比较前后两次。GitHub 和论文各有自己的快照表。
 
 - `--source` 只限制官网。`--account` 只限制公众号，用清单全名，可重复。
 - 公众号默认采[公众号清单](docs/sources/wechat/wechat.md)里分级为一级和二级的号，目前 140 个，全部采一遍约 7 到 9 分钟。按篇过滤的号等程序能逐篇判断后再加入默认，现在只在用 `--account` 点名时采。清单里有行缺名称、订阅地址不对或分级不明时，整次采集不开始，提示行号。只读公开订阅，不访问微信原文。
@@ -146,10 +144,10 @@ curl -fL https://argos-net.com/v1/translate-en_zh-1_9.argosmodel -o "$model_dir/
 - GitHub 日榜每次采集都重读，同一个 UTC 日出现过的项目都保留，后来掉出榜单的也在，上榜天数按天计，一天读几次只算一次。新仓库搜索沿用同一 UTC 日首次保存的快照。上一份快照不在前一天时，这一次把建库日期的范围往前多查，断了几天就多查几天，最多多查 7 天，断档期间出了 7 天窗口的仓库还能补到一次。加 `--github trending` 或 `--github search` 只采其中一样。新仓库搜索用 GitHub 公开搜索接口取全部结果，结果不到 1000 个时几次请求读完，超过时按建库日期分天查，约 15 次请求、两分钟。接口用不了时改读网页搜索的前几页，`--github-pages` 设页数上限，默认 2 页。全部结果和语言、话题、许可证等字段都存进快照，交给筛选的只有今天第一次出现的仓库，和较前一日新增 star 最多的 20 个。疑似成批刷量的仓库照常交出，带上标记，筛选时归入待核对并写明原因。接口和日榜的原始响应另存在数据目录的 `raw/github/`，14 天后自动删除。
 - 可在 `--channel github` 后加 `--check-repo 作者/仓库名`，单独核对本地 Hacker News、V2EX 或 Google AI 开发者论坛主帖直接链接的仓库首页。只看公开项目、编号、简介与 README，不接受任意地址、具体 issue 或跳转。不会自动遍历主帖中的项目。
 - Hacker News 默认回看最近两个完整 UTC 日，按主帖编号更新。最近 7 天内没读成功过的日子会一起补读，隔几天才跑一次也不会漏。加 `--hn-date` 可指定发帖日，可重复，也可以是还没结束的当天。V2EX 只读最新主题窗口。两处都随列表保存主帖正文，Hacker News 只有站内帖和带说明的外链帖才有。不保存回复和用户名。
-- Reddit 不直接请求，改读第三方归档 [Arctic Shift](https://github.com/ArthurHeitmann/arctic_shift) 的公开接口，不要账号。默认采[社区清单](docs/sources/communities/communities.md)里地址形如 `https://www.reddit.com/r/名称/` 的行，清单里没有时跳过。也可用 `--channel reddit --subreddit LocalLLaMA` 点名，可重复。默认回看前三个完整 UTC 日，最近 7 天内没读成功过的日子会一起补读，按帖子编号更新，只保留读取时至少 50 分的帖子，加 `--reddit-date` 可指定发帖日，`--reddit-back 4` 改成回看前 4 个完整日。归档里昨天的帖子明显没收全时，会提示归档可能滞后。归档里的分数约 36 小时后才更新，较近两天的结果会在后面的运行里补全。存标题、链接、发帖时间、分数、评论数和主帖正文，不存用户名和评论。接口查询超时会等 10 秒重试一次，仍失败就记为缺口。归档服务本身出错时，这次不再请求其他版块和日期。这是个人维护的免费服务，不保证长期可用。
+- Reddit 默认用 [Redlisten 免费版](https://redlisten.com/docs) 读[社区清单](docs/sources/communities/communities.md#reddit-版块)里各版块的周榜。把密钥单独存入 `~/.config/my-ai-news/redlisten.key`，权限设为 `600`。运行 `./news gather --channel reddit`，可重复加 `--subreddit LocalLLaMA` 等选项点名。只留读取时至少 50 分的主帖，按编号更新。需要按 UTC 发帖日查 Arctic Shift 归档时用 `--reddit-date` 或 `--reddit-back`。配置、用量和失败处理见[如何收集 Reddit](docs/sources/communities/how-to-collect-reddit.md)。
 - Linux.do 的程序请求会遇到 Cloudflare 验证，所以由能操作本机 Chrome 的 agent 按[采集方法](docs/sources/communities/how-to-collect-linuxdo.md)读“当天热门”并写成 JSON 文件，再用 `--channel linuxdo --linuxdo-file 文件` 校验入库。程序不请求 linux.do，只保留点赞不少于 50 的主题，文件有一处通不过校验就整个拒收。这条渠道依赖 agent 的浏览器控制能力和用户已通过验证的登录状态，不在默认采集里。
-- Product Hunt 和 Arena 的程序请求也会遇到 Cloudflare 验证，做法和 Linux.do 一样：agent 按采集方法读页面写成文件，再用 `--channel producthunt --producthunt-file 文件` 或 `--channel arena --arena-file 文件` 校验入库。Product Hunt 读太平洋时间已结束那天的全部发布榜，只收票数不少于 50 的产品，见[方法](docs/sources/communities/how-to-collect-producthunt.md)。Arena 读文本、WebDev、Agent、文生图、文生视频五个子榜的前 15 名，见[方法](docs/sources/leaderboards/how-to-collect-arena.md)。都不在默认采集里。
-- 用 `--channel forum` 单独采集 Google AI 开发者论坛和 Grok 社区论坛，可用 `--forum google` 或 `--forum grok` 只采一个。Google 论坛只取最新活动页与新帖订阅中编号、链接、标题、分类都吻合的主题，旧帖有新回复和不同语言的标题都会影响覆盖。Grok 论坛读 Announcements、Discussions、Guides、Showcase 四个栏目的订阅，不收 Support、Ideas、账单和扩展认证申请。两个论坛都按原帖时间取日，保存订阅里带的主帖正文和主帖中直接引用的 GitHub 链接，不读取回复或外链。
+- Product Hunt 的程序请求也会遇到 Cloudflare 验证，做法和 Linux.do 一样：agent 按采集方法读页面写成文件，再用 `--channel producthunt --producthunt-file 文件` 校验入库。读太平洋时间已结束那天的全部发布榜，只收票数不少于 50 的产品，见[方法](docs/sources/communities/how-to-collect-producthunt.md)。不在默认采集里。
+- 用 `--channel forum` 单独采集 Google AI 开发者论坛和 Grok 社区论坛，可用 `--forum google` 或 `--forum grok` 只采一个。Google 论坛只读近 7 天的[热门榜](https://discuss.ai.google.dev/top?period=weekly)，收整个主题至少 20 赞的主帖，赞数含回复得到的赞，[新帖多是个人求助，不收](docs/decisions/communities.md#2026-12-24-google-ai-开发者论坛只收周热门)。Grok 论坛读 Announcements、Discussions、Guides、Showcase 四个栏目的订阅，不收 Support、Ideas、账单和扩展认证申请。两个论坛都按原帖时间取日，保存订阅里带的主帖正文和主帖中直接引用的 GitHub 链接，不读取回复或外链。
 - 用 `--channel jike` 单独查即刻的 AI探索站，可用 `--circle 人工智能讨论组` 等清单全名指定圈子。每个圈子只读公开首页，入选帖子保留完整文字、原帖地址和互动计数。阅读页悬停卡片和详情都能看全文。只有摘录的旧帖再次采到时会补存正文。帖子按创建时间取日，首页可能漏帖。
 - 发现 X 英文社区近 48 小时的 AI 动态时，Claude Code、Codex 和终端共用[同一条命令](docs/sources/x/x-discover.md)。`./news x-discover --preview` 查看提示词，`--check` 离线检查。`./news x-discover --once 任务名` 让 Grok Bot 和 Build 各独立搜索一次，按主帖 ID 合并，再由 FxTwitter 逐条重读原帖后入库。用 `--verify 任务名` 离线复核，`--save 任务名` 补存。
 - `--channel x` 需明确指定。默认通过第三方免费服务 [FxTwitter](https://docs.fxembed.com/api/twitter/) 读 [X 清单](docs/sources/x/x.md)里的全部账号，不用登录，一轮约 10 分钟，读完一个账号就存一个。它有免费次数限制，每个 IP 每分钟最多 1000 次，一轮用 150 到 200 次。默认往回读 48 小时，停采更久时自动从上次读全的时刻接着读。用 `--x-handle` 点名，`--x-hours` 指定只读多久。收原创、引用、作者自己的线程，以及 200 个字符以上或 1000 赞以上的回复。清单加了账号后运行 `./news x-accounts --fill` 查数字 ID。[收什么、怎么看结果、改名怎么办](docs/sources/x/how-to-collect-x.md#固定名单用-fxtwitter-采)。
@@ -158,7 +156,7 @@ curl -fL https://argos-net.com/v1/translate-en_zh-1_9.argosmodel -o "$model_dir/
 - Bloomberg、Reuters、WSJ、FT、纽约时报和华盛顿邮报用 `./news news-chrome plan` 查看任务。Codex 和 Claude Code 按[六家媒体补采流程](docs/sources/news/chrome.md)操作获准使用的本机 Chrome，预览后与 RSS、Techmeme 记录合并入库。用 `./news news-chrome status` 核对数量和断点。采集不调用模型，初筛另选一个客户端。
 - 每日论文默认读首页显示的一期。用 `--channel papers --papers-date YYYY-MM-DD` 可补查一个上榜日。加 `--papers-back 2` 会沿页面给出的上一期再重读 2 期，之后遇到本地没存过的期次接着补，一次最多 14 期。页面日期不符会提示缺口，不把跳转后的榜单当成请求日的新一期。
 - 核对论文与新项目时，可在指定 GitHub 或论文渠道后加 `--check-paper-repo 论文编号`。只对本地论文榜和新仓库搜索共同出现的项目，多读一个公开仓库首页。只核对 README 里的论文链接，不请求链接目标或下载代码。仅凭仓库同名不合并。
-- V2EX、两个论坛、即刻、公众号订阅、Hugging Face 博客和 Linux.do 只显示当前列表。这次读到的和上次没有一条相同时，采集提示里会写明，并在采集库的 `channel_gaps` 里记下这段时间，`./news daily status` 能查到。Google 论坛每次只留下订阅里的一小部分，所以按订阅里的全部主题比。
+- 两个论坛、即刻、公众号订阅、Hugging Face 博客和 Linux.do 只显示当前列表。这次读到的和上次没有一条相同时，采集提示里会写明，并在采集库的 `channel_gaps` 里记下这段时间，`./news daily status` 能查到。Google 论坛每次只留下热门榜里的几帖，所以按榜上的全部主题比。
 - 数据写入同一目录的 SQLite。首次入库可能包含历史文章。单个来源失败后继续其他来源，命令以非零状态退出。可用 `--skip-host` 跳过已知受限的主机。采集不生成日报。
 
 ## 新闻初筛
@@ -289,7 +287,7 @@ curl -fL https://argos-net.com/v1/translate-en_zh-1_9.argosmodel -o "$model_dir/
 ./news shortlist --data-dir "$trial" --channel github --level review --json
 ```
 
-`shortlist` 只读本地库，不联网，不改进度。默认看最近七个 UTC 日（含当天），用 `--since YYYY-MM-DD` 调整起始日。按主出处取日，论文用上榜日，榜单用观察日，原始发表时间保留在各自的记录中。这是候选复核结果，含首次建库的历史样本。
+`shortlist` 只读本地库，不联网，不改进度。默认看最近七个 UTC 日（含当天），用 `--since YYYY-MM-DD` 调整起始日。按主出处取日，论文用上榜日，GitHub 和热门模型用观察日，原始发表时间保留在各自的记录中。这是候选复核结果，含首次建库的历史样本。
 
 - 默认显示“优先”和“保留”。用 `--level priority`、`keep`、`review`、`skip` 或 `all` 查看优先、保留、待核对、略过或全部。每组都列出判断依据。只出现榜单名次、缺日期或归属不明的条目可能需要人工核对。
 - `--cross-platform` 只看多渠道重合。相同原文和同一发布的不同报道分别标明。用 `--channel` 找包含指定渠道的组，其他出处仍保留。用 `--json` 看各出处的原始标题、链接、日期、观察时间和指标。
@@ -325,7 +323,7 @@ curl -fL https://argos-net.com/v1/translate-en_zh-1_9.argosmodel -o "$model_dir/
 - `run` 和 `export` 只处理还没有判断的条目。明显的招聘、促销帖和疑似成批刷量的仓库由规则直接记下，不交给模型。公众号默认不导出，点名 `--channel wechat` 时才导出，用来人工修订。导出文件含公众号和新闻正文，要放在仓库以外。
 - `import` 逐行校验：编号是这次导出的，标签和角色在约定范围内，事实的原句和链接都能在素材里找到。通不过的行拒收并说明原因，命令返回非零。
 - 条目的素材或适用标准变了，条目会重新判断或导出，旧判断留着。第 3 版只扩大[新闻收录范围](docs/sources/news/how-to-collect-news.md#新闻收录范围)，其他渠道的第 2 版判断继续有效。人改过的判断不会被模型的盖掉。
-- 榜单快照和首次建库带进来、没有发布日期的官网历史条目都不导出。
+- 首次建库带进来、没有发布日期的官网历史条目不导出。
 - 还没做的：补材料、在 `shortlist` 里显示判断结果。
 
 ## 合并各渠道的同一件事
@@ -515,23 +513,6 @@ curl -fL https://argos-net.com/v1/translate-en_zh-1_9.argosmodel -o "$model_dir/
 使用[公众号清单](docs/sources/wechat/wechat.md)里的完整名称。每次只查一个公开订阅，按北京时间和推送批次列出标题、序号及订阅提供的原文链接。订阅可能滞后或只保留一批中的部分文章。序号有缺口时会提示，连续也不能证明已收齐。订阅里最早的一批只缺开头几篇时，单独注明已超出订阅保留的篇数，不算缺号。
 
 同标题的文章会显示篇数。若订阅还给出了相同的独立说明，会另外标明，原文链接逐篇保留。命令不访问微信原文，不调用 WeRSS，不保存数据，也不进入官网日报。
-
-## 核对 skills.sh 上的同名技能
-
-```sh
-./news skills
-./news skills --name agent-browser
-```
-
-只读取一次 Trending 公开页面，默认看列表前十项。`--name` 按完整名称查找，不区分大小写，保留不同仓库和网站来源。结果区分初始网页可见的卡片、折叠项和仅在页面数据里找到的项。只列页面实际给出的详情链接，不打开外链、不安装技能、不写库。安装读数的统计窗口没能核实，不能当作每天新增安装量。
-
-## 核对 Terminal-Bench 成绩
-
-```sh
-./news terminal-bench
-```
-
-只读首页当前的榜单版本和成绩表，保留并列名次、模型设置和 agent。页面只有占位行时会报错。本机具备下方的浏览器环境时，可直接用 `./news terminal-bench --browser` 等待表格显示。命令不访问模型链接，不写库，也不按发布日期推断新上榜。
 
 ## 可选的 Chrome 读取
 

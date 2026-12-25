@@ -1,4 +1,4 @@
-"""Reddit posts read from the Arctic Shift archive. Reddit itself is never requested."""
+"""Shared subreddit list and post format, plus dated lookups in the Arctic Shift archive."""
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -75,7 +75,7 @@ def _text(value, address):
     return MEDIA[0] if address.hostname == "i.redd.it" or address.path.startswith("/gallery/") else ""
 
 
-def _parse(row, name, start, end):
+def parse_post(row, name):
     pid, title, stamp = row["id"], row["title"], row["created_utc"]
     score, comments, url = row["score"], row["num_comments"], row.get("url") or ""
     if (any(type(n) is not int for n in (stamp, score, comments)) or comments < 0
@@ -84,8 +84,6 @@ def _parse(row, name, start, end):
             or not isinstance(row["subreddit"], str) or row["subreddit"].casefold() != name.casefold()):
         raise CollectionError("帖子编号、版块或热度格式异常")
     created = datetime.fromtimestamp(stamp, timezone.utc)
-    if not start <= created <= end:
-        raise CollectionError("帖子时间超出查询的发帖日")
     thread = f"https://www.reddit.com/r/{row['subreddit']}/comments/{pid}/"
     link, address = "", urlsplit(url)
     host = (address.hostname or "").lower()
@@ -129,9 +127,11 @@ def posts(client, name: str, day: date) -> list[Post]:
             rows = json.loads(_read(client, API + "?" + urlencode(query)))["data"]
             if not isinstance(rows, list) or len(rows) > _SIZE:
                 raise CollectionError("归档接口返回的结果格式异常")
-            page = [_parse(row, name, start, end) for row in rows]
+            page = [parse_post(row, name) for row in rows]
         except (AttributeError, TypeError, ValueError, KeyError, OverflowError, RecursionError) as exc:
             raise CollectionError("无法核对 Arctic Shift 返回的帖子数据") from exc
+        if any(not start <= p.created <= end for p in page):
+            raise CollectionError("帖子时间超出查询的发帖日")
         if any(a.created > b.created for a, b in zip(page, page[1:])):
             raise CollectionError("帖子没有按发帖时间排序")
         fresh = [p for p in page if p.id not in found and p.created < end]

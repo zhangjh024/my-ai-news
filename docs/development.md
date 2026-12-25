@@ -9,6 +9,7 @@
 - 整套测试：`PYTHONPATH=src .venv/bin/python -m unittest discover -s tests`。离线，不联网，不调用模型，约半分钟。
 - 只跑一个文件：在上面的命令后面加 `-p test_daily.py`。项目没装 pytest。
 - 测试里的网络用假客户端，数据库建在临时目录里。新功能照同一个文件里已有的写法补测试。
+- Reddit 周榜用独立的 HTTPS 连接。测试里同时替换 `redlisten.KEY_FILE` 和 `redlisten.HTTPSConnection`，只替换通用客户端挡不住它。测旧归档时明确指定 `--reddit-source arctic-shift` 或日期参数。
 - 测试要核对按本机时间显示的时刻时，先在测试里固定时区：`patch.dict(os.environ, TZ="America/New_York")` 加 `time.tzset()`，结束时再调一次 `time.tzset()` 恢复。不固定的话只在自己电脑的时区能通过，2026-12-23 日常运行的测试有 7 个漏了这一步。
 - 环境或某个渠道不对劲时运行 `./news doctor`，只读。
 
@@ -49,9 +50,8 @@ grep -m1 '"""' src/my_ai_news/*.py
 |---|---|
 | 命令行入口 | `__main__.py`，全部子命令和选项 |
 | 官网采集和 Markdown 日报 | `catalog.py`（配置和清单）、`collect.py`、`readers.py`（各类页面的解析）、`items.py`、`state.py`（原始库和断点）、`http.py`（请求和访问限制）、`schedule.py`、`report.py`、`audit.py` |
-| 多渠道统一采集 | `gather.py` 是入口。各渠道：`wechat.py`、`trending.py`、`github_search.py`、`github_readme.py`、`papers.py`、`hf_blog.py`、`models.py`、`discussions.py`（Hacker News、V2EX 和讨论页）、`forum.py`、`reddit.py`、`jike.py`、`media.py`、`raw_files.py` |
-| 浏览器读好再入库 | `linuxdo.py`、`producthunt.py`、`arena.py`，共用 `agent_files.py` 的校验 |
-| 已暂停的榜单 | `skills.py`、`terminal_bench.py` |
+| 多渠道统一采集 | `gather.py` 是入口。各渠道：`wechat.py`、`trending.py`、`github_search.py`、`github_readme.py`、`papers.py`、`hf_blog.py`、`models.py`、`discussions.py`（Hacker News、V2EX 和讨论页）、`forum.py`、`reddit.py`（版块、主帖和日期归档）、`redlisten.py`（Reddit 周榜）、`jike.py`、`media.py`、`raw_files.py` |
+| 浏览器读好再入库 | `linuxdo.py`、`producthunt.py`，共用 `agent_files.py` 的校验 |
 | X | 固定名单：`x_accounts.py`、`x_timeline.py`、`fxtwitter.py`。名单外发现和 Grok 退路：`x_discover.py`、`x_found.py`、`grok_build.py`、`x_posts.py` |
 | 新闻 | `news_text.py`（找文章、存正文）、`article.py`、`news_chrome.py`（六家媒体补采）、`news_review.py`（初筛） |
 | 初筛和判断 | `judge.py`（筛选库、导出导入和校验）、`judge_run.py`（通用筛选）、`official_review.py`、`official_body.py`（待核对的官网文章读原文）、`github_review.py`、`paper_review.py`、`paper_prompts.py`、`paper_numbers.py`、`wechat_review.py`、`community_review.py`、`community_body.py`、`brief_clients.py`（调用 Claude Code、Codex 和本机程序）、`briefs.py` |

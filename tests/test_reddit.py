@@ -1,5 +1,7 @@
 from contextlib import redirect_stdout, redirect_stderr
 from datetime import date, datetime, timedelta, timezone
+from email.message import Message
+import gzip
 from io import StringIO
 import json
 from pathlib import Path
@@ -8,7 +10,7 @@ from unittest import TestCase
 from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlsplit
 
-from my_ai_news import reddit
+from my_ai_news import reddit, redlisten
 from my_ai_news.__main__ import main
 from my_ai_news.http import CollectionError
 from my_ai_news.shortlist import select
@@ -29,6 +31,15 @@ def row(n, **kw):
 
 def reply(*rows):
     return json.dumps(dict(data=list(rows))).encode()
+
+
+def weekly(*rows, after=None, status=200, **headers):
+    response = MagicMock(status=status, headers=Message())
+    for key, value in headers.items():
+        response.headers[key.replace("_", "-")] = str(value)
+    data = dict(children=[dict(kind="t3", data=r) for r in rows], after=after)
+    response.read.return_value = gzip.compress(json.dumps(dict(kind="Listing", data=data)).encode())
+    return response
 
 
 def client(*replies):
@@ -129,6 +140,9 @@ class GatherTests(TestCase):
         self.listed.read_text.return_value = "| Reddit | https://www.reddit.com/ | 浏览器 | 全站 |\n"
         self.enterContext(patch("my_ai_news.catalog.load", return_value=[]))
         self.client = self.enterContext(patch("my_ai_news.http.Client"))
+        self.conn = self.enterContext(patch.object(redlisten, "HTTPSConnection"))
+        self.sleep = self.enterContext(patch.object(redlisten.time, "sleep"))
+        self.enterContext(patch.object(redlisten, "KEY_FILE", self.root / "test.key"))
 
     def call(self, *args):
         out, err = StringIO(), StringIO()
@@ -136,11 +150,127 @@ class GatherTests(TestCase):
                 redirect_stdout(out), redirect_stderr(err):
             return main(), out.getvalue(), err.getvalue()
 
+    def redlisten(self, *answers):
+        redlisten.KEY_FILE.write_text("rl_live_" + "test" * 7, encoding="ascii")
+        redlisten.KEY_FILE.chmod(0o600)
+        self.conn.return_value.getresponse.side_effect = answers
+        self.listed.read_text.return_value = f"| r/{NAME} | https://www.reddit.com/r/{NAME}/ | Redlisten | |\n"
+
+    def test_weekly_short_pages_are_checked_beyond_the_cutoff_and_rereads_refresh_posts(self):
+        now = datetime.now(timezone.utc).timestamp() - 600
+
+        def post(n, score, **kw):
+            return row(n, score=score, created_utc=now - n, **kw)
+
+        self.redlisten(
+            weekly(post(1, 51, id="t3_a1", title="A &amp; B", selftext="Full text", author="not-kept",
+                        url_overridden_by_dest="https://example.org/original"),
+                   post(2, 47), post(3, 49), post(4, 48), post(5, 50), after="t3_a5"),
+            weekly(post(5, 50), post(6, 52), post(7, 4), after="t3_a7"),
+            weekly(post(8, 25), post(9, 12), after="t3_a9", X_Quota_Limit=1000, X_Quota_Used=70,
+                   X_Items_Limit=50000, X_Items_Used=3201),
+            weekly(post(1, 60, selftext="Full"), post(3, 50), post(10, 400, selftext="[deleted]"),
+                   row(11, score=81, created_utc=now - 7 * 86400)))
+        code, out, err = self.call("--channel", "reddit")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("本入口首次入库 3", out)
+        self.assertIn("本轮请求 3 次，返回 10 条，本月预计还可用 929 次、46797 条", out)
+        self.assertEqual(self.sleep.call_count, 2)
+        self.assertTrue(all(c.args[0] == redlisten.HOST for c in self.conn.call_args_list))
+        calls = self.conn.return_value.request.call_args_list
+        self.assertEqual(calls[0].args, ("GET", f"/r/{NAME}/top.json?limit=50&t=week"))
+        self.assertTrue(calls[1].args[1].endswith("&after=t3_a5"))
+        self.assertTrue(calls[2].args[1].endswith("&after=t3_a7"))
+        self.assertTrue(calls[0].kwargs["headers"]["Authorization"].startswith("Bearer rl_live_"))
+        with read_database(self.root) as db:
+            first = json.loads(db.execute("SELECT item FROM channel_entries WHERE uid='a1'").fetchone()[0])
+            self.assertEqual(first["title"], "A & B")
+            self.assertNotIn("not-kept", str(first))
+        self.assertIn("本入口首次入库 1", self.call("--channel", "reddit")[1])
+        self.client.return_value.get.assert_not_called()
+        with read_database(self.root) as db:
+            self.assertEqual([r[0] for r in db.execute("SELECT query_day FROM channel_runs")], ["", ""])
+            self.assertEqual(db.execute("SELECT count(*) FROM channel_gaps").fetchone()[0], 0)
+            entries = {r[0]: json.loads(r[1]) for r in db.execute("SELECT uid,item FROM channel_entries")}
+            self.assertEqual(set(entries), {"a1", "a3", "a5", "a6"})
+            self.assertEqual(entries["a1"]["url"], "https://example.org/original")
+            self.assertEqual(entries["a1"]["metrics"]["points"], 60)
+            self.assertEqual(db.execute("SELECT body FROM channel_bodies").fetchone()[0], "Full text")
+            self.assertFalse(any("not-kept" in s or "rl_live_" in s for s in db.iterdump()))
+
+    def test_weekly_reading_extends_the_same_archive_entry_without_covering_another_date(self):
+        yesterday = datetime.now(timezone.utc).date() - timedelta(days=1)
+        stamp = int(datetime(yesterday.year, yesterday.month, yesterday.day, 12, tzinfo=timezone.utc).timestamp())
+        self.client.return_value.get.return_value = reply(row(1, created_utc=stamp, selftext="The full original"))
+        self.redlisten(weekly(row(1, created_utc=float(stamp), score=112, url="https://i.redd.it/a.png")))
+        self.assertEqual(self.call("--channel", "reddit", "--reddit-date", str(yesterday))[0], 0)
+        self.assertIn("本入口首次入库 0", self.call("--channel", "reddit")[1])
+        with read_database(self.root) as db:
+            self.assertEqual([r[0] for r in db.execute("SELECT query_day FROM channel_runs ORDER BY id")],
+                             [str(yesterday), ""])
+            item, = list(db.execute("SELECT item,body FROM channel_entries JOIN channel_bodies USING(feed,uid)"))
+            self.assertEqual((json.loads(item["item"])["metrics"]["points"], item["body"]), (112, "The full original"))
+
+    def test_no_key_or_skipped_host_never_falls_back_to_another_service(self):
+        args = ("--channel", "reddit", "--subreddit", NAME)
+        self.assertIn("redlisten.key", self.call(*args)[2])
+        self.redlisten()
+        redlisten.KEY_FILE.chmod(0o644)
+        self.assertIn("600", self.call(*args)[2])
+        self.assertIn("按指定跳过", self.call(*args, "--skip-host", redlisten.HOST)[2])
+        self.conn.assert_not_called()
+        self.client.return_value.get.assert_not_called()
+
+    def test_restriction_stops_all_boards_without_echoing_keys_or_following_redirects(self):
+        for status in (302, 401, 403, 429, 503):
+            with self.subTest(status=status):
+                self.conn.reset_mock()
+                response = weekly(status=status, Location="https://other.invalid/")
+                response.read.return_value = b"private server response"
+                self.redlisten(response)
+                code, out, err = self.call("--channel", "reddit", "--subreddit", NAME, "--subreddit", "OpenAI")
+                self.assertEqual((code, self.conn.call_count), (1, 1))
+                self.assertNotIn("private", out + err)
+                self.assertNotIn("rl_live_", out + err)
+                with read_database(self.root) as db:
+                    last = list(db.execute("SELECT status,stopped_host FROM channel_runs ORDER BY id DESC LIMIT 2"))
+                    self.assertEqual([tuple(r) for r in last], [("error", "" if status == 503 else redlisten.HOST)] * 2)
+
+    def test_stale_partial_malformed_and_stuck_lists_are_not_coverage(self):
+        recent = row(1, created_utc=datetime.now(timezone.utc).timestamp() - 3600)
+        for answers in ((weekly(),), (weekly(recent, X_Data_Partial=1),), (weekly(recent, X_Data_Stale=1),),
+                        (weekly(dict(recent, subreddit="Other")),), (weekly(recent, after="https://other.example"),),
+                        (weekly(recent, after="t3_a1"), weekly(recent, after="t3_a2")),
+                        (weekly(recent, after="t3_a1"), weekly(dict(recent, id="a2"), after="t3_a1"))):
+            with self.subTest(pages=len(answers)):
+                self.redlisten(*answers)
+                self.assertEqual(self.call("--channel", "reddit")[0], 1)
+        with read_database(self.root) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM channel_entries").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT count(*) FROM channel_runs WHERE status='ok'").fetchone()[0], 0)
+
+    def test_quota_ends_before_the_next_page_and_no_credentials_in_transport_errors(self):
+        recent = row(1, created_utc=datetime.now(timezone.utc).timestamp() - 3600)
+        for limit in (dict(X_Quota_Limit=1000, X_Quota_Used=999), dict(X_Items_Limit=50000, X_Items_Used=49955)):
+            self.redlisten(weekly(recent, after="t3_a1", **limit))
+            self.assertIn("免费额度不足", self.call("--channel", "reddit")[2])
+        self.redlisten(weekly(recent, X_Items_Limit=50000, X_Items_Used=49999))
+        self.assertIn("免费额度不足", self.call("--channel", "reddit")[2])
+        self.redlisten(weekly(status=429, Retry_After="604800"))
+        self.assertIn("最早重试", self.call("--channel", "reddit")[2])
+        self.redlisten(OSError("private header"))
+        code, out, err = self.call("--channel", "reddit")
+        self.assertEqual(code, 1)
+        self.assertNotIn("private", out + err)
+
     def test_bad_requests_stop_before_network_or_writing(self):
         today = datetime.now(timezone.utc).date()
         for args in (("--channel", "reddit"), ("--channel", "hn", "--subreddit", NAME),
                      ("--channel", "reddit", "--subreddit", "r/x"),
                      ("--channel", "hn", "--reddit-date", str(DAY)),
+                     ("--channel", "hn", "--reddit-source", "redlisten"),
+                     ("--channel", "reddit", "--reddit-source", "redlisten", "--reddit-back", "4"),
+                     ("--channel", "reddit", "--reddit-source", "redlisten", "--reddit-date", str(DAY)),
                      ("--channel", "reddit", "--subreddit", NAME, "--reddit-date", str(today))):
             with self.subTest(args=args):
                 self.assertEqual(self.call(*args)[0], 1)
@@ -180,13 +310,13 @@ class GatherTests(TestCase):
         self.assertEqual(levels[tool["title"]]["date_basis"], "发帖")
         self.assertEqual(levels[tool["title"]]["sources"][0]["label"], f"Reddit · r/{NAME}")
 
-    def test_default_looks_back_three_finished_days_and_an_empty_day_is_a_gap(self):
+    def test_archive_looks_back_three_finished_days_and_an_empty_day_is_a_gap(self):
         today = datetime.now(timezone.utc).date()
         stamp = lambda back: int(datetime(today.year, today.month, today.day, tzinfo=timezone.utc).timestamp()) - back * 86400
         self.listed.read_text.return_value = f"| r/{NAME} | https://www.reddit.com/r/{NAME}/ | Arctic Shift | |\n"
         self.client.return_value.get.side_effect = [
             reply(row(1, created_utc=stamp(1))), reply(), reply(row(3, created_utc=stamp(3)))]
-        code, out, err = self.call("--channel", "reddit")
+        code, out, err = self.call("--channel", "reddit", "--reddit-source", "arctic-shift")
         self.assertEqual(code, 1)
         self.assertEqual(out.count("保留 1"), 2)
         self.assertIn("没有读到帖子", err)
@@ -214,12 +344,13 @@ class GatherTests(TestCase):
         self.assertEqual(self.call(*old)[0], 0)
         get.reset_mock()
         get.side_effect = CollectionError("HTTP 500")
-        code, _, err = self.call("--channel", "reddit", "--subreddit", NAME, "--subreddit", "OpenAI")
+        archive = ("--channel", "reddit", "--reddit-source", "arctic-shift", "--subreddit", NAME)
+        code, _, err = self.call(*archive, "--subreddit", "OpenAI")
         self.assertEqual((code, get.call_count), (1, 1))
         self.assertIn("剩下 7 次读取这次不再请求", err)
         get.reset_mock()
         get.side_effect = answer
-        self.assertEqual(self.call("--channel", "reddit", "--subreddit", NAME)[0], 0)
+        self.assertEqual(self.call(*archive)[0], 0)
         with read_database(self.root) as db:
             read = {r[0] for r in db.execute("SELECT query_day FROM channel_runs WHERE status='ok'")}
         self.assertEqual(read, {str(today - timedelta(days=n)) for n in (1, 2, 3, 4, 5, 6)})

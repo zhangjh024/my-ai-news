@@ -123,7 +123,7 @@ def _is_json(data: bytes) -> bool:
         return False
 
 
-def _body(response) -> bytes:
+def response_body(response) -> bytes:
     """Check wire length before decompression, including on HTTP error pages."""
     headers = getattr(response, "headers", None) or {}
     _check_response(getattr(response, "status", None), headers)
@@ -218,7 +218,7 @@ class Client:
             self.sent += 1
             try:
                 with self._open(req, timeout=self.timeout) as response:
-                    data = _body(response)
+                    data = response_body(response)
                     if not data.strip():
                         raise CollectionError("空响应")
                     return data
@@ -241,7 +241,7 @@ class Client:
                         url = urljoin(url, exc.headers["Location"])
                         continue
                     if pause is None:
-                        _body(exc)
+                        response_body(exc)
                         if status not in (500, 502, 503, 504) or retries == len(self.waits):
                             raise (NotFound if status in self.absent else CollectionError)(
                                 f"HTTP {status}") from exc

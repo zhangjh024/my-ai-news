@@ -20,7 +20,7 @@ BATCH = 24
 _HAN = re.compile(r"[\u3400-\u9fff]")
 _NON_LATIN = re.compile(r"[\u0400-\u052f\u0600-\u0fff\u3040-\u30ff\uac00-\ud7af]")
 # Model and repository identifiers have to remain searchable verbatim.
-_IDENTIFIERS = {"github", "models", "arena", "skills", "terminal-bench", "producthunt"}
+_IDENTIFIERS = {"github", "models", "producthunt"}
 _TERMS = {
     "agentic AI": "智能体 AI", "AI agents": "AI 智能体", "AI agent": "AI 智能体",
     "agents": "智能体", "agent": "智能体", "agentic": "智能体", "prompt injection": "提示词注入",

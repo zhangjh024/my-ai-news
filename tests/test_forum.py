@@ -1,6 +1,7 @@
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import date, datetime, timezone
 from io import StringIO
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -14,19 +15,13 @@ from my_ai_news.shortlist import select
 from my_ai_news.state import database, read_database
 
 
-def page(*titles):
-    rows = "".join(f"""
-      <tr class="topic-list-item"><td><meta itemprop="position" content="{n}">
-      <a itemprop="url" href="{forum.ORIGIN}/t/post/{n}">{title}</a>
-      <span class="category-name">Tools</span></td>
-      <td class="replies"><span>0</span></td><td>Feb 5</td></tr>"""
-                   for n, title in enumerate(titles, 1))
-    return f"""<link rel="canonical" href="{forum.LATEST}">
-      <link rel="alternate" type="application/rss+xml" href="{forum.LATEST}.rss">
-      <table>{rows}</table>""".encode()
+def ranking(likes, **changes):
+    """The weekly ranking as the forum gives it, from {topic number: likes}."""
+    topics = [dict(id=tid, like_count=count) for tid, count in likes.items()]
+    return json.dumps(dict(topic_list=dict(dict(for_period="weekly", topics=topics), **changes))).encode()
 
 
-def feed(*titles):
+def feed(*titles, link=forum.HOT):
     rows = ""
     for n, title in enumerate(titles, 1):
         url = f"{forum.ORIGIN}/t/post/{n}"
@@ -42,44 +37,108 @@ def feed(*titles):
           <a href="https://example.com/">Unrelated</a>
           <p><small>3 posts - 2 participants</small></p>
           <p><a href="{url}">Read full topic</a></p>]]></description></item>"""
-    return f"<rss><channel><link>{forum.LATEST}</link>{rows}</channel></rss>".encode()
+    return f"<rss><channel><link>{link.replace('&', '&amp;')}</link>{rows}</channel></rss>".encode()
+
+
+def spoiled(old, new):
+    """Two hot topics, the second of which lost something on its way."""
+    first, second = feed("Limits cut", "Models gone").split(b"</item>", 1)
+    assert old in second, old
+    return first + b"</item>" + second.replace(old, new, 1)
 
 
 class ForumTests(TestCase):
-    def test_gather_only_matching_visible_topics_with_time_and_direct_repo(self):
+    def gather(self, root, *responses, site="google"):
+        """What the command printed, how it ended, and what it asked the forum for."""
+        with patch("sys.argv", ["news", "gather", "--channel", "forum", "--forum", site, "--data-dir", str(root)]), \
+                patch("my_ai_news.http.Client") as client, \
+                redirect_stdout(StringIO()) as out, redirect_stderr(out):
+            client.return_value.get.side_effect = responses
+            code = main()
+            return code, out.getvalue(), client.return_value.get.call_args_list
+
+    def test_gather_keeps_the_topics_over_the_line_with_likes_time_text_and_direct_repo(self):
         root = Path(self.enterContext(TemporaryDirectory()))
-        names = ["[Showcase] App for Antigravity", "Account appeal", "Release notes"]
-        responses = [page(*names, "Translated", "Older"), feed(*names, "Original")]
-        with patch("sys.argv", ["news", "gather", "--channel", "forum", "--forum", "google",
-                                "--data-dir", str(root)]), \
-                patch("my_ai_news.http.Client") as client, redirect_stdout(StringIO()):
-            client.return_value.get.side_effect = responses * 2
-            self.assertEqual(main(), 0)
-            self.assertEqual(main(), 0)
-            self.assertEqual(client.return_value.get.call_args_list,
-                             [call(forum.LATEST, follow=False), call(forum.LATEST + ".rss", follow=False)] * 2)
+        likes = {4: 19, 2: 92, 1: 20, 3: 40}
+        responses = [ranking(likes), feed("[Showcase] App for Antigravity", "Account appeal", "Release notes", "Quiet")]
+        for _ in range(2):
+            code, out, asked = self.gather(root, *responses)
+            self.assertEqual(code, 0)
+            self.assertEqual(asked, [call(f"{forum.ORIGIN}/top.{kind}?per_page=50&period=weekly", follow=False)
+                                     for kind in ("json", "rss")])
+            self.assertIn("近 7 天热门榜 4 帖，整个主题至少 20 赞的 3 帖", out)
+            self.assertIn("排除更新日志或版本说明 1 条", out)
+            self.assertNotIn("没有重合", out)
         with read_database(root) as db:
             result = select(db, [], date(2026, 2, 5), channels=["forum"], level="all")
             self.assertEqual(result["observations"], 2)
             self.assertEqual(result["counts"], dict(priority=0, keep=1, review=0, skip=1))
             item = result["items"][0]
             self.assertEqual((item["day"], item["date_basis"]), ("2026-02-03", "发帖"))
-            self.assertEqual(item["sources"][0]["metrics"]["references"],
-                             [dict(repo="lab/app", url="https://github.com/lab/app", kind="项目")])
+            # Three posts are the first one and two replies.
+            self.assertEqual(item["sources"][0]["metrics"], dict(
+                likes=20, comments=2, node="Tools",
+                references=[dict(repo="lab/app", url="https://github.com/lab/app", kind="项目")]))
             self.assertNotIn("First post text", db.execute("SELECT group_concat(item) FROM channel_entries").fetchone()[0])
             # The first post arrives with the feed, so it is kept without a request of its own.
             # The reply count, another member's words and the emoji are not part of it.
             saved = dict(db.execute("SELECT uid,body FROM channel_bodies WHERE feed='forum/google'"))
             self.assertEqual(saved, dict.fromkeys(("1", "2"), "First post text. [图片]\nRepo\nLog\nQuote\nUnrelated"))
+            # Whether the ranking turned over is told from all of it, not from the few topics kept.
+            window = json.loads(db.execute("SELECT ids FROM channel_windows").fetchone()[0])
+            self.assertEqual(window, [forum.HOT, "4", "2", "1", "3"])
+
+    def test_a_week_without_a_hot_topic_is_a_good_reading_and_asks_for_no_posts(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        code, out, asked = self.gather(root, ranking({1: 19, 2: 0}))
+        self.assertEqual((code, len(asked)), (0, 1))
+        self.assertIn("保留 0", out)
+        self.assertIn("热门榜 2 帖，整个主题至少 20 赞的 0 帖", out)
+
+    def test_a_topic_that_cannot_be_checked_is_named_and_keeps_no_other_out(self):
+        lost = [spoiled(b"+0800", b""), spoiled(b"topic-2", b"topic-7"), spoiled(b"/2.rss", b"/9.rss"),
+                spoiled(b"/post/2</link>", b"/None/2</link>"), spoiled(b"<category>Tools", b"<category>"),
+                spoiled(b"<small>3 posts", b"<small>3 replies"), feed("Limits cut")]
+        for raw in lost:
+            with self.subTest(raw=raw[-700:]):
+                topics, likes, unread = forum.hot(Mock(get=Mock(side_effect=[ranking({1: 50, 2: 30, 3: 1}), raw])))
+                self.assertEqual(([t.id for t in topics], likes, unread), ([1], {1: 50, 2: 30, 3: 1}, [2]))
+        root = Path(self.enterContext(TemporaryDirectory()))
+        code, out, _ = self.gather(root, ranking({1: 50, 2: 30}), lost[0])
+        self.assertEqual(code, 1)
+        self.assertIn("没有读全。保留 1", out)
+        self.assertIn(f"没有收：{forum.ORIGIN}/t/2", out)
+        with read_database(root) as db:
+            self.assertEqual([row[0] for row in db.execute("SELECT status FROM channel_runs")], ["partial"])
+        # What nobody asked for may be as odd as it likes.
+        client = Mock(get=Mock(side_effect=[ranking({1: 50, 2: 3}), lost[0]]))
+        self.assertEqual(forum.hot(client)[2], [])
+
+    def test_refuse_a_ranking_or_a_feed_that_is_not_the_one_asked_for(self):
+        twice = json.dumps(dict(topic_list=dict(for_period="weekly", topics=[dict(id=1, like_count=30)] * 2))).encode()
+        for data in (twice, ranking({}), ranking({1: 30}, for_period="monthly"), ranking({1: None}), ranking({1: "30"}),
+                     ranking({1: -1}), ranking({"1": 30}), ranking({1: 30}, topics=None), b"[]", b"{}", b"<html>blocked</html>",
+                     Restricted("stop")):
+            with self.subTest(data=data):
+                client = Mock(get=Mock(side_effect=[data]))
+                with self.assertRaises(CollectionError):
+                    forum.hot(client)
+                client.get.assert_called_once_with(f"{forum.ORIGIN}/top.json?per_page=50&period=weekly", follow=False)
+        raw = feed("A")
+        doubled = raw.replace(b"</channel>", raw[raw.index(b"<item>"):raw.index(b"</channel>")] + b"</channel>")
+        for data in (doubled, feed("A", link=forum.ORIGIN + "/latest"), raw.replace(b"<rss>", b"<!DOCTYPE rss><rss>"),
+                     b"<html>blocked</html>", b"not a feed", Restricted("stop")):
+            with self.subTest(data=data), self.assertRaises(CollectionError):
+                forum.hot(Mock(get=Mock(side_effect=[ranking({1: 30}), data])))
 
     def test_a_forum_named_twice_is_read_once(self):
         root = Path(self.enterContext(TemporaryDirectory()))
         with patch("sys.argv", ["news", "gather", "--channel", "forum", "--forum", "google", "--forum", "google",
                                 "--data-dir", str(root)]), \
                 patch("my_ai_news.http.Client") as client, redirect_stdout(StringIO()):
-            client.return_value.get.side_effect = [page("A"), feed("A")]
+            client.return_value.get.side_effect = [ranking({1: 20}), feed("A")]
             self.assertEqual(main(), 0)
-            self.assertEqual(client.return_value.get.call_count, 2)  # The list and its feed.
+            self.assertEqual(client.return_value.get.call_count, 2)  # The ranking and its feed.
 
     def test_a_topic_refuses_what_cannot_be_checked(self):
         good = dict(id=12, title="A", url=f"{forum.ORIGIN}/t/post/12", created=datetime(2026, 2, 4, tzinfo=timezone.utc),
@@ -90,16 +149,6 @@ class ForumTests(TestCase):
                       dict(node=None), dict(id="12"), dict(id=0), dict(replies=-1), dict(created=datetime(2026, 2, 4))):
             with self.subTest(wrong=wrong), self.assertRaises(CollectionError):
                 Topic(**{**good, **wrong})
-
-    def test_bad_page_or_access_stop_does_not_request_feed(self):
-        for listing in (page(), page("Post").replace(b"latest.rss", b"elsewhere.rss"),
-                        page("Post").replace(b"/post/1", b"/post/missing"), Restricted("stop")):
-            with self.subTest(listing=listing):
-                client = Mock()
-                client.get.side_effect = [listing]
-                with self.assertRaises(CollectionError):
-                    forum.latest(client)
-                client.get.assert_called_once_with(forum.LATEST, follow=False)
 
     def test_only_a_named_showcase_with_one_verified_project_merges(self):
         from my_ai_news.gather import Batch, Signal, _community_project, _record, _SCHEMA
@@ -135,16 +184,6 @@ class ForumTests(TestCase):
                             ("[Showcase] Tool: review", [link]), (title, [link, link])):
             record(name, links)
             self.assertEqual(select(db, [], day, cross_platform=True)["events"], 0)
-
-    def test_reject_inconsistent_id_source_dates_and_unrelated_feed(self):
-        raw = feed("A")
-        for bad in (feed("Other"), raw.replace(b"topic-1", b"topic-2"), raw.replace(b"+0800", b""),
-                    raw.replace(b"/1.rss", b"/2.rss"), raw.replace(b"<rss>", b"<!DOCTYPE rss><rss>")):
-            with self.subTest(bad=bad):
-                client = Mock()
-                client.get.side_effect = [page("A"), bad]
-                with self.assertRaises(CollectionError):
-                    forum.latest(client)
 
 
 def grok_feed(path, *rows, link=None):
@@ -216,8 +255,7 @@ class GrokForumTests(TestCase):
         root = Path(self.enterContext(TemporaryDirectory()))
         with patch("sys.argv", ["news", "gather", "--channel", "forum", "--data-dir", str(root)]), \
                 patch("my_ai_news.http.Client") as client, redirect_stdout(StringIO()) as out:
-            client.return_value.get.side_effect = [page("[Showcase] App for AI"), feed("[Showcase] App for AI"),
-                                                   *GROK_FEEDS]
+            client.return_value.get.side_effect = [ranking({1: 20}), feed("[Showcase] App for AI"), *GROK_FEEDS]
             self.assertEqual(main(), 0)
         self.assertIn("forum/grok 保留 4", out.getvalue())
         self.assertIn("Showcase 1/3", out.getvalue())

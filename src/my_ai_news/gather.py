@@ -7,12 +7,12 @@ import json
 import re
 import sys
 
-from . import (arena, discussions, forum, github_search, hf_blog, jike, linuxdo, media, models, papers,
-               producthunt, reddit, skills, terminal_bench, trending, wechat, x_accounts, x_posts, x_timeline)
+from . import (discussions, forum, github_search, hf_blog, jike, linuxdo, media, models, papers,
+               producthunt, reddit, redlisten, trending, wechat, x_accounts, x_posts, x_timeline)
 from .catalog import is_changelog, titled
 from .http import CollectionError, Restricted
 from .items import canonical, clean
-from .readers import _plain_text, post_from_html
+from .readers import MEDIA, _plain_text, post_from_html
 from .state import DEFAULT_DIR, database, update
 
 # Keep the official change log and its delivery checkpoints independent. These
@@ -29,8 +29,8 @@ CREATE TABLE IF NOT EXISTS channel_runs (
     query_day TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS channel_history ON channel_runs(feed, id);
--- Everything a list showed in one reading, kept or not, where a reading keeps only part of it.
--- Whether such a list turned over between two readings is told from this, not from what was kept.
+-- The address of a list and everything it showed in one reading, kept or not, where a reading keeps only
+-- part of it. Whether such a list turned over between two readings is told from this, not from what was kept.
 CREATE TABLE IF NOT EXISTS channel_windows (
     run INTEGER PRIMARY KEY REFERENCES channel_runs(id),
     ids TEXT NOT NULL
@@ -41,13 +41,6 @@ CREATE TABLE IF NOT EXISTS paper_links (
     repo TEXT NOT NULL,
     repo_id INTEGER NOT NULL,
     href TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS skill_matches (
-    uid TEXT NOT NULL,
-    repo TEXT NOT NULL,
-    repo_id INTEGER NOT NULL,
-    day TEXT NOT NULL,
-    PRIMARY KEY(uid, repo_id)
 );
 CREATE TABLE IF NOT EXISTS channel_entries (
     feed TEXT NOT NULL,
@@ -97,7 +90,7 @@ CREATE INDEX IF NOT EXISTS channel_reading_rows ON channel_readings(feed, uid, r
 _CURRENT_ONLY = ("v2ex", "forum/", "jike/", "wechat/", "hf-blog", "news/", "linuxdo")
 # Boards whose every reading is kept row by row in channel_readings. GitHub and the papers have
 # snapshot tables of their own, and a Product Hunt day is an entry of its own.
-_EVERY_READING = ("models", "skills", "terminal-bench", "arena")
+_EVERY_READING = ("models",)
 TURNOVER, LAG, NO_EDITION = "列表断档", "归档滞后", "论文缺期"
 NOTHING = "没有读到帖子"
 ARCHIVE_SLACK = timedelta(hours=6)  # Nine boards together rarely go this long without a post.
@@ -126,7 +119,7 @@ class Batch:
     # Called with the run and the kept uids, to save a channel's own details in the same transaction.
     store: Callable[..., None] | None = None
     latest: datetime | None = None  # The newest moment an archive had anything for, kept or not.
-    # Everything the list showed, kept or not, for a reading that keeps only part of it.
+    # The address of the list and everything it showed, kept or not, for a reading that keeps only part of it.
     window: tuple[str, ...] = ()
     # Every row a board showed, as (uid, rank, what it said about the row), when that is more than the items.
     board: tuple[tuple[str, int | None, dict], ...] = ()
@@ -338,19 +331,32 @@ def _hn(client, day):
     return Batch(items, f"UTC 发帖日 {day}，读取时至少 50 分，{len(bodies)} 帖带作者正文，未访问主帖外链", bodies=bodies)
 
 
-def _reddit(client, name, day):
-    found = reddit.posts(client, name, day)
+def _reddit_batch(db, name, found, scope):
     if not found:
         raise CollectionError(NOTHING + "，请核对 subreddit 名称，或稍后再试")
-    kept = [p for p in found if p.score >= reddit.MIN_SCORE]
-    items = [Signal(p.id, p.title, p.link or p.thread, p.created.isoformat(), via=p.thread,
-                    metrics=dict(points=p.score, comments=p.comments, subreddit=name))
-             for p in kept]
-    bodies = {p.id: p.text for p in kept if p.text}
-    return Batch(items, f"UTC 发帖日 {day}，当天 {len(found)} 帖，读取时至少 {reddit.MIN_SCORE} 分的 {len(items)} 帖，"
-                        f"保存 {len(bodies)} 帖的主帖正文，不保存用户名。"
-                        "数据来自第三方归档 Arctic Shift，分数约 36 小时后才更新，未访问 Reddit 和帖子外链", bodies=bodies,
+    items, bodies = [], {}
+    for p in found:
+        if p.score < reddit.MIN_SCORE:
+            continue
+        # A different listing may have less text or omit the original link.
+        old = db.execute("SELECT item, body FROM channel_entries LEFT JOIN channel_bodies USING(feed,uid) "
+                         "WHERE feed=? AND uid=?", ("reddit/" + name, p.id)).fetchone()
+        url = p.link or (json.loads(old["item"])["url"] if old else p.thread)
+        items.append(Signal(p.id, p.title, url, p.created.isoformat(), via=p.thread,
+                            metrics=dict(points=p.score, comments=p.comments, subreddit=name)))
+        prior = (old["body"] or "") if old else ""
+        if p.text and not (prior and (p.text in MEDIA or prior.startswith(p.text))):
+            bodies[p.id] = p.text
+    return Batch(items, f"{scope}，读取时至少 {reddit.MIN_SCORE} 分的 {len(items)} 帖，"
+                        f"保存 {len(bodies)} 帖的主帖正文，不保存用户名。未访问 Reddit 和帖子外链", bodies=bodies,
                  latest=max(p.created for p in found))
+
+
+def _weekly_reddit(db, client, name):
+    calls, count = client.requests, client.items
+    found = client.week(name)
+    return _reddit_batch(db, name, found, f"Redlisten 近 7 天周榜，{client.requests - calls} 次请求，"
+                                          f"返回 {client.items - count} 条")
 
 
 def _linuxdo(path):
@@ -377,26 +383,6 @@ def _producthunt(path):
                         f"{len(items)} 项，{after}。由 agent 在本机 Chrome 读取后导入，程序没有访问 producthunt.com")
 
 
-def _arena(path):
-    observed, boards = arena.load(path, datetime.now(timezone.utc))
-    items, parts = [], []
-    for board in boards:
-        name = arena.BOARDS[board.path]
-        for row in board.rows:
-            items.append(Signal(board.path.removeprefix("/leaderboard/") + "/" + row.slug, f"{row.model} · Arena {name}",
-                                row.url, via="https://arena.ai" + board.path,
-                                metrics=dict(board=name, rank=row.rank, score=row.score, price=row.price,
-                                             minutes=row.minutes, shown=board.shown.isoformat(),
-                                             total=board.total, unit=board.unit, models=board.models)))
-        parts.append(f"{name} {board.shown} 前 {len(board.rows)} 名")
-    missing = [n for p, n in arena.BOARDS.items() if p not in {b.path for b in boards}]
-    note = (f"浏览器读取于 {observed.isoformat(timespec='minutes')}，" + "、".join(parts) +
-            "。日期是页面所示，名次不代表新上榜。由 agent 在本机 Chrome 读取后导入，程序没有访问 arena.ai")
-    if missing:
-        note += "。缺少子榜：" + "、".join(missing)
-    return Batch(items, note)
-
-
 def _topics(topics, note):
     """The first post arrives with the list, so it is kept without another request."""
     items = [Signal(str(t.id), t.title, t.url, t.created.isoformat(), via=t.url,
@@ -412,9 +398,13 @@ def _v2ex(client):
 
 
 def _google_forum(client):
-    topics, cards, listed = forum.latest(client)
-    batch = _topics(topics, f"活动页 {cards} 个主题，新帖订阅 {len(listed)} 个，仅取两处能对上的主帖，按发帖时间取日，可能漏收")
-    return replace(batch, window=tuple(map(str, listed)))
+    topics, likes, unread = forum.hot(client)
+    note = f"近 7 天热门榜 {len(likes)} 帖，整个主题至少 {forum.MIN_LIKES} 赞的 {len(topics) + len(unread)} 帖，按发帖时间取日"
+    if unread:
+        note += "。在榜单的订阅里核对不上、没有收：" + "、".join(f"{forum.ORIGIN}/t/{tid}" for tid in unread)
+    batch = _topics(topics, note)
+    items = [replace(item, metrics=dict(likes=likes[int(item.uid)], **item.metrics)) for item in batch.items]
+    return replace(batch, items=items, partial=bool(unread), window=(forum.HOT, *map(str, likes)))
 
 
 def _grok_forum(client):
@@ -448,30 +438,6 @@ def _news(client):
     return Batch(items, f"首页主列表 {total} 项，只取公开标题、日期、分类和链接，未读取正文")
 
 
-def _skills(client):
-    listings, shown, through = skills.listing(client)
-    items = []
-    for rank, url in shown.items():
-        row = listings[rank - 1]
-        source = row["source"]
-        uid = source.casefold() + "/" + row["skillId"]
-        items.append(Signal(uid, row["name"], url, via=skills.URL,
-                            metrics=dict(rank=rank, origin=source, installs=row["installs"])))
-    return Batch(items, f"仅取有详情链接的卡片，折叠 {through - len(shown)} 项、"
-                        f"仅页面数据 {len(listings) - through} 项未收。安装统计窗口待核实")
-
-
-def _bench(client):
-    version, rows = terminal_bench.scores(client)
-    items = []
-    for rank, model, agent, rate, release in rows:
-        uid = json.dumps([version, model, agent], ensure_ascii=False)
-        items.append(Signal(uid, f"{model} · {agent}", terminal_bench.URL,
-                            metrics=dict(version=version, model=model, agent=agent,
-                                         rank=int(rank), rate=rate, release=release)))
-    return Batch(items, f"Terminal-Bench {version}，发布日期不代表首次上榜时间")
-
-
 def _models(client):
     listed, chosen = models.reading(client, [1, 2, 3])
     items = [Signal(m.name, m.name, m.url, via=models.LIST,
@@ -485,34 +451,6 @@ def _begin(db, feed, observed, day=None):
         INSERT INTO channel_runs(feed, observed, status, accepted, note, stopped_host, query_day)
         VALUES (?, ?, 'running', 0, '', '', ?)
     """, (feed, observed, str(day or ""))).lastrowid
-
-
-def _remember_skill_matches(db):
-    """Preserve a witnessed overlap before the next snapshot replaces either side."""
-    ranked = {}
-    for repo, rid, day in db.execute("""
-        SELECT lower(json_extract(item,'$.metrics.repo')), json_extract(item,'$.metrics.repo_id'),
-               date(json_extract(item,'$.metrics.observed'))
-        FROM channel_entries WHERE feed IN ('trending','github-search')
-    """):
-        if rid and repo and day:
-            ranked.setdefault((repo, day), set()).add(rid)
-    if not ranked:
-        return
-    rows = []
-    for uid, repo, day in db.execute("""
-        SELECT s.uid, lower(json_extract(s.item,'$.metrics.origin')), date(r.observed)
-        FROM channel_entries s
-        JOIN channel_runs r ON r.id=s.last_run
-        WHERE s.feed='skills' AND r.status='ok'
-    """):
-        ids = ranked.get((repo, day))
-        if ids and len(ids) == 1:
-            rows.append((uid, repo, next(iter(ids)), day))
-    db.executemany("""
-        INSERT INTO skill_matches(uid,repo,repo_id,day) VALUES (?,?,?,?)
-        ON CONFLICT(uid,repo_id) DO NOTHING
-    """, rows)
 
 
 def note_gap(db, feed, kind, since, until, observed, note):
@@ -541,9 +479,10 @@ def _turnover(db, feed, run, items, window=()):
     if not last:
         return []
     if window:
-        shown = db.execute("SELECT ids FROM channel_windows WHERE run=?", (last["id"],)).fetchone()
-        # Without the whole list of the reading before there is nothing sound to compare with.
-        return [(last["observed"], "")] if shown and not set(window) & set(json.loads(shown[0])) else []
+        row = db.execute("SELECT ids FROM channel_windows WHERE run=?", (last["id"],)).fetchone()
+        shown = json.loads(row[0]) if row else [""]
+        # When the reading before kept no list, or was of another one, there is nothing sound to compare with.
+        return [(last["observed"], "")] if shown[0] == window[0] and not set(shown[1:]) & set(window[1:]) else []
     before, now = {}, {}
     for uid, raw in db.execute("SELECT uid, item FROM channel_entries WHERE feed=? AND last_run=?", (feed, last["id"])):
         before.setdefault(_section(feed, json.loads(raw)), set()).add(uid)
@@ -569,8 +508,8 @@ def _record(db, feed, observed, batch, *, run=None):
         note += f" 排除更新日志或版本说明 {len(seen) - len(accepted)} 条"
     shown = ()
     if feed in _EVERY_READING:
-        # A board is kept as it stood: every row it listed, or else its items, with what this reading said.
-        shown = batch.board or tuple((item.uid, item.metrics.get("rank"), item.metrics) for item in batch.items)
+        # A board is kept as it stood: every row it listed, with what this reading said.
+        shown = batch.board
         if not all(uid for uid, _, _ in shown) or len({uid for uid, _, _ in shown}) != len(shown):
             raise CollectionError("榜单读数缺条目编号或编号重复")
     with db:
@@ -592,8 +531,6 @@ def _record(db, feed, observed, batch, *, run=None):
             db.execute("INSERT INTO channel_windows VALUES (?, ?)", (run, json.dumps(batch.window)))
         if batch.paper_link:
             db.execute("INSERT INTO paper_links VALUES (?, ?, ?, ?, ?)", (run, *batch.paper_link))
-        if feed in ("skills", "trending", "github-search"):
-            _remember_skill_matches(db)
         db.executemany("""
             INSERT INTO channel_entries VALUES (?, ?, ?, ?, ?)
             ON CONFLICT(feed,uid) DO UPDATE SET item=excluded.item, last_run=excluded.last_run
@@ -789,6 +726,11 @@ def gather(args, sources, channels):
         raise ValueError("--reddit-date 只用于 reddit 渠道，只能查已结束的发帖日")
     if args.reddit_back is not None and ("reddit" not in channels or args.reddit_date):
         raise ValueError("--reddit-back 只用于 reddit 渠道，不能和 --reddit-date 一起用")
+    if args.reddit_source and "reddit" not in channels:
+        raise ValueError("--reddit-source 只用于 reddit 渠道")
+    dated = args.reddit_date or args.reddit_back
+    if dated and args.reddit_source == "redlisten":
+        raise ValueError("Redlisten 只读周榜，不能和 --reddit-date 或 --reddit-back 一起用")
     if args.github and "github" not in channels:
         raise ValueError("--github 只用于 github 渠道")
     if args.papers_back is not None and ("papers" not in channels or args.papers_date):
@@ -798,8 +740,7 @@ def gather(args, sources, channels):
     forums = reddit.subreddits(args.subreddit or ()) if "reddit" in channels else []
     if "reddit" in (args.channel or ()) and not forums:
         raise ValueError("社区清单里还没有 subreddit，请用 --subreddit 指定")
-    for name, file in (("linuxdo", args.linuxdo_file), ("producthunt", args.producthunt_file),
-                       ("arena", args.arena_file)):
+    for name, file in (("linuxdo", args.linuxdo_file), ("producthunt", args.producthunt_file)):
         if bool(file) != (name in channels):
             raise ValueError(f"{name} 渠道要和 --{name}-file 一起用，文件由 agent 在浏览器里读取后写出")
     if args.papers_date and ("papers" not in channels or args.papers_date > today):
@@ -847,9 +788,14 @@ def gather(args, sources, channels):
         if "hn" in channels:
             for day in hn_days or [*(today - timedelta(days=n) for n in (1, 2)), *_missed(db, "hn", today, 2)]:
                 ok &= collect_feed(db, "hn", lambda: _hn(client, day), day=day)
-        if "reddit" in channels:
-            if not forums:
-                print("reddit 社区清单里还没有 subreddit，本次跳过", flush=True)
+        if "reddit" in channels and not forums:
+            print("reddit 社区清单里还没有 subreddit，本次跳过", flush=True)
+        elif forums and not dated and args.reddit_source != "arctic-shift":
+            weekly = redlisten.Client(args.skip_host or ())
+            for name in forums:
+                ok &= collect_feed(db, "reddit/" + name, lambda: _weekly_reddit(db, weekly, name))
+            print(weekly.usage(), flush=True)
+        elif forums:
             back = args.reddit_back or 3
             wanted = [(name, day) for name in forums for day in ([args.reddit_date] if args.reddit_date else [
                 *(today - timedelta(days=n) for n in range(1, back + 1)),
@@ -859,7 +805,8 @@ def gather(args, sources, channels):
             def read_reddit():
                 nonlocal down
                 try:
-                    batch = _reddit(client, name, day)
+                    found = reddit.posts(client, name, day)
+                    batch = _reddit_batch(db, name, found, f"Arctic Shift UTC 发帖日 {day}，当天 {len(found)} 帖")
                 except reddit.Outage:
                     down = True
                     raise
@@ -883,8 +830,6 @@ def gather(args, sources, channels):
             ok &= collect_feed(db, "linuxdo", lambda: _linuxdo(args.linuxdo_file))
         if "producthunt" in channels:
             ok &= collect_feed(db, "producthunt", lambda: _producthunt(args.producthunt_file))
-        if "arena" in channels:
-            ok &= collect_feed(db, "arena", lambda: _arena(args.arena_file))
         if "v2ex" in channels:
             ok &= collect_feed(db, "v2ex", lambda: _v2ex(client))
         if "forum" in channels:
@@ -911,10 +856,6 @@ def gather(args, sources, channels):
             ok &= collect_feed(db, "hf-blog", lambda: _hf_blog(client))
         if "news" in channels:
             ok &= collect_feed(db, "news/the-verge", lambda: _news(client))
-        if "skills" in channels:
-            ok &= collect_feed(db, "skills", lambda: _skills(client))
-        if "terminal-bench" in channels:
-            ok &= collect_feed(db, "terminal-bench", lambda: _bench(client))
         if "models" in channels:
             ok &= collect_feed(db, "models", lambda: _models(client))
     if "x" in channels and not grok:
