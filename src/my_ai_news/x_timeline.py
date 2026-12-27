@@ -92,6 +92,7 @@ class Reading:
     marks: dict[str, dict] = field(default_factory=dict)  # saved entries that were deleted or edited since
     complete: bool = True  # Nothing in the window is known to be missing
     joined: bool = False  # The window reaches back to where the last complete reading ended
+    refused: Restricted | None = None  # Keep what was already read if an optional lookup hits a stop.
 
 
 def kind_of(first: Post, count: int, own: bool) -> str:
@@ -367,6 +368,46 @@ class Reader:
             self.notes.append(f"时间线没列出 {left_out} 条已收过的帖子，按编号能读到，可能还漏了别的")
         return marks
 
+    def _hidden(self, entries: list[Entry]) -> None:
+        """A stranger's reply may name a missing continuation. Only its author can confirm the chain."""
+        # An optional lookup should not invalidate a decision on an older entry.
+        anchors = {p.id: entry for entry in entries if entry.kind != "reply" and entry.uid not in self.known.entries
+                   for p in entry.posts if p.at >= self.since}
+        if not anchors:
+            return
+        hints = {p.parent for p in self.posts.values() if not self.mine(p) and p.at >= self.since
+                 and isinstance(p.reply_to, str) and p.reply_to.lower() in self.names
+                 and isinstance(p.parent, str) and re.fullmatch(r"[1-9][0-9]{0,19}", p.parent)
+                 and int(p.parent) < int(p.id)}
+        missing = hints - self.posts.keys() - self.known.posts.keys() - self.absent - self.unsure
+        # Numbers increase with posting time. Use proximity only to spend at most two lookups per account.
+        earlier = list(map(int, anchors))
+        nearby = []
+        for number in missing:
+            uid = int(number)
+            if previous := max((k for k in earlier if k < uid), default=0):
+                nearby.append((uid - previous, number))
+        for _, number in sorted(nearby)[:2]:
+            try:
+                post = self.api.status(number)
+            except Restricted:
+                raise
+            except NotFound:
+                continue
+            except CollectionError:
+                self.notes.append("续帖线索暂时没能核实")
+                break
+            if not (post.id == number and self.mine(post) and post.whole and isinstance(post.parent, str)
+                    and isinstance(post.reply_to, str) and post.reply_to.lower() in self.names):
+                continue
+            entry = anchors.get(post.parent)
+            if (entry and int(post.parent) < int(post.id) and self.posts[post.parent].at <= post.at
+                    and self._place(post)[0] == entry.uid):
+                self.add([post])
+                entry.posts.append(post)
+                entry.posts.sort(key=lambda p: int(p.id))
+                entry.kind = "thread"
+
     def read(self) -> Reading:
         """Everything the account wrote in the window."""
         began = datetime.now(timezone.utc)
@@ -391,10 +432,17 @@ class Reader:
                         del self.posts[post.id]
                         continue
                 roots.append(self.root(self.posts[post.id]))
-        recovered = sum(self.mine(p) for p in self.posts.values() if p.id not in before)
         if lost := roots.count(""):
             self.notes.append(f"{lost} 条续帖没找到首帖，这次没收")
         entries, ignored = self.entries(set(roots) - {""})
+        refused = None
+        if complete and not self.last_try:
+            try:
+                self._hidden(entries)
+            except Restricted as exc:
+                complete, refused = False, exc
+                self.notes.append(str(exc))
+        recovered = sum(self.mine(p) for p in self.posts.values() if p.id not in before)
         if self.unsure:
             self.notes.append(f"{len(self.unsure)} 条帖子没能单独读到")
         complete = complete and not lost and not self.unsure
@@ -402,7 +450,7 @@ class Reader:
         if own and (name := max(own, key=lambda p: int(p.id)).author).lower() != self.account.handle.lower():
             self.notes.append(f"账号现在叫 @{name}，请核对 docs/sources/x/x.md")
         note = self._summary(entries, sum(p.at >= self.since for p in ignored), recovered, marks)
-        return Reading(self.account.feed, began, entries, note, marks, complete)
+        return Reading(self.account.feed, began, entries, note, marks, complete, refused=refused)
 
     def _summary(self, entries, ignored, recovered, marks) -> str:
         kinds = Counter(e.kind for e in entries)
@@ -533,6 +581,8 @@ def batch(db, reading: Reading, observed: str):
             ON CONFLICT(feed,uid,post_id) DO UPDATE SET role=excluded.role, beside=excluded.beside,
               text=excluded.text, links=excluded.links, whole=excluded.whole, run=excluded.run
         """, (part | dict(run=run) for part in writes if part["uid"] in kept))
+        if reading.refused:
+            db.execute("UPDATE channel_runs SET stopped_host=? WHERE id=?", (reading.refused.host, run))
         if reading.complete and reading.joined:
             db.execute("UPDATE x_read SET through=? WHERE feed=?", (reading.began.isoformat(timespec="seconds"), feed))
 
@@ -687,6 +737,8 @@ class _Run:
             known = saved(self.directory, account.feed)
             since, joined = _window(datetime.now(timezone.utc), self.hours, known.through)
             reading = replace(Reader(self.api, account, since, known, last_try=last_try).read(), joined=joined)
+            if reading.refused:
+                self.stopped = str(reading.refused)
             # A second try starts a few minutes later than the first one. That is no gap.
             if joined and known.through and since - known.through > timedelta(hours=1):
                 reading.note += (f"，{known.through:%Y-%m-%d} 到 {since:%Y-%m-%d} 的空档补不了"

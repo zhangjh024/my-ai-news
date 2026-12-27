@@ -1,11 +1,15 @@
 """Collect public channels in one locked database without issuing a report."""
 
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 import json
+import os
 import re
 import sys
+from threading import Lock
+from urllib.parse import urlsplit
 
 from . import (discussions, forum, github_search, hf_blog, jike, linuxdo, media, models, papers,
                producthunt, reddit, redlisten, trending, wechat, x_accounts, x_posts, x_timeline)
@@ -13,7 +17,7 @@ from .catalog import is_changelog, titled
 from .http import CollectionError, Restricted
 from .items import canonical, clean
 from .readers import MEDIA, _plain_text, post_from_html
-from .state import DEFAULT_DIR, database, update
+from .state import DEFAULT_DIR, database, read_ahead, update
 
 # Keep the official change log and its delivery checkpoints independent. These
 # tables are created only by gather, not when opening an old archive for reading.
@@ -371,12 +375,32 @@ def _linuxdo(path):
                         "由 agent 在本机 Chrome 读取后导入，程序没有访问 linux.do")
 
 
-def _producthunt(path):
+def _producthunt(db, path):
     board = producthunt.load(path, datetime.now(timezone.utc))
     day = board.day.isoformat()
     items = [Signal(f"{day}/{l.slug}", l.name, l.url, day, l.tagline, via=producthunt.source(board.day),
                     metrics=dict(listed=day, rank=l.rank, votes=l.votes, comments=l.comments, tags=list(l.topics)))
              for l in board.launches]
+    # A product can move to another slug between the first reading and tomorrow's recheck.
+    # Only a unique, otherwise identical position on this same board establishes a rename.
+    previous = [Signal(**json.loads(row[0])) for row in db.execute(
+        "SELECT item FROM channel_entries WHERE feed='producthunt' AND uid GLOB ?", (day + "/*",))]
+
+    def position(item):
+        return (item.metrics.get("rank"), item.title, item.summary, tuple(item.metrics.get("tags", ())))
+
+    old = {position(item): item for item in previous}
+    counts = Counter(map(position, previous))
+    current = Counter(map(position, items))
+    known = {item.uid for item in previous}
+    present = {item.uid for item in items}
+    for i, item in enumerate(items):
+        key = position(item)
+        if (item.uid not in known and item.summary and counts[key] == current[key] == 1
+                and old[key].uid not in present):
+            # The original URL belongs to the evidence digest and any already verified launch body.
+            items[i] = replace(item, uid=old[key].uid, url=old[key].url,
+                               metrics=dict(item.metrics, listed_url=item.url))
     after = f"之后又读了 {len(board.below)} 名，最高 {max(votes for _, votes in board.below)} 票"
     seen = board.observed.isoformat(timespec="minutes")
     return Batch(items, f"太平洋时间 {day} 的全部发布榜，浏览器读取于 {seen}，票数不少于 {producthunt.MIN_VOTES} 的 "
@@ -680,6 +704,29 @@ def _earlier_editions(db, client, day, least):
     return ok
 
 
+class _OfficialSites:
+    """Separate network clients across hosts. Share rate limits and any refusal within one host."""
+    browser = False
+
+    def __init__(self, skipped):
+        self.skipped = set(skipped or ())
+        self.hosts = {}
+        self.lock = Lock()
+
+    def get(self, url, **kwargs):
+        from .http import Client
+
+        host = urlsplit(url).hostname
+        with self.lock:
+            if host not in self.hosts:
+                client = Client(official=True)
+                client.skip_hosts(self.skipped, explicit=True)
+                self.hosts[host] = client, Lock()
+            client, lock = self.hosts[host]
+        with lock:
+            return client.get(url, **kwargs)
+
+
 def gather(args, sources, channels):
     from .http import Client
 
@@ -753,8 +800,10 @@ def gather(args, sources, channels):
     if "wechat" in channels:
         feeds = wechat.subscriptions(args.account) if args.account else wechat.default_subscriptions()
     circles = jike.circles(args.circle or ("AI探索站",)) if "jike" in channels else {}
-    client = Client(browser=args.browser, official=True)
-    if args.skip_host:
+    parallel = (channels == {"official"} and not args.browser
+                and os.environ.get("MY_AI_NEWS_OFFICIAL_PARALLEL") == "1")
+    client = _OfficialSites(args.skip_host) if parallel else Client(browser=args.browser, official=True)
+    if args.skip_host and not parallel:
         client.skip_hosts(set(args.skip_host), explicit=True)
     # Never hold the shared archive lock while waiting on an external agent.
     if grok:
@@ -763,14 +812,17 @@ def gather(args, sources, channels):
     with database(args.data_dir or DEFAULT_DIR) as db:
         prepare(db)
         if "official" in channels:
-            for sid, source in active.items():
-                if args.source and sid not in args.source:
-                    continue
-                observed = datetime.now(timezone.utc).isoformat(timespec="seconds")
-                result = update(db, source, client, observed)
+            selected = [s for s in active.values() if not args.source or s.id in args.source]
+
+            def now():
+                return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+            results = (read_ahead(db, selected, client, now) if parallel else
+                       ((source, update(db, source, client, now())) for source in selected))
+            for source, result in results:
                 failed = result.status in ("error", "partial")
                 label = "没能核实" if failed else "首次建基线" if result.status == "baseline" else "检查完成"
-                print(f"official/{sid} {label}，保留 {result.count}，新增 {result.new}。{result.note}",
+                print(f"official/{source.id} {label}，保留 {result.count}，新增 {result.new}。{result.note}",
                       file=sys.stderr if failed else sys.stdout, flush=True)
                 ok &= not failed
         if "github" in channels:
@@ -829,7 +881,7 @@ def gather(args, sources, channels):
         if "linuxdo" in channels:
             ok &= collect_feed(db, "linuxdo", lambda: _linuxdo(args.linuxdo_file))
         if "producthunt" in channels:
-            ok &= collect_feed(db, "producthunt", lambda: _producthunt(args.producthunt_file))
+            ok &= collect_feed(db, "producthunt", lambda: _producthunt(db, args.producthunt_file))
         if "v2ex" in channels:
             ok &= collect_feed(db, "v2ex", lambda: _v2ex(client))
         if "forum" in channels:

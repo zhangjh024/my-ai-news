@@ -11,6 +11,7 @@
 - 测试里的网络用假客户端，数据库建在临时目录里。新功能照同一个文件里已有的写法补测试。
 - Reddit 周榜用独立的 HTTPS 连接。测试里同时替换 `redlisten.KEY_FILE` 和 `redlisten.HTTPSConnection`，只替换通用客户端挡不住它。测旧归档时明确指定 `--reddit-source arctic-shift` 或日期参数。
 - 测试要核对按本机时间显示的时刻时，先在测试里固定时区：`patch.dict(os.environ, TZ="America/New_York")` 加 `time.tzset()`，结束时再调一次 `time.tzset()` 恢复。不固定的话只在自己电脑的时区能通过，2026-12-23 日常运行的测试有 7 个漏了这一步。
+- 互斥参数要测显式传入默认值的情况。Python 3.11 的 argparse 可能把显式传入的小整数当成没有传，例子是 GitHub 搜索的页数。互斥组里可先用 `None`，解析完成后再补默认值。
 - 环境或某个渠道不对劲时运行 `./news doctor`，只读。
 
 整套测试还替你检查下面这些，改了相关内容不用另外核对：

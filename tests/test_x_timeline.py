@@ -101,6 +101,76 @@ class TimelineTest(TestCase):
         self.assertEqual(self.service.count("thread") + self.service.count("status"), 0)
         self.assertEqual(len(list((self.data / "raw" / "x").glob("*/*/*.gz"))), 2)
 
+    def test_a_reply_can_point_to_an_unlisted_continuation_but_is_not_part_of_it(self):
+        first = post(ago(hours=3), "The announcement")
+        more = post(ago(hours=2), "The code", answers=first, links=["https://github.com/team/source"])
+        hint = post(ago(hours=1), "A comment", answers=more, author=OTHER)
+        another = post(ago(minutes=20), "Another comment", answers=more, author=SAM)
+        self.service.timeline([first, hint, another], [self.old()])
+        self.service.status(more)
+        for _ in range(2):
+            self.assertEqual(self.gather()[0], 0)
+            self.assertEqual(self.together(), {first["id"]: [first["id"], more["id"]]})
+            metrics = self.entries()[first["id"]]["metrics"]
+            self.assertEqual((metrics["kind"], metrics["posts"]), ("thread", 2))
+            self.assertEqual(metrics["references"][0]["repo"], "team/source")
+            self.assertNotIn("comment", self.body(first["id"]))
+        self.assertEqual(self.service.count("status"), 1)
+
+    def test_lookups_from_comments_are_bounded_and_check_identity_and_parent(self):
+        first = post(ago(hours=4), "First")
+        later = [post(ago(minutes=n), "Extra", answers=first) for n in (20, 170, 180)]
+        hints = [post(ago(minutes=1), "Comment", answers=p, author=OTHER) for p in later]
+        self.service.timeline([first, *hints], [self.old()])
+        self.service.status(later[0])
+        self.service.status(later[1] | dict(author=person(HANDLE, "77")))
+        self.service.status(later[2] | dict(replying_to=None))
+        self.assertEqual(self.gather()[0], 0)
+        self.assertEqual(self.together(), {first["id"]: [first["id"]]})
+        self.assertEqual([s for s in self.service.asked if s.startswith("status/")],
+                         ["status/" + p["id"] for p in reversed(later[1:])])
+
+    def test_a_hint_cannot_change_an_older_entry_but_a_listed_post_still_can(self):
+        first = post(ago(hours=3), "First")
+        later = post(ago(hours=2), "Late addition", answers=first)
+        hint = post(ago(hours=1), "Comment", answers=later, author=OTHER)
+        self.service.timeline([first], [self.old()])
+        self.assertEqual(self.gather()[0], 0)
+        self.service.timeline([first, hint], [self.old()])
+        self.service.status(later)
+        self.assertEqual(self.gather()[0], 0)
+        self.assertEqual(self.together(), {first["id"]: [first["id"]]})
+        self.assertEqual(self.service.count("status"), 0)
+        self.service.timeline([first, later, hint], [self.old()])
+        self.assertEqual(self.gather()[0], 0)
+        self.assertEqual(self.together(), {first["id"]: [first["id"], later["id"]]})
+
+    def test_a_failed_hint_does_not_trigger_another_timeline_read(self):
+        first = post(ago(hours=3), "First")
+        missing = post(ago(hours=2), "Missing", answers=first)
+        hint = post(ago(hours=1), "Comment", answers=missing, author=OTHER)
+        self.service.timeline([first, hint], [self.old()])
+        self.service.answers["status/" + missing["id"]] = DOWN
+        code, out, _ = self.gather()
+        self.assertEqual(code, 0)
+        self.assertIn("续帖线索暂时没能核实", out)
+        self.assertEqual(self.together(), {first["id"]: [first["id"]]})
+        self.assertEqual(self.service.count("status"), 1)
+
+    def test_unverified_thread_hint_cannot_discard_the_post_or_keep_asking_after_refusal(self):
+        first = post(ago(hours=3), "Visible")
+        missing = post(ago(hours=2), "Unknown", answers=first)
+        hint = post(ago(hours=1), "Comment", answers=missing, author=OTHER)
+        self.service.timeline([first, hint], [self.old()])
+        self.service.answers["status/" + missing["id"]] = Restricted("HTTP 429", host="api.fxtwitter.com")
+        code, out, _ = self.gather(handles=[HANDLE, "sama"])
+        self.assertEqual(code, 1)
+        self.assertNotIn("再试一次", out)
+        self.assertEqual(self.together(), {first["id"]: [first["id"]]})
+        self.assertEqual(self.rows("SELECT status,stopped_host FROM channel_runs WHERE feed='x/openai'"),
+                         [("partial", "api.fxtwitter.com")])
+        self.assertEqual(self.service.asked[-1], "status/" + missing["id"])
+
     def test_missing_middle_of_a_thread_is_asked_for_even_when_the_first_answer_is_cut_short(self):
         rows = thread(ago(hours=5), "One", "Two", "Three", "Four", "Five")
         self.service.timeline([self.old(), rows[0], rows[3], rows[4]], [self.old()])

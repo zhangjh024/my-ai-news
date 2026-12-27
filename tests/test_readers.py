@@ -67,6 +67,34 @@ class TestSpaceXSIArticle(TestCase):
 
 
 class TestFeed(TestCase):
+    def test_an_opted_in_blog_keeps_its_visible_prose_tables_and_code_off_the_lead(self):
+        prose = "The <b>Py</b>dantic example. " * 15
+        data = f"""<rss xmlns:c="http://purl.org/rss/1.0/modules/content/"><channel>
+          <item><title>Guide</title><link>/news/how</link><description>Short</description>
+            <c:encoded><![CDATA[<p>{prose}</p><aside><p>Omit</p></aside><p hidden>Hidden</p>
+              <p style="display: none">Hide</p><script>unused</script><button>Copy</button>
+              <details><summary>Prices</summary><table><tr><th>Name</th><th>Cost</th></tr>
+                <tr><td>CLI</td><td>1.23</td></tr></table></details>
+              <pre><code>if a &lt; b:\n    <span>show</span>("&amp;amp;")\n</code></pre>
+              <p>See <a href="/more">instructions</a>.</p>]]></c:encoded></item></channel></rss>""".encode()
+        plain, = read_page(SOURCE, data).items
+        source = replace(SOURCE, keep_feed_body=True)
+        rich, = read_page(source, data).items
+        self.assertEqual(plain.feed_blocks, ())
+        self.assertEqual(replace(rich, feed_blocks=()), plain)
+        self.assertEqual(plain.fingerprint, rich.fingerprint)
+        self.assertEqual((rich.summary, rich.full_lead), ("Short", ""))
+        self.assertEqual(rich.feed_blocks, (
+            ("text", ("The Pydantic example. " * 15).strip()), ("table", "Name\tCost\nCLI\t1.23"),
+            ("code", 'if a < b:\n    show("&amp;")'), ("text", "See instructions.")))
+        for variant in (data.replace(b"/news/how", b"https://example.org.other/news/how"),
+                        data.replace(b"/news/how", b"/outside/how"), data.replace(b"rss/1.0/", b"unknown/"),
+                        data.replace(prose.encode(), b"Snippet"), data.replace(prose.encode(), b"x" * 270000)):
+            record, = read_page(source, variant).items
+            self.assertEqual((record.summary, record.feed_blocks), ("Short", ()))
+        skipped, = read_page(replace(source, include=("other",)), data).items
+        self.assertEqual(skipped.feed_blocks, ())
+
     def test_media_metadata_is_neither_a_story_nor_its_lead(self):
         data = b"""<rss xmlns:photo="http://search.yahoo.com/mrss/"><channel>
           <item><photo:title>Photo</photo:title><title>News</title><link>/one</link>

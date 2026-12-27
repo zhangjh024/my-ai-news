@@ -73,6 +73,8 @@ class TestCatalog(unittest.TestCase):
             for text in ("", entry * 2, entry.replace("https", "file"),
                          entry + 'prefer_https = "yes"',
                          entry + 'track_details = true',
+                         entry + 'keep_feed_body = true',
+                         entry + 'keep_feed_body=true\nrule="feed"\nfeed="https://other.org/rss"',
                          entry + 'article_lead="google-research"\nrule="feed"\nfeed="https://other.org/rss"',
                          entry + 'article_lead="unknown"\nrule="feed"\nfeed="https://example.org/rss"',
                          entry + 'rule="daily"',

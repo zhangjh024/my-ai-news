@@ -347,16 +347,37 @@ def _from_pages(client: Client, day: date, limit: int, keep: raw_files.Keep) -> 
 
 
 def _asked(db: sqlite3.Connection, day: date) -> dict[date, date]:
-    """For each earlier day whose snapshot came through the API, the earliest creation day it asked for.
+    """For each creation day, the last API snapshot that covered it in full.
 
-    The search page only shows the top of the list, so a day read that way has asked for nothing whole.
+    A repository can appear on two pages. Compare distinct saved rows with the reported counts
+    before treating an API query as complete. The search page only shows the top of the list.
     """
     found = {}
-    rows = db.execute("SELECT day, query FROM github_search WHERE day<? AND day>=? AND source='api' "
-                      "GROUP BY day, query ORDER BY day", (day.isoformat(),
-                                                           (day - timedelta(days=DAYS + EXTRA)).isoformat()))
+    rows = db.execute("""
+        SELECT day, query, count(*) AS kept, max(total) AS total,
+               min(query_total) AS low, max(query_total) AS expected
+        FROM github_search WHERE day<? AND day>=? AND source='api'
+        GROUP BY day, query ORDER BY day
+    """, (day.isoformat(), (day - timedelta(days=DAYS + EXTRA)).isoformat()))
     for when, group in groupby(rows, key=lambda row: row["day"]):
-        found[date.fromisoformat(when)] = date.fromisoformat(when) - timedelta(days=window(list(group)) - 1)
+        observed, queries = date.fromisoformat(when), list(group)
+        span = min(window(queries), DAYS + EXTRA)
+        covered = {observed - timedelta(days=n) for n in range(span)}
+        if sum(q["kept"] for q in queries) != queries[0]["total"]:
+            # A split search can still vouch for its other creation days, including days with
+            # no results. If the shortfall cannot be located, leave the whole window open.
+            if sum(q["expected"] or 0 for q in queries) != queries[0]["total"]:
+                continue
+            for q in queries:
+                if q["kept"] == q["low"] == q["expected"]:
+                    continue
+                target = _CREATED.search(q["query"])
+                if not target or target[1]:
+                    covered.clear()
+                    break
+                covered.discard(date.fromisoformat(target[2]))
+        for created in covered:
+            found[created] = observed
     return found
 
 
@@ -376,7 +397,7 @@ def reach(db: sqlite3.Connection, day: date) -> int:
     for back in range(DAYS, DAYS + EXTRA):
         created = day - timedelta(days=back)
         last = created + timedelta(days=DAYS - 1)  # The last day it was in the usual window.
-        if last >= began and not any(when >= last and since <= created for when, since in asked.items()):
+        if last >= began and asked.get(created, date.min) < last:
             oldest = created
     return (day - oldest).days + 1 if oldest else DAYS
 

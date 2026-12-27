@@ -10,9 +10,10 @@ from urllib.parse import urljoin
 
 from lxml import etree, html
 
+from . import article
 from .catalog import Source, is_changelog
 from .http import CollectionError
-from .items import Item, Page, canonical, clean, date_text
+from .items import Item, Page, canonical, clean, date_text, exclusion_reason
 
 
 def _plain_text(value: str) -> str:
@@ -164,6 +165,11 @@ def feed_page(source: Source, data: bytes, *,
                 short, summary, lead = summary, fuller, body
         item = Item(title, url, published, summary, tags, uid, updated=date_text(field("updated")),
                     short_summary=short, full_lead=_full_lead(lead, summary))
+        if (source.keep_feed_body and url.startswith(source.url.rstrip("/") + "/")
+                and not exclusion_reason(source, item)):
+            encoded = entry.findtext("{http://purl.org/rss/1.0/modules/content/}encoded")
+            if encoded:
+                item = replace(item, feed_blocks=article.feed_blocks(encoded, lead))
         if caption and caption != summary:
             item = replace(item, legacy_caption_hash=replace(item, summary=caption).fingerprint)
         if source.track_details:

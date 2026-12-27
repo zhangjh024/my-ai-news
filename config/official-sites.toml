@@ -446,3 +446,23 @@ title = ".//p[1]"
 href = "@href"
 date = ".//time/@datetime"
 tags = ".//time/../span[2]"
+
+[[source]]
+id = "vllm-blog"
+company = "vLLM"
+name = "vLLM Blog"
+url = "https://vllm.ai/blog"
+feed = "https://vllm.ai/blog/rss.xml"
+rule = "feed"
+notes = "推理框架的模型适配、部署和性能实测。收整个博客栏目"
+
+[[source]]
+id = "pydantic-articles"
+company = "Pydantic"
+name = "Pydantic Blog"
+url = "https://pydantic.dev/articles"
+feed = "https://pydantic.dev/feed.xml"
+rule = "feed"
+keep_feed_body = true
+include = ["Pydantic AI","Pydantic AI Gateway","Pydantic Evals","MCP"]
+notes = "智能体框架、模型网关、评测和 MCP。收带 Pydantic AI、Pydantic AI Gateway、Pydantic Evals、MCP 任一标签的文章"

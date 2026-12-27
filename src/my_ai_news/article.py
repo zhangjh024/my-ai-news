@@ -29,7 +29,7 @@ ARTICLE_TYPES = frozenset({
     "report", "scholarlyarticle",
 })
 _DROP = ("//script|//style|//noscript|//template|//svg|//nav|//footer|//aside|//form|//button"
-         "|//figure|//figcaption|//iframe|//dialog|//*[@hidden]|//*[@aria-hidden='true']")
+         "|//figcaption|//iframe|//dialog|//*[@hidden]|//*[@aria-hidden='true']")
 _BLOCKS = ("p", "h2", "h3", "h4", "blockquote", "li")
 # Newsletter boxes, share prompts and credits sit inside many article containers.
 _PROMO = re.compile(
@@ -209,13 +209,40 @@ def _meta(doc, *names: str) -> str:
     return ""
 
 
-def _visible(page, withheld: tuple[str, ...] = ()):
+def _news_tables(doc):
+    """Keep data rows in reading order, including WordPress tables wrapped in a figure."""
+    for table in doc.xpath("//table[not(ancestor::table)]"):
+        rows = table.xpath("./tr|./thead/tr|./tbody/tr|./tfoot/tr")
+        if (table.get("role") in ("presentation", "none") or table.xpath(".//table")
+                or not table.xpath(".//th|./thead") or len(rows) < 2):
+            continue
+        # Move only the cells out of the figure, never the image caption. At this
+        # point hidden, withheld, navigation and form elements have been removed.
+        figures = list(table.iterancestors("figure"))
+        anchor = figures[-1] if figures else table
+        for row in rows:
+            cells = [_text(c) for c in row.xpath("./th|./td")]
+            if len(cells) >= 2 and any(cells):
+                paragraph = html.Element("p")
+                paragraph.text = " | ".join(cells)
+                anchor.addprevious(paragraph)
+        table.drop_tree()
+
+
+def _visible(page, withheld: tuple[str, ...] = (), *, news_tables=False):
     doc = copy.deepcopy(page)
     for br in doc.iter("br"):
         br.tail = " " + (br.tail or "")
     for node in doc.xpath(_DROP + "".join(f"|{x}" for x in withheld)):
+        if node is doc:  # A hidden fragment root cannot be detached from itself.
+            return html.Element("html")
         if isinstance(node, etree._Element) and node.getparent() is not None:
             node.drop_tree()
+    if news_tables:
+        _news_tables(doc)
+    for figure in doc.xpath("//figure"):
+        if figure.getparent() is not None:
+            figure.drop_tree()
     return doc
 
 
@@ -224,10 +251,49 @@ def _outermost(nodes: list) -> list:
     return [n for n in nodes if not any(id(a) in ids for a in n.iterancestors())]
 
 
-def paragraphs(nodes) -> list[str]:
-    seen, out = set(), []
+def _data_table(table, previous: str) -> str:
+    """A paragraph of tab-separated rows, with its own header. Normal prose cannot contain tabs."""
+    if table.get("role", "").strip().lower() in ("none", "presentation") or table.xpath(
+            "ancestor::table | ancestor::li | ancestor::blockquote | .//table | .//*[@colspan or @rowspan]"
+            " | .//p | .//li | .//blockquote | .//h2 | .//h3 | .//h4 | .//pre | ./thead/tr[2]"):
+        return ""
+    styles = table.xpath("ancestor-or-self::*/@style | .//*/@style")
+    if any(re.search(r"(?:display\s*:\s*none|visibility\s*:\s*hidden)\b", s, re.I) for s in styles):
+        return ""
+    rows = table.xpath("./thead/tr | ./tr | ./tbody/tr | ./tfoot/tr")
+    if len(rows) < 2 or not rows[0].xpath("./th") or rows[0].xpath("./td") or any(
+            row.xpath("./th[2]") for row in rows[1:]):
+        return ""
+    lines = [[_text(c) for c in row.xpath("./th | ./td")] for row in rows]
+    if len(lines[0]) < 2 or any(len(row) != len(lines[0]) or not any(row) for row in lines):
+        return ""
+    caption = table.find("caption")
+    label = _text(caption) if caption is not None else ""
+    prefix = label + "\n" if label and label != previous else ""
+    return prefix + "\n".join("\t".join(row) for row in lines)
+
+
+def _blocks(nodes, *, tables, code=False):
+    seen, previous = set(), ""
+    tags = _BLOCKS + ("table",) if tables else _BLOCKS
+    if code:
+        tags += ("pre",)
     for node in nodes:
-        for block in node.iter(*_BLOCKS):
+        for block in node.iter(*tags):
+            if block.tag == "table":
+                if table := _data_table(block, previous):
+                    previous = table
+                    yield "table", table
+                continue
+            if block.tag == "pre":
+                snippet = block.find("./code")
+                if (snippet is not None and len(block) == 1 and not block.xpath(
+                        "ancestor::table|ancestor::li|ancestor::blockquote|.//code//*[not(self::span)]")):
+                    value = "".join(snippet.itertext()).strip("\n")
+                    if value.strip():
+                        previous = value
+                        yield "code", value
+                continue
             if block.tag in ("li", "blockquote") and block.xpath(".//p|.//li"):
                 continue  # Read the inner blocks on their own.
             text = _text(block)
@@ -240,8 +306,29 @@ def paragraphs(nodes) -> list[str]:
             if linked >= 0.9 * len(text) and (block.tag == "li" or count < 30):
                 continue  # A list of related links, not part of the story.
             seen.add(text)
-            out.append(text)
-    return out
+            previous = text
+            yield "text", text
+
+
+def paragraphs(nodes, *, tables=False) -> list[str]:
+    return [text for _, text in _blocks(nodes, tables=tables)]
+
+
+def feed_blocks(value: str, lead: str) -> tuple[tuple[str, str], ...]:
+    """A verified listing can include the article itself. Keep only readable text, never markup."""
+    if len(value) > 256 * 1024:
+        return ()
+    try:
+        doc = html.fragment_fromstring(value, create_parent="article")
+        for node in doc.xpath(".//*[@style]"):
+            if re.search(r"(?:display\s*:\s*none|visibility\s*:\s*hidden)\b", node.get("style"), re.I):
+                node.drop_tree()
+        doc = _visible(doc)
+        blocks = tuple(_blocks([doc], tables=True, code=True))
+    except (etree.LxmlError, ValueError):
+        return ()
+    prose = sum(len(t) for kind, t in blocks if kind == "text")
+    return blocks if prose > max(200, len(lead)) else ()
 
 
 def _split_body(body: str) -> list[str]:
@@ -277,6 +364,18 @@ def _links(nodes, base: str) -> tuple[str, ...]:
 
 
 _HIDDEN = "descendant-or-self::*[@hidden or @aria-hidden='true']"
+_HIDDEN_STYLE = re.compile(
+    r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\s*(?:!\s*important\s*)?(?:;|$)", re.I
+)
+
+
+def _news_page(data: bytes):
+    """Apply the same inline visibility rules before reading, storing and comparing a news page."""
+    page = html.fromstring(decode(data))
+    for node in page.xpath("//*[@style]"):
+        if _HIDDEN_STYLE.search(node.get("style")):
+            node.set("aria-hidden", "true")
+    return page
 
 
 def _size(block) -> int:
@@ -299,7 +398,7 @@ def trim(data: bytes, withheld: tuple[str, ...] = ()) -> bytes:
     site rule names as withheld from anonymous visitors, are replaced by their word
     count, so a stored copy never holds what the site does not show.
     """
-    page = html.fromstring(decode(data))
+    page = _news_page(data)
     for node in page.xpath("//script[not(@type='application/ld+json')]|//style|//noscript|//template|//svg"
                            "|//link[@rel!='canonical']|//comment()"):
         if node.getparent() is not None:
@@ -323,12 +422,31 @@ def level_of(words: int, *, dek: str = "", paid: bool | None = None, declared: i
     return FULL
 
 
+def _listed_heading(doc, listed: str) -> str:
+    """A heading can precede the article inside main. Reject lists and ambiguous headings."""
+    mains, articles, headings = (doc.xpath(path) for path in ("//main", "//article", "//h1"))
+    if len(mains) != 1 or len(articles) != 1 or len(headings) != 1:
+        return ""
+    main, heading = mains[0], headings[0]
+    if main not in heading.iterancestors() or main not in articles[0].iterancestors():
+        return ""
+    if heading.xpath("preceding::article"):
+        return ""
+    styles = heading.xpath("ancestor-or-self::*/@style | .//*/@style")
+    if any(re.search(r"(?:display\s*:\s*none|visibility\s*:\s*hidden)\b", s, re.I) for s in styles):
+        return ""
+    shown = _text(heading)
+    return shown if shown == clean(listed) else ""
+
+
 def read_page(data: bytes, url: str, methods: tuple[str, ...], *, teaser: bool = False,
-              withheld: tuple[str, ...] = (), min_words: int = 80) -> Article:
-    page = html.fromstring(decode(data))
+              withheld: tuple[str, ...] = (), min_words: int = 80, news_tables: bool = False,
+              listed_title: str = "", official_tables: bool = False) -> Article:
+    page = _news_page(data) if news_tables else html.fromstring(decode(data))
     node = _article_node(_json_ld(page))
-    doc = _visible(page, withheld)
+    doc = _visible(page, withheld, news_tables=news_tables)
     tried = []
+    with_tables = []
     link_nodes = []
     hidden = {}
     for method in methods:
@@ -341,7 +459,11 @@ def read_page(data: bytes, url: str, methods: tuple[str, ...], *, teaser: bool =
         else:
             matched = [n for n in doc.xpath(method) if isinstance(n, etree._Element)]
             matched = _outermost(matched)
-            found = paragraphs(matched)
+            if official_tables and method == "//article":
+                with_tables = paragraphs(matched, tables=True)
+                found = [block for block in with_tables if "\t" not in block]
+            else:
+                found = paragraphs(matched)
             link_nodes = link_nodes or matched
             raw = _outermost([n for n in page.xpath(method) if isinstance(n, etree._Element)])
             hidden[method] = [h for n in raw for h in n.xpath(_HIDDEN)]
@@ -354,12 +476,19 @@ def read_page(data: bytes, url: str, methods: tuple[str, ...], *, teaser: bool =
     canonical = (page.xpath("//link[@rel='canonical']/@href") or [""])[0].strip()
     title = (_str(node.get("headline")) or _meta(page, "og:title", "twitter:title")
              or clean("".join(page.xpath("//title//text()"))))
+    # Some official sites shorten the title in metadata. Never trust the listing alone.
+    if (listed_title and listed_title != title and method == "//article" and urlsplit(url).path.strip("/")
+            and page.xpath("//head/link[@rel='canonical']/@href") == [url]):
+        title = _listed_heading(doc, listed_title) or title
     dek = _meta(page, "og:description", "description", "twitter:description") or _str(node.get("description"))
     paid = _paid(node)
     declared = _declared(node)
     words = sum(_words(p) for p in found)
     concealed = sum(_size(n) for n in _outermost(hidden.get(method, []) + _withheld(page, withheld)))
     gated = concealed >= 50 and concealed >= 0.3 * (words + concealed)
+    # Choose and assess the article on prose alone, as before.
+    if method == "//article" and with_tables:
+        found = with_tables
     return Article(
         url=urljoin(url, canonical) if canonical else url,
         title=title,
@@ -447,8 +576,13 @@ def read_feed(data: bytes) -> list[Listed]:
     return out
 
 
+def navigation_label(title: str, key: str) -> bool:
+    """Some image links use the article's entire path as an accessibility label."""
+    return title.startswith("Go to /") and title.removeprefix("Go to ").rstrip("/") == urlsplit(key).path.rstrip("/")
+
+
 def read_listing(data: bytes, base: str, pattern: str, hosts: tuple[str, ...]) -> list[Listed]:
-    """Article links on a section page, keeping the longest anchor text for each address."""
+    """Keep the longest headline per address. A navigation label is only a last resort."""
     doc = html.fromstring(decode(data))
     rule = re.compile(pattern)
     titles: dict[str, str] = {}
@@ -459,10 +593,12 @@ def read_listing(data: bytes, base: str, pattern: str, hosts: tuple[str, ...]) -
             continue
         key = article_key(url)
         title = _text(anchor) or clean(anchor.get("aria-label"))
-        titles.setdefault(key, "")
-        if len(titles[key]) < len(title) < 400:
+        old = titles.setdefault(key, "")
+        if not 15 <= len(title) < 400:
+            continue
+        if not old or (not navigation_label(title, key), len(title)) > (not navigation_label(old, key), len(old)):
             titles[key] = title
-    return [Listed(url, title) for url, title in titles.items() if len(title) >= 15]
+    return [Listed(url, title) for url, title in titles.items() if title]
 
 
 def read_techmeme(data: bytes, base: str = "https://www.techmeme.com/") -> list[Listed]:

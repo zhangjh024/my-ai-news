@@ -82,11 +82,13 @@ def run_collection(entries, args, parser):
         return 0
     if args.command == "github-search":
         from .github_search import capture, render_search
-        if args.pages < 1:
+        # Python 3.11 argparse can miss a conflict when an explicit integer is the default object.
+        pages = 2 if args.pages is None else args.pages
+        if pages < 1:
             parser.error("--pages 至少为 1")
         connection = read_database if args.on else database
         with connection(directory) as db:
-            day = args.on or capture(db, Client(), args.pages)
+            day = args.on or capture(db, Client(), pages)
             body = render_search(db, day, everything=args.all)
         print(body, end="")
         return 0
@@ -284,7 +286,7 @@ def main() -> int:
     search = commands.add_parser("github-search", help="独立试查近期新建、超过 100 星的公开仓库")
     search.add_argument("--data-dir", type=Path, help="本地状态目录")
     search_mode = search.add_mutually_exclusive_group()
-    search_mode.add_argument("--pages", type=int, default=2,
+    search_mode.add_argument("--pages", type=int,
                              help="搜索接口用不了、改读网页时的页数上限，默认 2 页")
     search_mode.add_argument("--on", type=date.fromisoformat, metavar="YYYY-MM-DD",
                              help="只读查看指定 UTC 观察日的已有搜索快照")
