@@ -13,11 +13,11 @@ quiet_days = 14        # 一个信源照常读到、却这么多天没有新内�
 track_days = 14        # 晚到的条目（发布很久以后才采到）入库后这么多天内还会补筛、补合并
 
 [process]
-hours = [7, 19]        # 本机时间。每天过了这两个整点后的第一轮，做初筛、补正文、复核和事件合并
+hours = [7, 19]        # 本机时间。检查遗漏和手工导入。各渠道采完即筛，事件按 UTC 每 6 小时增量合并
 window_days = 7        # GitHub 和论文把最近这么多个 UTC 日里的每个观察日、每一期都过一遍。其余步骤用各自命令的默认范围，也是 7 天
 retry_after = "1h"     # AI 客户端额度用尽、没登录或超时后，这么久之后再试，之后每次加倍，同一个时段最多再试 [run] retries 次
 timeout = "90m"        # 每一步最长运行这么久，超过就结束它，已经写入的都在
-translate = true       # 最后更新阅读页的本机译文。没装翻译模型时自动跳过
+translate = true       # 补漏时更新阅读页的本机译文。没装翻译模型时自动跳过
 
 [ai]
 # 每一步用哪个客户端：claude、codex 或 local（装在仓库外的本机程序，只有部分步骤支持）。
@@ -33,9 +33,11 @@ news = ""              # 新闻初筛。留空表示跟 general 用同一种，�
 events = "codex"       # 跨平台事件合并
 
 [ai.limit]
-# 每次集中处理时，每一步最多处理多少条。积压多的时候分几次做完，避免一次用光订阅额度。不写就不限。
+# 每个渠道每次处理时，各步骤最多处理多少条。积压多的时候分几次做完，不写就不限。
 # official、github、papers 也可以写。其中 github 和 papers 的上限是按每个观察日、每一期分别算的，
 # 一轮处理 7 天就可能用到 7 倍，不是整轮合计。
+# 采完即筛时，news 留空使用 general 的客户端和上限，同时写了 news 上限时取较小值。
+# 手动用 --only process 集中处理时，同客户端的新闻计入 general 的总上限。
 # 事件合并（events）不设上限。它从最早的日子开始处理，设了上限，积压多的时候当天的条目要等几轮才合并。
 # 它也很省：2026-12-24 实测 978 条用了 19 次调用。要限制时写 events = 条数。
 wechat = 160
@@ -43,6 +45,7 @@ community = 300
 general = 300
 
 [browser]
+# 想只交接部分任务，可以写 tasks = ["linuxdo", "producthunt"]。其余任务只记待办。
 # 需要在本机 Chrome 里读的任务（Linux.do、Product Hunt、六家媒体补采、要在浏览器里读的正文），程序自己不操作浏览器，
 # 到期时记在 ./news daily todo 里，由你正在用的 agent 来做。约定见 docs/daily-run.md。
 # 先找自己装的程序：agent 写的路径，留空时找 ~/.config/my-ai-news/daily/browser-agent。没有就看 client。

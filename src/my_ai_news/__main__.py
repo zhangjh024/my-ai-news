@@ -589,15 +589,16 @@ def main() -> int:
     parted.add_argument("item", help="条目编号，见 events show --json")
     for step in (joined, counted, told, united, parted):
         step.add_argument("--data-dir", type=Path, help="与 gather 使用同一目录")
-    routine = commands.add_parser("daily", help="日常运行：只做到期的采集，每天两次做初筛、复核和事件合并")
+    routine = commands.add_parser("daily", help="按期采集，采完即筛，每 6 小时合并新事件")
     parts = routine.add_subparsers(dest="action", required=True)
     going = parts.add_parser("run", help="做完到期的任务就退出。可以手动运行，也可以交给系统定时每 30 分钟调用一次")
     going.add_argument("--only", choices=("collect", "process"), help="只做采集，或只做集中处理")
+    going.add_argument("--scheduled", action="store_true", help="定时调用时使用，处理跨过下一轮时继续按时采集，空闲就退出")
     going.add_argument("--task", action="append", metavar="ID", help="只做指定的采集任务，可重复，编号见 config/daily.toml")
     going.add_argument("--force", action="store_true", help="不管到没到期都做。和 --only process 一起用时立刻做一轮集中处理")
     going.add_argument("--within", metavar="时长", help="这一轮采集最多用多久，如 25m。放不下的任务留到下一轮，定时调用时用")
     going.add_argument("--client", choices=("claude", "codex", "local"),
-                       help="这一次集中处理的每一步都用这个客户端，代替配置里写的。不支持它的步骤仍按配置")
+                       help="这一次处理的每一步都用这个客户端，代替配置里写的。不支持它的步骤仍按配置")
     going.add_argument("--dry-run", action="store_true", help="只看现在运行会做什么，不联网，不写任何文件")
     going.add_argument("--quiet", action="store_true", help="不显示各命令的输出，只在最后说一句")
     shown = parts.add_parser("status", help="只读，看每个任务上次尝试、上次读全、缺口和人工待办")

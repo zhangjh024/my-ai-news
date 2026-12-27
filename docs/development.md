@@ -54,12 +54,13 @@ grep -m1 '"""' src/my_ai_news/*.py
 | 官网采集和 Markdown 日报 | `catalog.py`（配置和清单）、`collect.py`、`readers.py`（各类页面的解析）、`items.py`、`state.py`（原始库和断点）、`http.py`（请求和访问限制）、`schedule.py`、`report.py`、`audit.py` |
 | 多渠道统一采集 | `gather.py` 是入口。各渠道：`wechat.py`、`trending.py`、`github_search.py`、`github_readme.py`、`papers.py`、`hf_blog.py`、`models.py`、`discussions.py`（Hacker News、V2EX 和讨论页）、`forum.py`、`reddit.py`（版块、主帖和日期归档）、`redlisten.py`（Reddit 周榜）、`jike.py`、`media.py`、`raw_files.py` |
 | 浏览器读好再入库 | `linuxdo.py`、`producthunt.py`，共用 `agent_files.py` 的校验 |
+| 两家榜单及 Linux.do 楼主帖的可选本机助手 | `chrome_boards.py`、`board_browser.py`、`chrome_posts.py`、`scripts/chrome-boards/`。只用已获授权的 Chrome，日常任务读回入库结果 |
 | X | 固定名单：`x_accounts.py`、`x_timeline.py`、`fxtwitter.py`。名单外发现和 Grok 退路：`x_discover.py`、`x_found.py`、`grok_build.py`、`x_posts.py` |
 | 新闻 | `news_text.py`（找文章、存正文）、`article.py`、`news_extract.py`（网页主标题与正文差异）、`news_chrome.py`（六家媒体补采）、`news_review.py`（初筛） |
 | 初筛和判断 | `judge.py`（筛选库、导出导入和校验）、`judge_run.py`（通用筛选）、`official_review.py`、`official_body.py`（待核对的官网文章读原文）、`github_review.py`、`paper_review.py`、`paper_prompts.py`、`paper_numbers.py`、`wechat_review.py`、`community_review.py`、`community_body.py`、`brief_clients.py`（调用 Claude Code、Codex 和本机程序）、`briefs.py` |
 | 合成事件 | `events.py`（按硬依据分组）、`priority.py`（规则分档，社区的促销招聘预筛也在这里）、`shortlist.py`、`event_merge.py`（模型合并） |
-| 日常运行 | `daily.py`、`daily_collect.py`、`daily_process.py`、`daily_report.py` |
-| 阅读页 | `web.py`（阅读服务和列表）、`web_overview.py`（今日概览）、`reader_zh.py`（本机翻译），页面文件在 `reader/` |
+| 日常运行 | `daily.py`、`daily_collect.py`、`daily_queue.py`、`daily_process.py`、`daily_report.py` |
+| 阅读页 | `web.py`（阅读服务和列表）、`web_overview.py`（每日概览）、`reader_zh.py`（本机翻译），页面文件在 `reader/` |
 | 环境检查 | `doctor.py` |
 
 - 给已有的一类信源加一个新成员时，它的名字会登记在采集、补正文、事件、阅读页、日常配置和文档里。先搜一个相邻成员的名字把这些地方找全，比如 `grep -rn "forum/grok" src tests config docs`。

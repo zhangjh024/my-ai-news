@@ -146,3 +146,40 @@ class TestExtraction(TestCase):
             diff, = news_extract.pending(db, [SITE])
             self.assertEqual((diff["title"], diff["body"], diff["alternative"]), (HEAD, TEXT, "A short fragment"))
             self.assertEqual(db.execute("SELECT COUNT(*) FROM news_pages").fetchone()[0], 1)
+
+    def test_review_is_an_offline_agent_task_and_only_new_differences_reopen_it(self):
+        directory = Path(self.enterContext(TemporaryDirectory()))
+        with database(directory) as db, db:
+            news_text.prepare(db)
+            news_text._save(db, record(), WHEN)
+        with patch.object(news_text, "Client", side_effect=AssertionError("no network")), \
+                patch.object(news_extract, "_run", return_value=answer(" ".join(TEXT.split()[:50]))) as run:
+            with database(directory) as db:
+                self.assertIn("待核对 1 篇", news_text.replay(db, [SITE]))
+            todos = json.loads(daily_report.todo_list(directory, as_json=True))
+            self.assertEqual([r["key"] for r in todos], ["news-extraction"])
+            self.assertNotIn("word109", json.dumps(todos))
+
+            def cli(*args):
+                argv = ["news", "news-text", "--data-dir", str(directory), *args]
+                with redirect_stdout(StringIO()) as captured, patch("sys.argv", argv):
+                    self.assertEqual(main(), 0)
+                return captured.getvalue()
+
+            diff = json.loads(cli("--differences"))
+            self.assertEqual(diff["body"], TEXT)
+            self.assertNotIn("word109", diff["alternative"])
+            self.assertEqual(cli("--differences", "--site", "fortune"), "")
+            cli("--confirm-extraction", diff["version"], "站点正文完整")
+            self.assertEqual(daily_report.todo_list(directory, as_json=True), "[]")
+            with database(directory) as db:
+                news_text.replay(db, [SITE])
+                self.assertEqual(news_extract.pending(db, [SITE]), [])
+                run.return_value = answer("A different result")
+                news_text.replay(db, [SITE])
+                self.assertEqual(len(news_extract.pending(db, [SITE])), 1)
+                with self.assertRaises(ValueError):
+                    news_extract.confirm(db, diff["version"], "过时的复核")
+            with read_database(directory) as db:
+                self.assertEqual(db.execute("SELECT body FROM news_articles").fetchone()[0], TEXT)
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM news_pages").fetchone()[0], 1)
