@@ -1,13 +1,16 @@
 """Offline runs of the second pass: from selected items to events, their sources and the reader."""
 
 from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import fcntl
 from io import StringIO
 import json
+import os
 from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
+from threading import Event
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -39,6 +42,17 @@ class Candidates(TestCase):
         near = Likeness(found).near("a")
         self.assertEqual(set(near), {"b"})
         self.assertGreater(near["b"], event_merge.FLOOR)
+
+    def test_date_windows_keep_ties_in_source_order_and_include_unknown_dates(self):
+        found = {key: replace(card(key, "Acme 开源模型"), day=day)
+                 for key, day in [("a", "2026-12-20"), ("z", "2026-12-24"), ("b", "2026-12-24"),
+                                  ("c", "2026-12-25"), ("x", "未知")]}
+        likeness = Likeness(found)
+        self.assertEqual(list(likeness.near("a")), ["z", "b", "x"])
+        self.assertEqual(list(likeness.near("a", gap=3)), ["x"])
+        self.assertEqual(list(likeness.near("x", gap=0)), ["a", "z", "b", "c"])
+        self.assertEqual(list(likeness.near("z", gap=0)), ["b", "x"])
+        self.assertEqual(list(likeness.near("b")), ["a", "z", "c", "x"])
 
     def test_a_shared_link_joins_without_a_reader_and_the_rest_become_units(self):
         found = {c.id: c for c in (
@@ -140,6 +154,47 @@ class Answers(TestCase):
                          ("Acme 发布 Model X", "上下文 100 万。", {"n1": "", "n2": "价格 3 美元"}))
         self.assertEqual((second["parent"], second["relation"], second["title"]), ("g1", "评测", ""))
 
+    def test_a_key_that_mentions_a_timeout_is_not_a_client_timeout(self):
+        bad = self.answer(key="订阅超时", members=[])
+        replies = iter([bad, bad, self.answer()])
+        with patch.object(event_merge, "WORKERS", 1):
+            steps = list(event_merge._read_batches([self.units, self.units], lambda batch: (next(replies), "test", {})))
+        self.assertEqual([step[4] for step in steps], [2, 1])
+        self.assertFalse(event_merge._fatal(steps[0][5]))
+        self.assertIsNone(steps[1][5])
+
+    def test_later_answers_are_counted_while_the_first_is_still_waiting_but_returned_in_order(self):
+        unblock = Event()
+        taken, logged = [], []
+        with TemporaryDirectory() as folder:
+            ledger = Path(folder) / "usage.jsonl"
+            ledger.touch()
+
+            def batches():
+                for number in range(8):
+                    taken.append(number)
+                    yield [Unit(str(number), [])]
+
+            def answer(batch):
+                key = batch[0].ref
+                if key == "0":
+                    self.assertTrue(unblock.wait(timeout=5))
+                elif key == "2":
+                    logged.extend(json.loads(row) for row in ledger.read_text(encoding="utf-8").splitlines())
+                    unblock.set()
+                return {"groups": []}, "test", dict(input_tokens=int(key), output_tokens=0)
+
+            with patch.dict(os.environ, MY_AI_NEWS_USAGE=str(ledger)), patch.object(event_merge, "WORKERS", 2):
+                results = event_merge._read_batches(batches(), answer, titles=True)
+                first = next(results)
+                submitted = len(taken)
+                all_results = [first, *results]
+            self.assertEqual([r["input_tokens"] for r in logged], [1])
+            self.assertEqual(submitted, 3)
+            self.assertEqual([int(r[0][0].ref) for r in all_results], list(range(8)))
+            rows = [json.loads(row) for row in ledger.read_text(encoding="utf-8").splitlines()]
+            self.assertCountEqual([r["input_tokens"] for r in rows], list(range(8)))
+
     def test_an_event_already_titled_keeps_its_words_when_a_reader_adds_none(self):
         self.units[2].event.update(title="Model X 评测出炉", summary="评测称上下文 100 万够用。")
         answer = {"events": [dict(key="g1", members=[dict(ref="e5", adds=""), dict(ref="n1", adds="")], title="",
@@ -179,6 +234,10 @@ class Answers(TestCase):
         for message, change in cases.items():
             with self.subTest(message), self.assertRaisesRegex(ValueError, message):
                 check(self.units, broken(change))
+        with self.assertRaisesRegex(ValueError, "不认识的卡片"):
+            check(self.units, broken(lambda e: e[0]["members"][0].update(ref=["n1"])))
+        with self.assertRaisesRegex(ValueError, "parent"):
+            check(self.units, broken(lambda e: e[1].update(parent={"key": "g1"})))
         with self.assertRaisesRegex(ValueError, "events"):
             check(self.units, {"groups": []})
 
@@ -253,6 +312,32 @@ class Joins(TestCase):
         event_merge._join(self.sdb, card("c4", "报道 4"), 4, "alone", SEEN)
         self.assertEqual(settle(1, 4), (1, {1: "合在一起的标题", 2: ""}))  # All of this group is in 1 now.
 
+    def test_same_title_compares_distinct_feeds_once_and_respects_prior_decisions(self):
+        self.events(None, None, 1, 3, None)
+        title = "Introducing Gemini Helium"
+        found = {}
+        for key, n, feed in (("a", 1, "hn"), ("b", 1, "reddit/news"), ("c", 2, "hf-blog"),
+                             ("d", 3, "hn"), ("e", 4, "wechat/news"), ("f", 5, "hf-blog")):
+            c = replace(card(key, "各自的中文标题 " + key, ago=10), feed=feed, original=title)
+            found[key] = c
+            event_merge._join(self.sdb, c, n, "alone", SEEN if key == "c" else day(3))
+
+        def matches():
+            lines = event_merge._same_titles(self.sdb, event_merge.stories(self.sdb, found), SEEN[:10], SEEN[:10])
+            return [int(n) for line in lines for n in re.findall(r"\[(\d+)\]", line)]
+
+        # Event 2 matches 1, 3 and 4. These three belong together already. Event 5 shares 2's feed.
+        self.assertEqual(matches(), [1, 2, 2, 3, 2, 4])
+        self.sdb.execute("UPDATE event_items SET added_at=? WHERE item='c'", (day(3),))
+        self.sdb.execute("UPDATE event_items SET added_at=? WHERE item='a'", (SEEN,))
+        self.assertEqual(matches(), [1, 2, 1, 5])
+        self.sdb.execute("INSERT INTO event_tasks VALUES (1,?,'human','','',2,0)", (SEEN,))
+        self.sdb.executemany("INSERT INTO event_task_members VALUES (1,?)", [(1,), (2,)])
+        self.assertEqual(matches(), [1, 5])
+        found["a"] = replace(found["a"], original="X" * 200)
+        found["f"] = replace(found["f"], original="X" * 200)
+        self.assertFalse(matches())  # Equal clipped prefixes do not establish equal titles.
+
     def test_the_fuller_event_is_named_first_so_that_its_words_are_kept(self):
         self.events(None, None, None)
         found = {ident: card(ident, f"报道 {ident}") for ident in "abcd"}
@@ -266,6 +351,18 @@ class Joins(TestCase):
         event_merge._fold(self.sdb, 3, 2, SEEN)  # What is said of 3 is now said of 2, once.
         told = event_merge.stories(self.sdb, found)
         self.assertEqual([line.split("./news ")[1] for line in event_merge.doubts(self.sdb, told, {"2"})], ["events merge 2 1"])
+
+    def test_an_old_suggestion_cannot_undo_a_split_after_one_side_gets_a_new_id(self):
+        self.events(None, None, None)
+        found = {ident: card(ident, f"报道 {ident}") for ident in "abc"}
+        for ident, number in (("a", 1), ("b", 2), ("c", 3)):
+            event_merge._join(self.sdb, found[ident], number, "alone", SEEN)
+        self.sdb.execute("INSERT INTO event_doubts VALUES (1,2,1)")
+        self.sdb.execute("INSERT INTO event_tasks VALUES (2,?,'human','','',2,0)", (SEEN,))
+        self.sdb.executemany("INSERT INTO event_task_members VALUES (2,?)", [(1,), (3,)])
+        # A person separated 3 from 1, then joined it to 2. The old suggestion now refers to this pair.
+        event_merge._fold(self.sdb, 3, 2, SEEN)
+        self.assertEqual(event_merge.doubts(self.sdb, event_merge.stories(self.sdb, found), {"1"}), [])
 
 
 class Runs(TestCase):
@@ -420,6 +517,8 @@ class Runs(TestCase):
         self.add("v2ex", "Acme 发布 Model X 的讨论")
         text = self.cli("events", "run", "--offline")
         self.assertIn("未调用模型", text)
+        self.assertIn("按相同原文将 2 条归为 1 个新事件。直接单独成事件 1 条", text)
+        self.assertNotIn("没有相近条目", text)
         self.claude.assert_not_called()
         told = self.events()
         self.assertEqual(sorted(len(e["members"]) for e in told.values()), [1, 2])
@@ -428,9 +527,23 @@ class Runs(TestCase):
         self.assertEqual(joined["members"][0]["channel"], "hf-blog")  # Its title and summary stand for the event.
         # One collected later with the same link joins at once, also without a reader.
         self.add("reddit/test", "Model X 来了", url=link)
-        self.assertIn("按相同原文并入已有事件 1 条", self.cli("events", "run", "--offline"))
+        later = self.cli("events", "run", "--offline")
+        self.assertIn("按相同原文并入已有事件 1 条", later)
+        self.assertNotIn("归为", later)
+        self.assertIn("新建事件 0 个", later)
         self.assertEqual(max(len(e["members"]) for e in self.events().values()), 3)
         self.assertIn("--client", self.cli("events", "run", code=1))
+
+    def test_direct_groups_are_counted_before_card_comparison_and_across_rounds(self):
+        for ago, size in ((6, 3), (0, 2)):
+            for num, feed in enumerate(("hf-blog", "hn", "reddit/test")[:size]):
+                self.add(feed, f"新项目 {ago} 介绍 {num}", ago=ago, url=f"https://acme.example/project/{ago}")
+        with patch.object(event_merge, "_rounds", return_value=[day(6)[:10], day(0)[:10]]):
+            text = self.cli("events", "run", "--client", "codex", "--no-sweep")
+        self.assertIn("按相同原文将 5 条归为 2 个新事件", text)
+        self.assertIn("直接单独成事件 0 条", text)
+        self.assertIn("新建事件 2 个", text)
+        self.codex.assert_not_called()
 
     def test_what_one_reading_kept_apart_stays_apart_and_a_person_has_the_last_word(self):
         self.add("hf-blog", "Acme 发布 Model X，上下文 100 万")
@@ -512,6 +625,494 @@ class Runs(TestCase):
             fcntl.flock(lock, fcntl.LOCK_EX)
             self.assertIn("已有事件合并任务在运行", self.cli("events", "run", "--client", "claude", code=1))
         self.assertIn("正整数", self.cli("events", "run", "--client", "claude", "--limit", "0", code=1))
+
+    def test_status_counts_new_coverage_even_when_it_joins_an_older_event(self):
+        for ago in (2, 0):
+            self.add("hn", f"相同原文，第{ago}天", ago=ago, url="https://example.org/same")
+        self.cli("events", "run", "--offline")
+        latest = self.cli("events", "status", "--since", day(0)[:10])
+        self.assertIn("入选 1 条，其中 0 条还没有处理", latest)
+        self.assertIn("范围内有 0 个事件", latest)
+        early = self.cli("events", "status", "--through", day(1)[:10])
+        self.assertIn("入选 1 条", early)
+        self.assertIn("范围内有 1 个事件，共 2 条", early)
+
+    def test_bad_batches_are_counted_and_never_reappear_in_later_rounds_of_this_run(self):
+        for ago in (1, 0):
+            for place, author in (("hf-blog", "甲"), ("hn", "乙")):
+                self.add(place, f"Acme 发布 Model X，上下文 100 万，{author}报道第{ago}篇", ago=ago)
+        self.spoil = "cards"
+        bill = self.root / "usage.jsonl"
+        with patch.object(event_merge, "_rounds", return_value=[day(1)[:10], day(0)[:10]]), \
+                patch.dict(os.environ, MY_AI_NEWS_USAGE=str(bill)):
+            text = self.cli("events", "run", "--no-sweep", "--client", "codex", code=1)
+        self.assertEqual([len(batch) for batch in self.reads], [2, 2, 2, 2])
+        self.assertIn("核对卡片 4 次", text)
+        self.assertEqual(sum(json.loads(line)["calls"] for line in bill.read_text().splitlines()), 4)
+        self.assertIn("4 条还没有处理", self.cli("events", "status"))
+        self.spoil = None
+        self.cli("events", "run", "--no-sweep", "--client", "codex", "--limit", "2")
+        self.assertIn("2 条还没有处理", self.cli("events", "status"))
+
+    def test_a_dead_client_stops_queued_requests_and_the_title_attempt_is_counted(self):
+        self.add("hf-blog", "Acme 发布 Model X，上下文 100 万")
+        self.add("hn", "Acme 发布 Model X 了，上下文 100 万")
+        self.codex.side_effect = ValueError("Codex 未完成，退出码 1")
+        original = event_merge.readings
+        with patch.object(event_merge, "WORKERS", 1), \
+                patch.object(event_merge, "readings", lambda *args: original(*args) * 6):
+            text = self.cli("events", "run", "--client", "codex", code=1)
+        self.assertEqual(self.codex.call_count, 1)
+        self.assertIn("通读标题 1 次，核对卡片 0 次", text)
+        self.assertIn("2 条还没有处理", self.cli("events", "status"))
+
+    def test_usage_covers_a_malformed_reply_and_a_successful_local_retry(self):
+        self.add("hf-blog", "Acme 发布 Model X，上下文 100 万")
+        self.add("hn", "Acme 发布 Model X 了，上下文 100 万")
+        bill = self.root / "usage.jsonl"
+
+        def ask(path, task, timeout):
+            result = {"events": []} if local.call_count == 1 else {
+                "events": [dict(key="g", members=[dict(ref=c["ref"], adds="") for c in task["items"]],
+                                title="模型发布", summary="发布模型", parent="", relation="")]}
+            return result, "test", {"input_tokens": 20, "output_tokens": 4}
+
+        with patch.dict(os.environ, MY_AI_NEWS_USAGE=str(bill)), \
+                patch.object(brief_clients, "local_reader", return_value="test"), \
+                patch.object(brief_clients, "local", side_effect=ask) as local:
+            text = self.cli("events", "run", "--no-sweep", "--client", "local")
+        self.assertIn("核对卡片 2 次", text)
+        usage = [json.loads(line) for line in bill.read_text().splitlines()]
+        self.assertEqual(tuple(sum(row[key] for row in usage) for key in ("calls", "input_tokens", "output_tokens")),
+                         (2, 40, 8))
+
+    def test_same_title_status_is_opt_in_read_only_and_finds_late_arrivals(self):
+        title = "Introducing Gemini Helium"
+        self.add("hn", title, ago=10, url="https://example.org/a")
+        self.add("reddit/test", title.lower(), ago=12, url="https://example.org/b")
+        self.assertIn("未发现分开的同题事件", self.cli("events", "status", "--same-title"))
+        self.cli("events", "run", "--offline", "--since", day(14)[:10])
+        before = self.cli("events", "show", "--json", "--since", day(14)[:10])
+        self.assertNotIn(title, self.cli("events", "status"))
+        check = self.cli("events", "status", "--same-title")
+        self.assertEqual(check.count("- 原题"), 1)
+        self.assertIn("取日 " + day(10)[:10], check)
+        self.assertIn("取日 " + day(12)[:10], check)
+        self.assertNotIn("events merge", check)
+        self.assertIn("未发现分开的同题事件", self.cli("events", "status", "--same-title", "--through", day(1)[:10]))
+        self.assertEqual(before, self.cli("events", "show", "--json", "--since", day(14)[:10]))
+        self.claude.assert_not_called()
+        self.codex.assert_not_called()
+
+    def test_status_and_empty_queue_do_not_regroup_the_archive_or_open_a_model_client(self):
+        self.add("hn", "一则新闻")
+        with patch.object(event_merge, "Likeness", side_effect=AssertionError):
+            self.cli("events", "run", "--offline")
+            with patch.object(event_merge, "hard_keys", side_effect=AssertionError), \
+                    patch.object(event_merge, "_reader", side_effect=AssertionError):
+                self.assertIn("未调用模型", self.cli("events", "run", "--client", "local"))
+                self.assertIn("0 条还没有处理", self.cli("events", "status"))
+                self.assertIn("一则新闻", self.events())
+
+    def test_refreshing_only_events_does_not_rewrite_previous_details_or_keep_a_split_link(self):
+        left = self.add("hn", "一篇发布")
+        right = self.add("hf-blog", "另一篇报道")
+        self.cli("events", "run", "--offline")
+        before = web.Library(self.root, raw_marker="stable")
+        event_merge.merge(self.root, [1, 2])
+        joined = web.Library(self.root, previous=before, raw_marker="stable")
+        event_merge.split(self.root, right)
+        split = web.Library(self.root, previous=joined, raw_marker="stable")
+        for item in (left, right):
+            with self.subTest(item=item):
+                self.assertNotIn("event", before.entries[item].detail)
+                self.assertEqual(joined.entries[item].detail["event"]["count"], 2)
+                self.assertNotIn("event", split.entries[item].detail)
+        self.assertTrue(split.same_pages(web.Library(self.root)))
+
+    def test_matching_link_is_provisional_then_later_than_the_saved_summary(self):
+        self.same = ["Model X"]
+        url = "https://example.org/launch-x"
+        self.add("hf-blog", "Model X 开放试用", url=url, role="一手")
+        self.add("hn", "Model X 开始试用")
+        self.cli("events", "run", "--client", "codex")
+        late = self.add("reddit/test", "用户转发试用地址", url=url)
+        key = "event:i" + late
+        before = web.Library(self.root, raw_marker="stable")
+        shown = before.event(key)
+        self.assertTrue(shown["synthesized"])
+        self.assertFalse(shown["pending"])
+        self.assertEqual([m["id"] for m in shown["members"] if m.get("pending")], [late])
+        with patch.object(event_merge, "_now", return_value=day(-1)):
+            self.cli("events", "run", "--offline")
+        after = web.Library(self.root, previous=before, raw_marker="stable")
+        self.assertFalse(after.same_pages(before))
+        self.assertEqual(before.event(key), shown)
+        updated = after.event(key)
+        self.assertEqual(shown["summary"], updated["summary"])
+        self.assertFalse(any(m.get("pending") for m in updated["members"]))
+        self.assertEqual([m["id"] for m in updated["members"] if m.get("after_summary")], [late])
+        # Equal times, a date, or a time without a zone cannot prove the source joined later.
+        with judge.screened(self.root) as db, db:
+            saved = db.execute("SELECT updated_at FROM events").fetchone()[0]
+            for stamp in (saved, day(-2)[:10], day(-2)[:19]):
+                db.execute("UPDATE event_items SET added_at=? WHERE item=?", (stamp, late))
+                story = event_merge.stories(db, event_merge.cards(after))[updated["id"].split(":")[1]]
+                self.assertFalse(story.after_summary, stamp)
+
+    def test_old_event_links_follow_pending_items_and_successive_merges_without_listing_aliases(self):
+        item = self.add("hn", "最早的一条")
+        self.add("hf-blog", "另一条")
+        self.add("wechat/测试号", "最新的一条")
+        pending = "event:i" + item
+        self.assertTrue(web.Library(self.root).event(pending)["pending"])
+        self.cli("events", "run", "--offline")
+        first = int(self.events()["最早的一条"]["id"])
+        second, third = sorted({1, 2, 3} - {first})
+        for keep, drop in ((second, first), (third, second)):
+            event_merge.merge(self.root, [keep, drop])
+        library = web.Library(self.root)
+        current = library.event(f"event:{third}")
+        self.assertEqual(len(current["members"]), 3)
+        self.assertEqual(library.feed({"tab": "events"})["matched"], 1)
+        for old in (pending, f"event:{first}", f"event:{second}"):
+            self.assertEqual(library.event(old), current)
+        self.add("hn", "最早的一条", label="L")
+        self.assertIsNone(web.Library(self.root).event(pending))
+
+    def test_a_manual_change_cannot_race_a_reader_using_the_old_members(self):
+        item = self.add("hn", "第一篇")
+        self.add("hf-blog", "第二篇")
+        self.cli("events", "run", "--offline")
+        with (self.root / ".events.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            for args in (("merge", "1", "2"), ("split", item)):
+                self.assertIn("已有事件合并任务在运行", self.cli("events", *args, code=1))
+        self.assertEqual(len(self.events()), 2)
+
+    def test_a_single_surviving_source_does_not_keep_a_summary_of_removed_sources(self):
+        self.same = ["Model X"]
+        title = "Model X 发布"
+        self.add("hf-blog", title)
+        other = self.add("hn", "Model X 实测")
+        self.cli("events", "run", "--client", "codex")
+        self.assertIn("事件：Model X", self.events())
+        self.add("hn", "Model X 实测", label="L")
+        self.assertEqual(self.events()[title]["summary"], title + " 的概括")
+        self.assertFalse(web.Library(self.root).event("event:" + self.events()[title]["id"])["synthesized"])
+        self.add("hn", "Model X 实测")
+        self.assertIn("事件：Model X", self.events())
+        event_merge.split(self.root, other)
+        self.assertEqual(set(self.events()), {title, "Model X 实测"})
+
+    def test_related_dates_describe_the_oldest_source_even_when_the_lead_is_newer(self):
+        self.same = ["评测", "Model X"]
+        self.related = {"评测": "Model X"}
+        with patch(__name__ + ".day", return_value=day(0)[:10]):
+            lead = self.add("hf-blog", "Acme 发布 Model X", role="一手")
+        early = self.add("hn", "试用 Model X", ago=2)
+        review = self.add("v2ex", "Model X 评测", ago=1)
+        self.add("hf-blog", "Model X 评测之二")
+        self.cli("events", "run", "--client", "codex")
+        lib = web.Library(self.root)
+        child = lib.event(lib.entries[review].detail["event"]["id"])
+        parent = lib.event(child["above"]["id"])
+        self.assertEqual(parent["members"][0]["id"], lead)
+        self.assertNotEqual(parent["members"][0]["day"], parent["day"])
+        for target, sources in [(child["above"], (lead, early)), (parent["near"][0], (review,))]:
+            expected = []
+            for source in sources:
+                entry = lib.entries[source]
+                expected.append(dict(value=entry.published or entry.info["day"], basis=entry.info["basis"]))
+            self.assertCountEqual(target["source_dates"], expected)
+            self.assertNotIn("source_dates", lib.told[target["id"]].info)
+
+    def test_the_list_folds_a_chain_but_the_detail_and_cli_link_the_actual_target(self):
+        first = self.add("hn", "发布预告")
+        second = self.add("hf-blog", "正式发布")
+        third = self.add("v2ex", "评论正式发布")
+        self.cli("events", "run", "--offline")
+        with judge.screened(self.root) as db, db:
+            ids = {item: number for item, number in db.execute("SELECT item,event_id FROM event_items")}
+            db.execute("UPDATE events SET parent=?, relation='后续' WHERE id=?", (ids[first], ids[second]))
+            db.execute("UPDATE events SET parent=?, relation='评论' WHERE id=?", (ids[second], ids[third]))
+        a, b, c = ["event:" + str(ids[item]) for item in (first, second, third)]
+        library = web.Library(self.root)
+        self.assertEqual(library.feed({"tab": "events"})["matched"], 1)
+        rows = library.feed({"tab": "events", "related": "flat"})["items"]
+        self.assertCountEqual([r["id"] for r in rows], [a, b, c])
+        self.assertEqual({t["id"] for t in library.event(a)["near"]}, {b, c})
+        self.assertEqual([t["id"] for t in library.event(b)["near"]], [c])
+        self.assertEqual(library.event(c)["above"]["id"], b)
+        self.assertEqual(self.events()["评论正式发布"]["parent"], str(ids[second]))
+        self.add("hf-blog", "正式发布", label="L")
+        library = web.Library(self.root)
+        self.assertIsNone(library.event(c)["above"])
+        self.assertEqual(library.feed({"tab": "events"})["matched"], 2)
+
+    def test_firsthand_sources_must_belong_to_the_selected_feed(self):
+        link = "https://example.org/model"
+        lead = self.add("hf-blog", "发布模型", url=link, role="一手")
+        self.add("hn", "讨论模型", url=link, role="讨论")
+        self.add("reddit/share", "转载发布", url=link)
+        self.add("reddit/teamA", "介绍模型", url=link, role="一手", ago=2)
+        target = self.add("reddit/teamB", "联合发布", url=link, role="一手")
+        self.add("v2ex", "其他消息", role="")
+        lib = web.Library(self.root)
+        scope = dict(tab="events", event_kind="firsthand")
+        result = lib.feed(scope)
+        row, = result["items"]
+        self.assertTrue(row["pending"])
+        self.assertEqual((row["count"], result["events"]["firsthand"]), (5, 3))
+        self.assertEqual(result["counts"]["@reddit"], 1)
+        self.assertEqual(lib.feed(dict(scope, source="@reddit"))["events"]["firsthand"], 2)
+        for source in ("hn", "reddit/share", "v2ex"):
+            self.assertNotIn(source, result["counts"])
+            self.assertEqual(lib.feed(dict(scope, source=source))["matched"], 0)
+        params = dict(scope, source="reddit/teamB")
+        query = dict(params, q="转载发布")
+        selected, = lib.feed(query)["items"]
+        self.assertEqual(selected["id"], row["id"])
+        before = lib.event(row["id"])
+        members = lib.event(row["id"], params)["members"]
+        self.assertEqual([m["id"] for m in members[:2]], [lead, target])
+        self.assertEqual([m["id"] for m in members if m.get("firsthand_match")], [target])
+        self.assertEqual(len(members), 5)
+        search = lib.event(row["id"], query)["members"]
+        self.assertFalse(any(m.get("firsthand_match") for m in search))
+        self.assertEqual([m["id"] for m in search], [m["id"] for m in before["members"]])
+        self.assertEqual(lib.event(row["id"]), before)
+
+    def test_later_sources_can_be_found_on_each_of_their_collection_days(self):
+        self.same = ["Model X"]
+        self.add("hf-blog", "Model X 发布", role="一手")
+        self.add("hn", "Model X 转述")
+        mid = self.add("wechat/测试号", "Model X 中文报道")
+        last = self.add("v2ex", "Model X 讨论")
+        self.cli("events", "run", "--client", "codex")
+        with database(self.root) as db, db:
+            db.execute("UPDATE channel_runs SET observed=? WHERE id=1", (day(2),))
+            for feed, stamp in (("wechat/测试号", day(1)), ("v2ex", day(0))):
+                run = db.execute("INSERT INTO channel_runs(feed,observed,status,accepted,note,stopped_host) "
+                                 "VALUES (?,?,'ok',1,'','')", (feed, stamp)).lastrowid
+                db.execute("UPDATE channel_entries SET first_run=?,last_run=? WHERE feed=?", (run, run, feed))
+        library = web.Library(self.root)
+        yesterday = web._collection_day(day(1))
+        params = dict(tab="events", start=yesterday, end=yesterday)
+        self.assertEqual(library.feed(params)["matched"], 0)
+        params["event_kind"] = "updates"
+        answer = library.feed(params)
+        row, = answer["items"]
+        self.assertEqual((row["count"], row["added_count"], row["added_seen"]), (4, 1, day(1)))
+        self.assertEqual((answer["counts"]["@wechat"], answer["counts"].get("v2ex", 0)), (1, 0))
+        self.assertEqual(answer["events"]["additions"], 1)
+        self.assertEqual(library.feed(dict(params, source="hf-blog"))["matched"], 0)
+        members = library.event(row["id"], params)["members"]
+        self.assertEqual((members[0]["feed"], members[1]["id"]), ("hf-blog", mid))
+        self.assertEqual([m["id"] for m in members if m.get("added")], [mid])
+        self.assertNotIn("added", next(m for m in members if m["id"] == last))
+        all_days = dict(tab="events", event_kind="updates")
+        both, = library.feed(all_days)["items"]
+        self.assertEqual((both["added_count"], both["added_seen"]), (2, day(0)))
+        older, = library.feed(dict(all_days, source="@wechat"))["items"]
+        self.assertEqual(older["added_seen"], day(1))
+        self.assertEqual(library.feed(dict(all_days, end=web._collection_day(day(2))))["matched"], 0)
+        ordinary, = library.feed({"tab": "events"})["items"]
+        self.assertEqual(ordinary["seen"], day(2))
+        self.assertNotIn("added_count", ordinary)
+
+    def test_the_same_page_can_have_different_saved_text_without_changing_the_event(self):
+        url = "https://example.org/release"
+        hn = self.add("hn", "介绍", url=url)
+        post = self.add("reddit/test", "转述", url=url)
+        lib = web.Library(self.root)
+        key = lib.entries[hn].detail["event"]["id"]
+        before = lib.event(key)
+        times = {hn: day(2), post: day(1)}
+        for k, at in times.items():
+            lib.entries[k].detail.update(body_at=at, body_source=url, body_kind="原文", body="正文 " + at)
+        self.assertEqual(lib.item(hn)["other_reading"], dict(id=post, at=day(1)))
+        after = lib.event(key)
+        self.assertEqual({m["id"]: m.pop("copy_at") for m in after["members"]}, times)
+        self.assertEqual(before, after)
+        lib.entries[hn].detail["body"] = lib.entries[post].detail["body"]
+        self.assertEqual(lib.event(key), before)
+
+    def test_events_expose_linked_projects_without_equating_them_to_the_source(self):
+        url = "https://github.com/Acme/Aide"
+        link = dict(repo="acme/aide", kind="项目", url=url)
+        main = self.add("hn", "开源项目 Aide", url=url, references=[link])
+        post = self.add("v2ex", "迁移经验", references=[
+            dict(link, url=url + "#readme"), link,
+            dict(link, kind="issue", url=url + "/issues/1"),
+            dict(link, url="https://example.net/Acme/Aide"),
+            dict(link, repo="elsewhere/tool", url="https://github.com/another/tool")])
+        mention = self.add("hf-blog", "编辑点评", what="文末提及 " + url)
+        lib = web.Library(self.root)
+        feed = lib.feed({"tab": "events", "q": url})
+        parts = [lib.event(row["id"])["members"][0] for row in feed["items"]]
+        self.assertEqual([row["id"] for row in parts], [main, post, mention])
+        self.assertEqual(parts[1]["projects"], [dict(repo="acme/aide", url=url)])
+        self.assertNotIn("projects", parts[0])
+        self.assertNotIn("projects", parts[2])
+        matches = [lib.event(row["id"], {"q": url})["members"][0]["link_match"] for row in feed["items"]]
+        self.assertEqual(matches, [dict(kind="url", url=url), dict(kind="project", url=url), dict(kind="mention")])
+        for row, part in zip(feed["items"], parts):
+            self.assertEqual(lib.event(row["id"])["members"], [part])
+        for tab in ("raw", "screened"):
+            query = dict(tab=tab, q=url.lower() + "/", source="v2ex")
+            self.assertEqual([r["id"] for r in lib.feed(query)["items"]], [post])
+            self.assertEqual(lib.feed(dict(query, q=url + "/issues/1"))["matched"], 0)
+
+    def test_project_search_handles_clone_and_expanded_http_links_without_moving_sources(self):
+        page = "https://github.com/Team/Helper"
+        old = "http://github.com/Team/Helper"
+        main = self.add("hn", "Helper homepage", url=page)
+        post = self.add("x/outside-list", "Team demo", handle="demo", links=[old])
+        repo = dict(repo="team/helper", kind="项目", url=page)
+        clone = dict(repo="team/helper.git", kind="项目", url=page + ".git")
+        note = self.add("v2ex", "Trying Helper", references=[repo, clone])
+        self.add("v2ex", "Another post", links=[old])
+        lib = web.Library(self.root)
+        for q in (page, old, page.upper() + ".git/", old + ".git"):
+            with self.subTest(q=q):
+                params = dict(tab="events", q=q)
+                members = [lib.event(r["id"], params)["members"][0] for r in lib.feed(params)["items"]]
+                self.assertEqual(members[0]["id"], main)
+                self.assertEqual({m["id"] for m in members}, {main, post, note})
+                for m in members[1:]:
+                    self.assertEqual(m["projects"], [dict(repo="team/helper", url=page)])
+                    self.assertEqual(m["link_match"], dict(kind="project", url=page))
+        self.assertEqual(lib.entries[post].detail["fields"]["links"], [old])
+        self.assertEqual(lib.feed(dict(tab="events", q=page + "/issues/2"))["matched"], 0)
+        entry = lib.entries[note]
+        entry.detail["fields"]["references"] = [clone, dict(repo, url=page + "#readme")]
+        self.assertEqual(entry.projects(), [dict(repo="team/helper", url=page + "#readme")])
+
+    def test_expanded_x_links_must_be_github_project_pages(self):
+        links = ["http://github.com/" + path for path in (
+            "apps/demo", "orgs/Team", "topics/ai", "settings/profile", "sponsors/Team",
+            "Team/Helper/pull/1", "Team/Helper/blob/main/file", "Team/Helper/releases/tag/v1",
+            "Team/..", "Team/.git", "Team/Other.git.git", "Team/Helper?next=option")]
+        links.extend(["http://github.com@other.example/Team/Helper", "http://github.com.test/Team/Helper",
+                      "http://github.com:8888/Team/Helper"])
+        entry = web.Entry({"channel": "x"}, {"fields": {"links": links}}, [], "", "", "")
+        self.assertEqual(entry.projects(), [])
+
+    def test_project_text_alias_does_not_hide_a_literal_match_in_a_followup(self):
+        self.same = ["评测", "Model X"]
+        self.related = {"评测": "Model X"}
+        older, page = "http://github.com/Team/Tool", "https://github.com/Team/Tool"
+        post = self.add("hf-blog", "Acme 发布 Model X", what="项目：[介绍](" + older + ")")
+        self.add("wechat/测试号", "Acme 的新模型 Model X")
+        test = self.add("v2ex", "Model X 评测", what="给出 " + page + "。")
+        self.add("hf-blog", "另一次评测")
+        self.cli("events", "run", "--client", "claude")
+        lib = web.Library(self.root)
+        lib.feed({"q": "Model X"})
+        lib.feed({"q": "https://example.org/story"})
+        self.assertNotIn("_mentioned_projects", vars(lib))
+        child, parent = lib.feed({"q": page, "tab": "events"})["items"]
+        self.assertEqual(child["parent"], parent["id"])
+        members = lib.event(parent["id"], {"q": page})["members"]
+        mention, = [m for m in members if m.get("link_match")]
+        self.assertEqual((mention["id"], mention["link_match"]), (post, dict(kind="mention")))
+        self.assertNotIn("projects", mention)
+        for tab in ("screened", "raw"):
+            self.assertEqual([r["id"] for r in lib.feed(dict(q=page, tab=tab))["items"]], [test, post])
+            scoped = dict(tab=tab, q=page.upper() + ".git/", source="hf-blog")
+            self.assertEqual([r["id"] for r in lib.feed(scoped)["items"]], [post])
+        self.assertEqual(lib.item(post, page)["project_mention"], older.lower())
+        self.assertNotIn("project_mention", lib.item(post))
+        self.assertNotIn("project_mention", lib.item(post, page + " 其他"))
+
+    def test_only_complete_project_text_gets_a_search_alias(self):
+        url = "http://github.com/team/helper"
+        self.assertEqual(list(web._project_mentions("见 " + url + ".git.")), [("repo:team/helper", url + ".git")])
+        for avoid in ("topics/ai", "team/helper/pull/1", "team/helper/issues", "team/other.git.git",
+                      "team/helper/blob/main/file", "team/helper/releases/tag/v1", "team/helper?data=1"):
+            self.assertFalse(list(web._project_mentions("http://github.com/" + avoid)))
+        for other in ("not" + url, "https://example.org/?next=" + url, "https://github.com.evil/team/helper"):
+            self.assertFalse(list(web._project_mentions(other)))
+
+    def test_product_recheck_link_stays_with_its_launch_when_another_day_uses_the_same_page(self):
+        base = "https://www.producthunt.com/products/"
+        old, current = base + "maker", base + "tool"
+        first = self.add("producthunt", "语音会议", ago=1, url=old, listed=day(1)[:10], listed_url=current)
+        second = self.add("producthunt", "声音生成", url=current, listed=day(0)[:10])
+        lib = web.Library(self.root)
+        query = dict(tab="events", q=current)
+        rows = lib.feed(query)["items"]
+        parts = [lib.event(row["id"], query)["members"][0] for row in rows]
+        found = {m["id"]: m for m in parts}
+        self.assertEqual((found[first]["url"], found[first]["listed_url"]), (old, current))
+        self.assertNotIn("listed_url", found[second])
+        self.assertEqual([m["link_match"]["url"] for m in parts], [current, current])
+        self.assertTrue(all("listed_url" not in row for row in rows))
+
+    def test_link_matches_use_the_stored_post_and_exclude_quoted_posts_and_reply_parents(self):
+        first = "https://x.com/source/status/"
+        post = self.add("hn", "编程助手演示", url=first + "5")
+        lib = web.Library(self.root)
+        key = next(iter(lib.told))
+        entry = lib.entries[post]
+        entry.detail["post"] = dict(posts=[dict(url=first + "5"), dict(url=first + "6", quoted=[dict(url=first + "7")])],
+                                    parent=dict(url=first + "4"))
+        entry.detail["discussion"] = talk = "https://example.org/talk/10"
+
+        def match(q):
+            return lib.event(key, {"q": q})["members"][0].get("link_match")
+
+        self.assertEqual(match("https://twitter.com/alias/status/6?s=1"), dict(kind="post", url=first + "6"))
+        self.assertEqual(match(first + "5"), dict(kind="url", url=first + "5"))
+        self.assertEqual(match(talk), dict(kind="discussion", url=talk))
+        for q in (first + "4", first + "7", "https://example.org/status/6", first + "6 演示", "演示", ""):
+            self.assertIsNone(match(q))
+
+    def test_an_exact_link_in_a_related_event_precedes_mentions_in_the_main_event(self):
+        self.same = ["评测", "Model X"]
+        self.related = {"评测": "Model X"}
+        url = "https://example.org/tests/22"
+        self.add("hf-blog", "Acme 发布 Model X 上下文 100 万", role="一手", what="另见 " + url)
+        self.add("wechat/测试号", "Acme 的新模型 Model X 来了，支持 100 万上下文")
+        review = self.add("v2ex", "Model X 评测 实测 100 万上下文", url=url)
+        self.add("hf-blog", "Model X 评测之二：100 万上下文够用吗")
+        self.cli("events", "run", "--client", "claude")
+        lib = web.Library(self.root)
+        for tab in ("raw", "screened"):
+            feed = lib.feed({"q": url, "tab": tab})
+            self.assertEqual((feed["items"][0]["id"], feed["matched"], feed["events_count"]), (review, 2, 2))
+        child, parent = lib.feed({"q": url, "tab": "events"})["items"]
+        self.assertEqual(child["parent"], parent["id"])
+        self.assertEqual(parent["shown"], 0)
+        self.assertEqual(lib.feed({"q": "Model X", "tab": "events"})["matched"], 1)
+
+    def test_event_search_can_match_words_in_different_sources_and_the_joint_title(self):
+        self.same = ["Model X"]
+        self.add("hf-blog", "Acme 发布 Model X，代号 Straße", role="一手")
+        self.add("wechat/测试号", "Model X 上线 🚀，开放体验")
+        self.cli("events", "run", "--client", "codex")
+        lib = web.Library(self.root)
+        query = "事件：MODEL　STRASSE\t开放体验  🚀"
+        feed = lib.feed({"tab": "events", "q": query})
+        self.assertEqual([item["count"] for item in feed["items"]], [2])
+        self.assertEqual(lib.feed({"tab": "raw", "q": query})["matched"], 0)
+        self.assertEqual(lib.feed({"tab": "events", "q": query + " 不存在"})["matched"], 0)
+
+        key = feed["items"][0]["id"]
+
+        def matches(text):
+            row = lib.event(key, {"q": text})
+            return [m.get("term_match") for m in row["members"]]
+
+        self.assertEqual(matches(query), ["some", "some"])
+        self.assertEqual(matches("STRASSE Straße"), ["all", None])
+        self.assertEqual(matches("MODEL　开放体验"), [None, "all"])
+        self.assertEqual(matches("事件： 开放体验"), [None, "some"])
+        self.assertEqual(matches(query + " 不存在"), [None, None])
+        self.assertEqual(matches("Model"), [None, None])
+        self.assertEqual(matches(""), [None, None])
+        self.assertEqual(lib.feed({"tab": "events", "q": query}), feed)
 
     def test_the_reader_lists_events_beside_the_items_and_links_each_item_to_its_event(self):
         self.same = ["评测", "Model X"]

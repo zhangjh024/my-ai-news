@@ -8,6 +8,7 @@
 - Python 3.11 或更新，Python 依赖见 `requirements.txt`。`./news` 会用项目里的 `.venv`。新闻的第二份正文对照可选用 Node.js 20 或更新版本。在仓库根目录运行 `npm ci --prefix scripts/webxtract --ignore-scripts --no-audit --no-fund` 安装锁定版本。只装 Python 也能采集，实际调用 webxtract 的集成测试会跳过。
 - 整套测试：`PYTHONPATH=src .venv/bin/python -m unittest discover -s tests`。离线，不联网，不调用模型，约半分钟。
 - 只跑一个文件：在上面的命令后面加 `-p test_daily.py`。项目没装 pytest。
+- 阅读页的切换测试使用 Playwright 启动独立的无头 Chrome，只访问临时库的本地服务。缺少 Playwright 或 Chrome 时跳过这项，接口测试照常运行。
 - 测试里的网络用假客户端，数据库建在临时目录里。新功能照同一个文件里已有的写法补测试。
 - Reddit 周榜用独立的 HTTPS 连接。测试里同时替换 `redlisten.KEY_FILE` 和 `redlisten.HTTPSConnection`，只替换通用客户端挡不住它。测旧归档时明确指定 `--reddit-source arctic-shift` 或日期参数。
 - 测试要核对按本机时间显示的时刻时，先在测试里固定时区：`patch.dict(os.environ, TZ="America/New_York")` 加 `time.tzset()`，结束时再调一次 `time.tzset()` 恢复。不固定的话只在自己电脑的时区能通过，2026-12-23 日常运行的测试有 7 个漏了这一步。

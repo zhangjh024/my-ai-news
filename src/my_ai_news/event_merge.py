@@ -5,16 +5,19 @@ selected item. A comparison of those texts picks out the items worth asking abou
 which of them are one event, and the answer is kept, so nothing is paid for twice.
 """
 
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 import fcntl
 from hashlib import sha256
+from itertools import islice
 import json
 import math
 import re
 import sys
+from threading import Event, Lock
 import time
 import unicodedata
 
@@ -34,6 +37,7 @@ MODELS = {"claude": ("claude-sonnet-5-6", "high"), "codex": ("gpt-6.3-astra", "m
 LOCAL = "events"  # The user's own program, under ~/.config/my-ai-news/briefs/.
 RELATIONS = ("评测", "评论", "后续", "衍生", "预告")
 LIMITS = {"title": 80, "summary": 300, "adds": 120}
+CARD_TITLE_LIMIT = 200
 GROUPS = _object(groups=_array(_array(TEXT)))
 ANSWER = _object(events=_array(_object(
     key=TEXT, members=_array(_object(ref=TEXT, adds=TEXT)), title=TEXT, summary=TEXT,
@@ -150,6 +154,7 @@ class Card:
     heat: dict
     top: bool  # Its own screening put it in the highest tier.
     tier: str  # Where the source list ranks its source.
+    supplemented_at: str = ""  # Tracking only. Does not change the date, rank or text shown to the model.
 
     @property
     def when(self) -> str:
@@ -181,22 +186,36 @@ def cards(library) -> dict[str, Card]:
         top = "重点关注" in (info.get("official", {}).get("decision"), info.get("news_decision"),
                            (info.get("paper") or {}).get("decision"))
         found[info["id"]] = Card(
-            info["id"], info["feed"], info["channel"], info["origin"], clean(title)[:200], clean(summary),
-            clean(info["title"])[:200], detail["url"],
+            info["id"], info["feed"], info["channel"], info["origin"], clean(title)[:CARD_TITLE_LIMIT], clean(summary),
+            clean(info["title"])[:CARD_TITLE_LIMIT], detail["url"],
             review.get("role") or ("一手" if info["channel"] in ("official", "papers") else ""),
             tuple(review.get("subjects", ()))[:12], tuple(facts[:4]), info["day"] or info["collected_day"],
             info["published"], info["seen"], info["collected_day"], info["heat"], top,
-            library.tree.get(info["feed"], {}).get("tier", ""))
+            library.tree.get(info["feed"], {}).get("tier", ""),
+            detail.get("body_at") or detail.get("readme_at") or (read.get("at", "") if read.get("access") == "读到文末" else ""))
     return found
 
 
 def hard_keys(raw, sources, found) -> dict[str, tuple]:
     """Items that carry one link, repository or paper. This grouping needs no reader and is never undone here."""
-    refs = list(events.observations(raw, sources))
+    return identity_keys(gathered_keys(list(events.observations(raw, sources))), found)
+
+
+def gathered_keys(refs):
+    """Stable until the collection changes. An X link can also match a separately stored article."""
     keys = {}
     for group in events.group(refs):
         for ref in group.sources:
             keys[judge.item_id(ref.feed, ref.item.uid)] = group.key
+    links = {judge.item_id(ref.feed, ref.item.uid): ("url", page)
+             for ref in refs if ref.channel == "x" and (page := events._sole_page(ref))}
+    return keys, links
+
+
+def identity_keys(gathered, found) -> dict[str, tuple]:
+    """Only selected news articles may redirect an X link. Do not change the cached observations."""
+    base, links = gathered
+    keys = base.copy()
     articles = {}
     for card in found.values():
         if card.id not in keys:  # news-text keeps its articles outside the gathered channels.
@@ -205,10 +224,7 @@ def hard_keys(raw, sources, found) -> dict[str, tuple]:
             except (ValueError, CollectionError):
                 keys[card.id] = ("entry", card.id)
     pages = set(articles.values())
-    for ref in refs:
-        # A post on X follows the one article it links to, as it does for every other channel.
-        if ref.channel == "x" and (page := events._sole_page(ref)) and ("url", page) in pages:
-            keys[judge.item_id(ref.feed, ref.item.uid)] = ("url", page)
+    keys.update((item, page) for item, page in links.items() if page in pages)
     return keys
 
 
@@ -227,11 +243,11 @@ def _terms(card):
     return counts
 
 
-def _days(a, b):
+def _ordinal(day):
     try:
-        return abs((date.fromisoformat(a[:10]) - date.fromisoformat(b[:10])).days)
+        return date.fromisoformat(day[:10]).toordinal()
     except ValueError:
-        return 0
+        return None
 
 
 class Likeness:
@@ -240,7 +256,9 @@ class Likeness:
     def __init__(self, found):
         counts = {key: _terms(card) for key, card in found.items()}
         spread = Counter(term for terms in counts.values() for term in terms)
-        self.found, self.vectors, self.index = found, {}, defaultdict(list)
+        self.days = {key: _ordinal(card.day) for key, card in found.items()}
+        self.window, self.eligible = None, set()
+        self.vectors, self.index = {}, defaultdict(list)
         for key, terms in counts.items():
             vector = {t: (1 + math.log(n)) * math.log((len(counts) + 1) / (spread[t] + 0.5)) for t, n in terms.items()}
             size = math.sqrt(sum(v * v for v in vector.values())) or 1.0
@@ -249,13 +267,19 @@ class Likeness:
                 self.index[term].append((key, value))
 
     def near(self, key, floor=FLOOR, gap=GAP):
-        scores = Counter()
+        # New items arrive in day order. Decide which dates qualify once for that day, while
+        # retaining posting order for ties and the whole archive for document frequencies.
+        day = self.days[key]
+        if self.window != (day, gap):
+            self.eligible = {other for other, stamp in self.days.items()
+                             if (abs(day - stamp) if day and stamp else 0) <= gap}
+            self.window = day, gap
+        scores = {}
         for term, value in self.vectors[key].items():
             for other, weight in self.index[term]:
-                scores[other] += value * weight
-        own = self.found[key]
-        return {other: score for other, score in scores.items()
-                if other != key and score >= floor and _days(own.day, self.found[other].day) <= gap}
+                if other in self.eligible:
+                    scores[other] = scores.get(other, 0.0) + value * weight
+        return {other: score for other, score in scores.items() if other != key and score >= floor}
 
 
 _HEAT = {"hn": ("points", 2.0), "reddit": ("points", 2.5), "x": ("likes", 3.0), "producthunt": ("votes", 2.5),
@@ -299,12 +323,20 @@ def ensure(sdb):
     sdb.executescript(SCHEMA)
 
 
-def _stored(sdb):
+def _stored(sdb, found=None):
     """Every event that still stands, and the event each item is in."""
     if not sdb.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='events'").fetchone():
         return {}, {}
     rows = {r["id"]: dict(r) for r in sdb.execute("SELECT * FROM events WHERE merged_into IS NULL")}
-    return rows, {r["item"]: dict(r) for r in sdb.execute("SELECT * FROM event_items")}
+    members = {r["item"]: dict(r) for r in sdb.execute("SELECT * FROM event_items")}
+    if found is not None:
+        # A second reading can remove sources. Never present a joint summary as the
+        # words of the sole remaining source, including in the next round of cards.
+        active = Counter(m["event_id"] for item, m in members.items() if item in found)
+        for number, row in rows.items():
+            if row["source"] == "model" and active[number] < 2:
+                row.update(title="", summary="")
+    return rows, members
 
 
 def _root(rows, number):
@@ -374,6 +406,8 @@ def draft(new, found, rows, members, keys, likeness, *, floor=FLOOR, gap=GAP, re
         unit = Unit(f"n{number}", sorted(group, key=rank))
         units[unit.ref] = unit
         home.update((card.id, unit.ref) for card in group)
+    if likeness is None:  # Hard matches only in offline mode.
+        return attach, units, Counter(), {}
     fresh, edges, beside = list(units.values()), Counter(), {}
     for unit in fresh:
         scores = Counter()
@@ -566,7 +600,8 @@ def check(units, output):
             raise ValueError(f"事件 {key} 没有成员")
         adds = {}
         for member in people:
-            if not isinstance(member, dict) or set(member) != {"ref", "adds"} or member["ref"] not in refs:
+            if (not isinstance(member, dict) or set(member) != {"ref", "adds"}
+                    or not isinstance(member["ref"], str) or member["ref"] not in refs):
                 raise ValueError(f"事件 {key} 里有不认识的卡片")
             if member["ref"] in seen:
                 raise ValueError(f"卡片 {member['ref']} 出现了两次")
@@ -588,7 +623,8 @@ def check(units, output):
                 title = summary = ""  # The lead member's own words are shown.
         else:
             title = summary = ""
-        if row["relation"] not in ("", *RELATIONS) or bool(row["parent"]) != bool(row["relation"]):
+        if (not isinstance(row["parent"], str) or row["relation"] not in ("", *RELATIONS)
+                or bool(row["parent"]) != bool(row["relation"])):
             raise ValueError(f"事件 {key} 的 parent 和 relation 要么都填，要么都不填")
         groups.append(dict(key=key, adds=adds, title=title, summary=summary, parent=row["parent"],
                            relation=row["relation"]))
@@ -711,7 +747,7 @@ def titles(doc=None) -> str:
 
 
 def _reader(client):
-    """Two readings, of titles and of cards. Each answers with what it read and the model that read it."""
+    """Both readings return the answer, the model and any usage the client reported."""
     text, first = rules(), titles()
     digest = sha256((first + text).encode()).hexdigest()[:16]
     if client == "local":
@@ -720,9 +756,8 @@ def _reader(client):
             raise ValueError(f"没有安装 ~/.config/my-ai-news/briefs/{LOCAL}，未调用其他客户端")
 
         def ask(kind, instructions, rows, schema):
-            output, model, _ = brief_clients.local(path, dict(kind=kind, instructions=instructions, items=rows,
-                                                              schema=schema), timeout=900)
-            return output, model
+            return brief_clients.local(path, dict(kind=kind, instructions=instructions, items=rows,
+                                                  schema=schema), timeout=900)
 
         return (lambda units: ask("cards", text, [unit.card() for unit in units], ANSWER),
                 lambda units: ask("titles", first, [unit.line() for unit in units], GROUPS), "本机程序", digest)
@@ -731,11 +766,11 @@ def _reader(client):
 
     def read(units):
         prompt = text + "\n" + json.dumps([unit.card() for unit in units], ensure_ascii=False, indent=1)
-        return call(prompt, model, effort, output_schema=ANSWER, timeout=900), f"{model} {effort}"
+        return call(prompt, model, effort, output_schema=ANSWER, timeout=900), f"{model} {effort}", {}
 
     def scan(units):
         prompt = first + "\n".join(unit.line() for unit in units)
-        return call(prompt, model, effort, output_schema=GROUPS, timeout=900), f"{model} {effort}"
+        return call(prompt, model, effort, output_schema=GROUPS, timeout=900), f"{model} {effort}", {}
 
     return read, scan, f"{model} {effort}", digest
 
@@ -747,21 +782,28 @@ def _window(now, since, through):
     return start, end
 
 
-def _snapshot(directory):
-    """The reader's own view of what is selected, and the links its items share."""
-    from . import catalog, web
+def _selected(directory):
+    """Use the reader's selection without also building its event view and search index of stories."""
+    from . import web
+    library = web.Library(directory, entries_only=True)
+    if not library.has_db:
+        raise OSError(f"没有采集库，请核对数据目录：{directory}")
+    return cards(library)
+
+
+def _keys(directory, found):
+    from . import catalog
     from .state import read_database
 
-    library = web.Library(directory)
-    found = cards(library)
     with read_database(directory) as raw:
-        keys = hard_keys(raw, catalog.load(), found)
-    return found, keys
+        return hard_keys(raw, catalog.load(), found)
 
 
-def _waiting(found, members, start, end, also=()):
+def _waiting(found, members, start, end, also=(), late_since=None):
     """Selected items no event holds yet. also names those wanted although their own day lies before the range."""
-    return sorted((c for c in found.values() if c.id not in members and (start <= c.day <= end or c.id in also)),
+    return sorted((c for c in found.values() if c.id not in members
+                   and (start <= c.day <= end or c.id in also or
+                        (late_since and c.day < start and c.supplemented_at >= late_since and c.supplemented_at > c.seen))),
                   key=lambda c: (c.day, c.when, c.id))
 
 
@@ -775,6 +817,17 @@ def _late(directory, since, before):
         return frozenset(judge.late(raw, since, before))
 
 
+@contextmanager
+def _writing(directory):
+    """A manual move must not invalidate the event ids of an in-flight reading."""
+    with (directory / ".events.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError("已有事件合并任务在运行") from exc
+        yield
+
+
 def execute(directory, *, since=None, through=None, client=None, limit=None, offline=False, sweep=True, floor=FLOOR,
             late_since=None):
     """Place every selected item of the window in an event, oldest day first, and say what it cost.
@@ -786,56 +839,58 @@ def execute(directory, *, since=None, through=None, client=None, limit=None, off
     if not offline and client not in (*MODELS, "local"):
         raise ValueError("调用模型时要用 --client 指定 claude、codex 或 local。只按相同原文合并、不调用模型时加 --offline")
     start, end = _window(datetime.now(timezone.utc), since, through)
-    read, scan, name, prompt = (None, None, "", "") if offline else _reader(client)
-    with (directory / ".events.lock").open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise ValueError("已有事件合并任务在运行") from exc
-        found, keys = _snapshot(directory)
+    with _writing(directory):
+        found = _selected(directory)
         also = _late(directory, late_since, start)
-        likeness = Likeness(found)
         total, problems, began = Counter(), [], time.monotonic()
+        halted = False
         with judge.screened(directory) as sdb:
             ensure(sdb)
-            waiting = _waiting(found, _stored(sdb)[1], start, end, also)
+            waiting = _waiting(found, _stored(sdb)[1], start, end, also, late_since)
             older = sum(c.day < start for c in waiting)
             head = f"范围 {start} 至 {end} UTC，入选 {sum(start <= c.day <= end for c in found.values())} 条，" \
                    f"其中 {len(waiting) - older} 条还没有归入事件。" \
-                   + (f"另有 {older} 条是最近才入库、取日更早的。" if older else "")
+                   + (f"另有 {older} 条取日更早，最近入库或补了材料。" if older else "")
             if not waiting:
                 return head + "未调用模型。"
+            read, scan, name, prompt = (None, None, "", "") if offline else _reader(client)
+            keys = _keys(directory, found)
+            likeness = None if offline else Likeness(found)
             print(head, file=sys.stderr, flush=True)
+            # A failed batch stays unplaced for the next invocation. It gets no fresh retries on later days.
+            pending = deque(brief_clients.limited(waiting, limit))
             for day in _rounds(waiting):
-                rows, members = _stored(sdb)
-                new = [c for c in _waiting(found, members, start, end, also) if c.day <= day]
-                if limit is not None:
-                    new = new[:max(0, limit - total["cards"])]
-                if not new:
-                    continue
+                if not pending:
+                    break
+                rows, members = _stored(sdb, found)
+                new = []
+                while pending and pending[0].day <= day:
+                    new.append(pending.popleft())
                 attach, units, edges, beside = draft(new, found, rows, members, keys, likeness, floor=floor)
                 with sdb:
                     for card, number in attach:
                         _join(sdb, card, number, "hard", _now())
-                total.update(cards=len(new), attached=len(attach))
+                total.update(attached=len(attach))
                 parts = readings(units, beside) if sweep and not offline else []
                 if parts:
                     print(f"截至 {day}：{len(new)} 条待归入，先通读 {sum(map(len, parts))} 个标题。",
                           file=sys.stderr, flush=True)
-                    try:
-                        with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-                            for part, job in [(part, pool.submit(_scan, scan, part)) for part in parts]:
-                                pairs, model, seconds, tries = job.result()
-                                total.update(scans=tries, hinted=len(pairs))
-                                for pair in pairs:
-                                    edges[pair] = max(edges[pair], 1.0)
-                                with sdb:
-                                    sdb.execute("INSERT INTO event_tasks (at,kind,model,prompt,cards,seconds) "
-                                                "VALUES (?,'titles',?,?,?,?)", (_now(), model, prompt, len(part), seconds))
-                    except (OSError, ValueError, CollectionError) as exc:
-                        # Placing the day without this reading would leave what it could have joined apart for good.
-                        problems.append(f"{day} 的标题没有读完（{exc}），这一天和之后的条目留到下次。"
-                                        "不想读标题时加 --no-sweep")
+                    failed = False
+                    for part, pairs, model, seconds, tries, error in _read_batches(parts, scan, titles=True):
+                        total["scans"] += tries
+                        if error:
+                            failed = True
+                            problems.append(f"{day} 的标题没有读完（{error}），这一天和之后的条目留到下次。"
+                                            "不想读标题时加 --no-sweep")
+                            continue
+                        for pair in pairs:
+                            edges[pair] = max(edges[pair], 1.0)
+                        with sdb:
+                            sdb.execute("INSERT INTO event_tasks (at,kind,model,prompt,cards,seconds) "
+                                        "VALUES (?,'titles',?,?,?,?)", (_now(), model, prompt, len(part), seconds))
+                    if failed:
+                        # Without this reading the day could be left apart for good.
+                        halted = True
                         break
                 alone, calls = ([unit for unit in units.values() if not unit.event], []) if offline \
                     else requests(units, edges)
@@ -844,35 +899,37 @@ def execute(directory, *, since=None, through=None, client=None, limit=None, off
                         number = _event(sdb, "rule", "", _now())
                         for card in unit.cards:
                             _join(sdb, card, number, "alone" if len(unit.cards) == 1 else "hard", _now())
-                total.update(events=len(alone), lone=sum(len(unit.cards) for unit in alone))
+                # A unit needs no card comparison, but may already hold several sources for one event.
+                groups_by_link = [len(unit.cards) for unit in alone if len(unit.cards) > 1]
+                total.update(events=len(alone), lone=len(alone) - len(groups_by_link),
+                             grouped=sum(groups_by_link), groups_by_link=len(groups_by_link))
                 if not calls:
                     continue
                 print(f"截至 {day}：{sum(not u.event for call in calls for u in call)} 组新条目连同相近的已有事件交给 {name} 核对，"
                       f"分 {len(calls)} 次。", file=sys.stderr, flush=True)
-                halted = False
-                with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-                    for call, job in [(call, pool.submit(_answer, read, call)) for call in calls]:
-                        try:
-                            groups, model, seconds, tries = job.result()
-                        except (OSError, ValueError, CollectionError) as exc:
-                            total["calls"] += 1
-                            problems.append(f"{day} 有 {len(call)} 张卡片没有归入：{exc}")
-                            halted = halted or _fatal(exc)
-                            continue
-                        total["calls"] += tries
-                        with sdb:
-                            total.update(settle(sdb, call, groups, model, _now(), prompt, seconds))
+                for call, groups, model, seconds, tries, error in _read_batches(calls, read):
+                    total["calls"] += tries
+                    if error:
+                        problems.append(f"{day} 有 {len(call)} 张卡片没有归入：{error}")
+                        halted = halted or _fatal(error)
+                        continue
+                    with sdb:
+                        total.update(settle(sdb, call, groups, model, _now(), prompt, seconds))
                 if halted:
                     break  # A client that is out of quota or signed out fails the same way for every later day.
-        lines = [head, f"按相同原文并入已有事件 {total['attached']} 条。没有相近条目、直接单独成事件 {total['lone']} 条。"
-                       f"经模型核对后并入多出处事件 {total['joined']} 条，仍单独成事件 {total['single']} 条。"
+        direct = f"按相同原文并入已有事件 {total['attached']} 条。"
+        if total["grouped"]:
+            direct += f"按相同原文将 {total['grouped']} 条归为 {total['groups_by_link']} 个新事件。"
+        direct += ("" if offline else "没有相近条目、") + f"直接单独成事件 {total['lone']} 条。"
+        lines = [head, direct + f"经模型核对后并入多出处事件 {total['joined']} 条，仍单独成事件 {total['single']} 条。"
                        f"新建事件 {total['events']} 个，合并已有事件 {total['merged']} 次。"
                        + (f"模型认为该合并、但以前分开过的 {total['doubts']} 对没有合并，见 ./news events status。"
                           if total["doubts"] else ""),
                  f"通读标题 {total['scans']} 次，核对卡片 {total['calls']} 次，用时 {time.monotonic() - began:.0f} 秒。"
                  if total["calls"] or total["scans"] else "未调用模型。"]
         if problems:
-            raise ValueError("\n".join(lines + problems + ["没有归入的条目下次运行会再处理。"]))
+            problem = ValueError if halted else brief_clients.InvalidItems
+            raise problem("\n".join(lines + problems + ["没有归入的条目下次运行会再处理。"]))
         return "\n".join(lines)
 
 
@@ -891,35 +948,61 @@ def _rounds(waiting, most=ROUND):
 
 def _fatal(exc):
     """A client that is missing, signed out or timed out will not do better when asked again at once."""
-    return any(word in str(exc) for word in ("超时", "未完成", "订阅", "没有安装"))
+    if isinstance(exc, brief_clients.InvalidOutput):
+        return False
+    return isinstance(exc, OSError) or any(word in str(exc) for word in ("超时", "未完成", "订阅", "没有安装"))
 
 
-def _answer(read, units):
-    """One request, asked again once when the answer does not hold together."""
-    began, problem = time.monotonic(), None
-    for attempt in (1, 2):
+def _read_batches(batches, ask, *, titles=False):
+    """Retry an invalid answer once. Stop queued work on a client failure, keeping in-flight results in order."""
+    stopped, ledger = Event(), Lock()
+    label, field = ("通读标题", "groups") if titles else ("核对卡片", "events")
+
+    def validate(units, output):
         try:
-            output, model = read(units)
-            return check(units, output), model, time.monotonic() - began, attempt
+            return hints({u.ref: u for u in units}, output) if titles else check(units, output)
         except ValueError as exc:
-            if _fatal(exc) and not isinstance(exc, brief_clients.InvalidOutput):
-                raise
-            problem = exc
-    raise ValueError(f"补问一次后仍不符合约定（{problem}）")
+            # A group key can contain the same words as a client failure.
+            raise brief_clients.InvalidOutput(field, str(exc)) from exc
 
+    def read(units):
+        began, reported = time.monotonic(), 0.0
+        answer, model, error, tries = None, "", None, 0
+        while tries < 2 and not stopped.is_set():
+            tries += 1
+            tokens = {}
+            try:
+                output, model, tokens = ask(units)
+                answer = validate(units, output)
+                error = None
+                break
+            except (OSError, ValueError, CollectionError) as exc:
+                error = exc
+                if _fatal(exc):
+                    stopped.set()
+                elif tries == 2:
+                    error = brief_clients.InvalidOutput(field, f"补问一次后仍不符合约定（{exc}）")
+                    if titles:
+                        stopped.set()  # No card can be placed until all the titles have been read.
+            finally:
+                # Another batch or the retry can hang. Report the response now, before ordered commits.
+                elapsed = round(time.monotonic() - began, 1)
+                with ledger:
+                    brief_clients._log_usage(label, 1, elapsed - reported, None, tokens)
+                reported = elapsed
+        if tries:
+            return units, answer, model, time.monotonic() - began, tries, error
 
-def _scan(scan, units):
-    """One reading of titles, asked again once."""
-    began, problem = time.monotonic(), None
-    for attempt in (1, 2):
-        try:
-            output, model = scan(units)
-            return hints({unit.ref: unit for unit in units}, output), model, time.monotonic() - began, attempt
-        except ValueError as exc:
-            if _fatal(exc) and not isinstance(exc, brief_clients.InvalidOutput):
-                raise
-            problem = exc
-    raise ValueError(f"补问一次后仍不符合约定（{problem}）")
+    workers = brief_clients.concurrency(WORKERS)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        # At most one extra batch may run ahead. A stuck first request must not spend the entire queue.
+        jobs = (pool.submit(read, batch) for batch in batches)
+        pending = deque(islice(jobs, workers + 1))
+        while pending:
+            if result := pending.popleft().result():
+                yield result
+            if not stopped.is_set() and (job := next(jobs, None)):
+                pending.append(job)
 
 
 @dataclass
@@ -933,6 +1016,10 @@ class Story:
     parent: str = ""
     relation: str = ""
     pending: bool = False  # Selected but not yet placed by a run.
+    root: str = ""  # Used only to fold the visible family. The relation refers to the immediate parent.
+    synthesized: bool = False
+    provisional: frozenset[str] = frozenset()  # Exact matches temporarily shown on a stored event.
+    after_summary: frozenset[str] = frozenset()
 
     @property
     def lead(self):
@@ -943,9 +1030,9 @@ class Story:
         return [member[0] for member in self.members]
 
 
-def stories(sdb, found) -> dict[str, Story]:
-    """Every event with a member that is still selected. Selected items no run has placed yet stand alone."""
-    rows, members = _stored(sdb)
+def stories(sdb, found, keys=None) -> dict[str, Story]:
+    """Show exact matches now, without finalizing any new item ahead of the next model pass."""
+    rows, members = _stored(sdb, found)
     groups = defaultdict(list)
     for item, member in members.items():
         if item in found and member["event_id"] in rows:
@@ -955,16 +1042,32 @@ def stories(sdb, found) -> dict[str, Story]:
         group.sort(key=lambda member: rank(member[0]))
         row, lead = rows[number], group[0][0]
         result[str(number)] = Story(str(number), row["title"] or lead.title, row["summary"] or lead.summary, group,
-                                    row["source"])
+                                    row["source"], synthesized=bool(row["title"]))
+        # A link match may join without a rewrite. Other changes can advance updated_at too,
+        # so only a strictly later membership proves the source was added after this summary.
+        if row["title"] and (updated := events.utc_time(row["updated_at"])):
+            result[str(number)].after_summary = frozenset(
+                c.id for c, _, _ in group if (at := events.utc_time(members[c.id]["added_at"])) and at > updated)
+    visible = {number: rows[number] for number in groups}
     for number, story in result.items():
         row = rows[int(number)]
-        root = str(_root(rows, int(number)))
-        if row["parent"] and root != number and root in result:
-            story.parent, story.relation = root, row["relation"]
-    for card in found.values():
-        if card.id not in members:
-            result["i" + card.id] = Story("i" + card.id, card.title, card.summary, [(card, "", "alone")], "rule",
-                                          pending=True)
+        if row["parent"] in visible and (root := str(_root(visible, int(number)))) != number:
+            story.parent, story.relation, story.root = str(row["parent"]), row["relation"], root
+    pending = [card for card in found.values() if card.id not in members]
+    # Leave existing events (including human splits) alone. Only a visible source can anchor a new
+    # member in the reader. The writer still owns the durable assignments and their timestamps.
+    anchors = {k: v for k, v in members.items() if k in found and v["event_id"] in visible}
+    attach, units, _, _ = draft(pending, found, rows, anchors, keys or {}, None)
+    for card, number in attach:
+        story = result[str(number)]
+        story.members.append((card, "", "hard"))
+        story.provisional |= {card.id}
+    for unit in units.values():
+        lead = unit.cards[0]
+        key = "i" + lead.id
+        basis = "hard" if len(unit.cards) > 1 else "alone"
+        result[key] = Story(key, lead.title, lead.summary, [(c, "", basis) for c in unit.cards], "rule",
+                            pending=True)
     return result
 
 
@@ -976,7 +1079,9 @@ def doubts(sdb, told, inside) -> list[str]:
     for row in sdb.execute("SELECT event_id, other_id FROM event_doubts ORDER BY event_id, other_id").fetchall():
         pair = {str(_known(sdb, number)) for number in row}
         if len(pair) == 2 and pair <= told.keys() and pair & inside and pair not in pairs:
-            pairs.append(pair)
+            # A later split can apply to this old suggestion through a subsequent merge.
+            if not _apart(sdb, *map(int, pair)):
+                pairs.append(pair)
     lines = []
     for pair in pairs:
         # The one named first keeps its number and its words.
@@ -986,9 +1091,43 @@ def doubts(sdb, told, inside) -> list[str]:
     return lines
 
 
-def status(directory, *, since=None, through=None):
+def _same_titles(sdb, told, start, end):
+    """Look for missed links across feeds, including late arrivals with very old publication dates."""
+    if not any(not story.pending for story in told.values()):
+        return []
+    added = dict(sdb.execute("SELECT item, substr(added_at,1,10) FROM event_items WHERE substr(added_at,1,10)<=?", (end,)))
+    seen, matches = defaultdict(list), {}
+    for story in sorted((s for s in told.values() if not s.pending), key=lambda s: int(s.id)):
+        for card in story.cards:
+            # A pair of identical clipped prefixes doesn't establish that the titles match.
+            if card.id not in added or len(card.original) >= CARD_TITLE_LIMIT:
+                continue
+            title = clean(unicodedata.normalize("NFKC", card.original).casefold())
+            if len(title) < 12:
+                continue
+            for other, earlier in seen[title]:
+                pair = (other.id, story.id)
+                if pair in matches or card.feed == earlier.feed:
+                    continue
+                if (other.root or other.id) == (story.root or story.id):
+                    continue  # Already grouped as one event or as related developments.
+                if max(added[card.id], added[earlier.id]) < start:
+                    continue
+                if _apart(sdb, int(other.id), int(story.id)):
+                    continue  # Never ask a person to reconsider a pair they split.
+                matches[pair] = (earlier, card)
+            seen[title].append((story, card))
+    lines = []
+    for pair, cards in matches.items():
+        lines.append(f"- 原题「{cards[0].original}」")
+        for number, card in zip(pair, cards):
+            lines.append(f"  [{number}] {told[number].title}（{card.origin}，取日 {card.day}，归入 {added[card.id]}）")
+    return lines
+
+
+def status(directory, *, since=None, through=None, same_title=False):
     start, end = _window(datetime.now(timezone.utc), since, through)
-    found, _ = _snapshot(directory)
+    found = _selected(directory)
     with judge.screened(directory, create=False) as sdb:
         told = stories(sdb, found)
         tasks = sdb.execute("SELECT count(*), coalesce(sum(seconds),0), max(at) FROM event_tasks "
@@ -996,18 +1135,23 @@ def status(directory, *, since=None, through=None):
             if sdb.execute("SELECT 1 FROM sqlite_master WHERE name='event_tasks'").fetchone() else (0, 0, None)
         inside = [s for s in told.values() if start <= min(c.day for c in s.cards) <= end]
         unsure = doubts(sdb, told, {s.id for s in inside})
-    items = sum(len(s.members) for s in inside)
+        repeated = _same_titles(sdb, told, start, end) if same_title else []
+    items = sum(start <= c.day <= end for c in found.values())
     waiting = sum(s.pending for s in inside)
     several = [s for s in inside if len(s.members) > 1]
     across = [s for s in several if len({c.place for c in s.cards}) > 1]
-    lines = [f"范围 {start} 至 {end} UTC。入选 {items} 条，归成 {len(inside)} 个事件，其中 {waiting} 条还没有处理。",
+    lines = [f"范围 {start} 至 {end} UTC。入选 {items} 条，其中 {waiting} 条还没有处理。"
+             f"按最早一条的取日计，范围内有 {len(inside)} 个事件，共 {sum(len(s.members) for s in inside)} 条。",
              f"多出处事件 {len(several)} 个，共 {sum(len(s.members) for s in several)} 条，跨渠道的 {len(across)} 个。"
              f"标了关联的事件 {sum(bool(s.parent) for s in inside)} 个。",
-             f"历次共调用模型 {tasks[0]} 次，{tasks[1]:.0f} 秒" + (f"，最近一次 {tasks[2]}。" if tasks[2] else "。")]
+             f"历次成功记录 {tasks[0]} 批，累计 {tasks[1]:.0f} 秒" + (f"，最近一次 {tasks[2]}。" if tasks[2] else "。")]
     if waiting:
         lines.append("运行 ./news events run --client claude（或 codex、local）处理还没有归入事件的条目。")
     if unsure:
         lines += [f"有 {len(unsure)} 对事件以前分开过，后来模型认为是同一件事。程序不会自动合并，确认是一件事就运行后面的命令：", *unsure]
+    if same_title:
+        lines.append("跨信源同题检查，按归入事件的 UTC 日计，仅供核对。")
+        lines.extend(repeated or ["未发现分开的同题事件。"])
     return "\n".join(lines)
 
 
@@ -1020,7 +1164,7 @@ def show(directory, *, since=None, through=None, several=False, limit=None, as_j
     if limit is not None and limit < 1:
         raise ValueError("--limit 必须为正整数")
     start, end = _window(datetime.now(timezone.utc), since, through)
-    found, _ = _snapshot(directory)
+    found = _selected(directory)
     with judge.screened(directory, create=False) as sdb:
         told = stories(sdb, found)
     inside = [s for s in told.values() if start <= min(c.day for c in s.cards) <= end
@@ -1049,8 +1193,12 @@ def show(directory, *, since=None, through=None, several=False, limit=None, as_j
 
 
 def _known(sdb, number):
+    seen = set()
     row = sdb.execute("SELECT * FROM events WHERE id=?", (number,)).fetchone()
     while row and row["merged_into"]:
+        if row["id"] in seen:
+            raise ValueError(f"事件 {number} 的合并记录存在循环")
+        seen.add(row["id"])
         row = sdb.execute("SELECT * FROM events WHERE id=?", (row["merged_into"],)).fetchone()
     if not row:
         raise ValueError(f"没有编号为 {number} 的事件")
@@ -1061,7 +1209,7 @@ def merge(directory, numbers):
     """A person joins events. The first one keeps its number, and no later reading takes them apart."""
     if len(set(numbers)) < 2:
         raise ValueError("至少要给两个不同的事件编号")
-    with judge.screened(directory) as sdb, sdb:
+    with _writing(directory), judge.screened(directory) as sdb, sdb:
         ensure(sdb)
         first, *others = dict.fromkeys(_known(sdb, n) for n in numbers)
         if not others:
@@ -1076,7 +1224,7 @@ def merge(directory, numbers):
 
 def split(directory, item):
     """A person takes one item out into an event of its own. A later reading will not put it back."""
-    with judge.screened(directory) as sdb, sdb:
+    with _writing(directory), judge.screened(directory) as sdb, sdb:
         ensure(sdb)
         row = sdb.execute("SELECT * FROM event_items WHERE item=?", (item,)).fetchone()
         if not row:
@@ -1087,6 +1235,9 @@ def split(directory, item):
         number = _event(sdb, "human", "", stamp)
         sdb.execute("UPDATE event_items SET event_id=?, adds='', basis='human', added_at=? WHERE item=?",
                     (number, stamp, item))
+        # The previous synthesis could describe what the person just removed.
+        sdb.execute("UPDATE events SET title='', summary='', updated_at=? WHERE id=? AND source='model'",
+                    (stamp, row["event_id"]))
         task = sdb.execute("INSERT INTO event_tasks (at,kind,model,prompt,cards,seconds) "
                            "VALUES (?,'human','','',2,0)", (stamp,)).lastrowid
         sdb.executemany("INSERT INTO event_task_members VALUES (?,?)", [(task, number), (task, row["event_id"])])
@@ -1101,7 +1252,7 @@ def main(args) -> int:
         print(execute(directory, since=args.since, through=args.through, client=args.client, limit=args.limit,
                       offline=args.offline, sweep=not args.no_sweep, late_since=getattr(args, "late_since", None)))
     elif args.action == "status":
-        print(status(directory, since=args.since, through=args.through))
+        print(status(directory, since=args.since, through=args.through, same_title=args.same_title))
     elif args.action == "show":
         print(show(directory, since=args.since, through=args.through, several=args.several, limit=args.limit,
                    as_json=args.json))

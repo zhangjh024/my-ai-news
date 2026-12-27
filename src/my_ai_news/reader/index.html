@@ -23,9 +23,13 @@
         >
           <i data-icon="panel-left"></i>
         </button>
-        <a class="identity" href="/">
+        <a class="identity" href="/" aria-label="My AI News">
           <span class="logomark"><i data-icon="layers"></i></span>
           <span>My AI News</span>
+        </a>
+        <a id="quickOverview" href="/overview" class="button" hidden>
+          <i data-icon="layout-grid"></i>
+          <span>每日概览</span>
         </a>
         <span class="divider" aria-hidden="true">/</span>
         <button id="scope" class="button" title="选择信源" aria-controls="rail">
@@ -40,20 +44,13 @@
             type="search"
             id="query"
             autocomplete="off"
-            placeholder="搜索标题、原文或判断理由"
+            placeholder="搜标题、正文、理由或原文链接"
             aria-label="搜索新闻"
             aria-keyshortcuts="Meta+k Control+k"
           />
           <kbd>⌘ K</kbd>
         </label>
         <div class="space"></div>
-        <a id="overviewLink" href="/overview" class="button" aria-label="今日概览">
-          <i data-icon="layout-grid"></i>
-          <span>
-            <span class="long">今日</span>
-            概览
-          </span>
-        </a>
         <button id="searchSmall" class="round" aria-label="搜索新闻"><i data-icon="search"></i></button>
         <label class="button pickLanguage" title="阅读语言">
           <span id="languageName">中文</span>
@@ -92,6 +89,11 @@
               />
               <kbd>/</kbd>
             </label>
+            <a class="navItem" id="overviewLink" href="/overview">
+              <i data-icon="layout-grid"></i>
+              每日概览
+              <small></small>
+            </a>
             <button class="navItem" id="all" data-source="">
               <i data-icon="layers"></i>
               全部信源
@@ -119,7 +121,65 @@
           </div>
         </aside>
         <main>
-          <div id="desk" class="desk">
+          <section id="daily" aria-labelledby="overviewTitle" hidden>
+            <div class="overviewHead">
+              <div class="today">
+                <h1 id="overviewTitle" tabindex="-1" title="按本机首次入库日统计，采用当前有效的判断和事件合并结果">每日概览</h1>
+                <div class="dayNav" role="group" aria-label="概览日期">
+                  <div class="dayPicker">
+                    <button class="glyph" id="prevDay" aria-label="前一天" title="前一天">
+                      <i data-icon="chevron-right"></i>
+                    </button>
+                    <label class="dayField" title="选择概览日期">
+                      <i data-icon="calendar-days"></i>
+                      <span id="dateline"></span>
+                      <input type="date" id="overviewDate" min="0001-01-14" aria-label="选择概览日期" required />
+                    </label>
+                    <button class="glyph" id="nextDay" aria-label="后一天" title="后一天" disabled>
+                      <i data-icon="chevron-right"></i>
+                    </button>
+                  </div>
+                  <button class="button" id="goToday" hidden>回到今天</button>
+                </div>
+              </div>
+              <div class="space"></div>
+              <button class="statusLink" id="status" aria-haspopup="dialog" hidden>
+                <i data-icon="radio"></i>
+                采集记录
+                <i data-icon="chevron-right"></i>
+              </button>
+              <button id="backReading" class="button prime">
+                <i data-icon="arrow-left"></i>
+                继续阅读
+              </button>
+            </div>
+            <section id="metrics" aria-label="今日数据" aria-busy="true"></section>
+            <div id="warning"></div>
+            <div id="dailyState" role="status">正在读取本机数据…</div>
+            <div class="overviewDetails" hidden>
+              <section class="dailyList" aria-labelledby="priorityHeading">
+                <div class="panelHead">
+                  <h2 id="priorityHeading">
+                    <span id="priorityLabel">今日入选</span>
+                    <span id="priorityCount"></span>
+                  </h2>
+                  <a class="more" id="allSelected">
+                    查看全部
+                    <i data-icon="arrow-right"></i>
+                  </a>
+                </div>
+                <ol id="priority" role="list"></ol>
+              </section>
+              <section class="dailyDistribution" aria-labelledby="sourceHeading">
+                <div class="panelHead">
+                  <h2 id="sourceHeading">信源分布</h2>
+                  <span>入选 / 新增</span>
+                </div>
+                <div id="distribution"></div>
+              </section>
+            </div>
+          </section>
+          <div id="desk" class="desk" hidden>
             <section class="paper" id="feed" aria-labelledby="feedTitle">
               <h1 class="sr" id="feedTitle" tabindex="-1">新闻列表</h1>
               <div class="listHead">
@@ -156,6 +216,7 @@
                 </div>
               </div>
               <div id="inlineTools" hidden></div>
+              <button id="updates" hidden>有更新，查看最新列表 ↑</button>
               <div id="feedScroll" class="scroll" aria-busy="true" tabindex="-1">
                 <ol id="rows" role="list"></ol>
                 <div id="end" role="status">正在读取本机数据…</div>

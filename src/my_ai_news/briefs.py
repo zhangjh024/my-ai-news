@@ -56,7 +56,7 @@ def _save(path, data):
 
 def _snapshot(directory):
     from .web import Library
-    library = Library(directory)
+    library = Library(directory, entries_only=True)
     if not library.has_db:
         raise ValueError("没有采集库，请核对数据目录")
     if library.brief_error:

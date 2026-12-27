@@ -151,6 +151,11 @@ class PaperReview(TestCase):
         self.assertEqual((result["total"], result["judged"], result["matched"]), (5, 4, 2))
         self.assertEqual([r["paper"]["id"] for r in result["items"]], list(IDS[:2]))
         self.assertEqual(lib.feed({"tab": "screened"})["matched"], 2)
+        mixed = lib.feed({"tab": "screened", "label": "all"})
+        self.assertEqual((mixed["judged"], mixed["matched"], mixed["screened_count"]), (4, 4, 4))
+        self.assertEqual({row["paper"]["decision"] for row in mixed["items"] if not row["label"]},
+                         {"略过", "待核对"})
+        self.assertEqual(lib.feed({"tab": "screened", "label": "?"})["matched"], 0)
         entry = lib.entries[result["items"][0]["id"]].detail
         self.assertEqual(entry["body"], ABSTRACT)
         self.assertEqual(entry["fields"]["authors"], ["One"])
@@ -165,8 +170,65 @@ class PaperReview(TestCase):
         self.assertEqual(lib.feed({"source": "papers", "q": "Test Institute", "paper_type": "C"})["matched"], 2)
         self.assertEqual(lib.feed({"source": "papers", "paper_type": "A"})["matched"], 0)
         self.assertEqual(lib.feed({"source": "papers", "tab": "raw"})["matched"], 5)
+        entry = next(e for e in lib.entries.values() if "paper" in e.info)
+        linked = lib.feed({"source": "@papers", "tab": "raw", "q": entry.detail["url"]})
+        self.assertEqual([i["id"] for i in linked["items"]], [entry.info["id"]])
         with state.read_database(self.root) as raw:
             self.assertFalse(list(judge.materials(raw, [], str(DAY), str(DAY))))
+
+    def test_reader_searches_paper_content_without_matching_database_fields(self):
+        self.collect(sample(repo="team/project"), sample(IDS[1], title="How to rank a prompt"))
+        self.run_review()
+        lib = web.Library(self.root)
+        for tab in ("raw", "screened", "events"):
+            def count(query):
+                return lib.feed(dict(tab=tab, source="@papers", paper_day="all", q=query))["matched"]
+
+            with self.subTest(tab=tab):
+                self.assertEqual(count("prompt rank"), 1)
+                self.assertEqual(count("prompt_version"), 0)
+                self.assertEqual(count("has_abstract"), 0)
+                self.assertEqual(count("false"), 0)
+                self.assertEqual(count("Test Institute"), 2)
+                self.assertEqual(count(IDS[0] + " team/project"), 1)
+                self.assertEqual(count("一项实验结果 应先验证"), 1)
+
+    def test_events_narrowed_to_papers_keep_the_event_filter_and_collection_dates(self):
+        self.collect(*(sample(pid) for pid in IDS[:2]))
+        self.run_review()
+        lib = web.Library(self.root)
+        edition = lib.feed({"source": "@papers"})
+        self.assertEqual(edition["matched"], 2)
+        for source in ("@papers", "papers"):
+            params = dict(source=source, tab="events", event_kind="top")
+            top = lib.feed(params)
+            self.assertNotIn("papers", top)
+            self.assertEqual(top["paper_edition"], str(DAY))
+            self.assertEqual((top["matched"], top["events_count"], top["screened_count"]), (1, 1, 2))
+            self.assertTrue(top["items"][0]["event"])
+            self.assertEqual(lib.feed(dict(params, event_kind="multiple"))["matched"], 0)
+            self.assertEqual(lib.feed(dict(params, start="2100-01-01"))["matched"], 0)
+            self.assertEqual(lib.feed(dict(params, offset=1))["items"], [])
+        self.assertEqual(lib.feed({"source": "@papers"}), edition)
+
+    def test_overview_papers_cover_all_editions_collected_that_day(self):
+        older = DAY - timedelta(days=3)
+        self.collect(sample(IDS[0], day=older), sample(IDS[2], day=older), day=older)
+        self.collect(sample(IDS[1]))
+        self.run_review(since=older)
+        lib = web.Library(self.root)
+        collected = web._collection_day(WHEN)
+        for tab, expected in (("raw", 3), ("screened", 2)):
+            wanted = lib.feed(dict(tab=tab, start=collected, end=collected))
+            self.assertEqual(wanted["counts"]["@papers"], expected)
+            params = dict(source="@papers", tab=tab, paper_collected=collected)
+            selected = lib.feed(params)
+            self.assertEqual(selected["matched"], expected)
+            self.assertEqual({e["id"] for e in selected["items"]}, {e["id"] for e in wanted["items"]})
+            self.assertEqual(selected["papers"]["collected"], collected)
+            self.assertEqual(lib.feed(dict(params, paper_collected="2001-01-01"))["matched"], 0)
+            self.assertEqual(lib.feed(dict(params, paper_day=str(older)))["papers"]["day"], str(older))
+        self.assertEqual(lib.feed({"source": "@papers"})["matched"], 1)
 
     def test_since_goes_through_every_edition_so_papers_added_to_an_older_one_are_read(self):
         older, newer = DAY - timedelta(days=3), DAY
@@ -400,6 +462,52 @@ class PaperReview(TestCase):
                              [("analysis", 1, "takeaway"), ("analysis", 2, "findings[1].finding")])
         self.assertIn("历史校验失败 2 次", self.run_review(failures=True))
 
+    def test_a_twice_failed_paper_does_not_take_every_limited_run(self):
+        self.collect(*(sample(i) for i in IDS[:3]))
+        self.tiers = {i: "重点关注" for i in IDS}
+        self.run_review(stage="screen")
+        order = sorted(IDS[:3], key=lambda i: paper_review._hash([str(DAY), i]))
+        calls = []
+
+        def answer(*args, **kwargs):
+            row = self.reply(*args, **kwargs)
+            calls.append(row["id"])
+            if row["id"] == order[0] and len(calls) < 5:
+                row["findings"][0]["quote"] = "A different sentence"
+            return row
+
+        self.client.side_effect = answer
+        with self.assertRaises(brief_clients.InvalidItems):
+            self.run_review(stage="analysis", limit=1)
+        with patch.object(brief_clients, "review_window", return_value="2000-01-01"):
+            for _ in range(3):
+                self.run_review(stage="analysis", limit=1)
+            self.assertEqual(calls, [order[0], *order])
+        self.run_review(stage="analysis", limit=1)
+        self.assertEqual(calls, [order[0], *order, order[0]])
+        self.assertIn("已解读 3，待解读 0", self.run_review(status=True))
+
+    def test_failed_screening_does_not_affect_a_changed_abstract_or_an_unlimited_batch(self):
+        self.collect(*(sample(i) for i in IDS[:2]))
+        order = sorted(IDS[:2], key=lambda i: paper_review._hash([str(DAY), i]))
+
+        def invalid(*args, **kwargs):
+            result = self.reply(*args, **kwargs)
+            for row in result["items"]:
+                row["quote"] = "A different sentence"
+            return result
+
+        self.client.side_effect = invalid
+        with self.assertRaises(brief_clients.InvalidItems):
+            self.run_review(stage="screen", limit=1)
+        with self.assertRaises(brief_clients.InvalidItems):
+            self.run_review(stage="screen")
+        self.assertEqual([r["id"] for r in inputs(self.client.call_args.args[0])], order)
+        self.collect(sample(order[0], "Revised. " + ABSTRACT), sample(order[1]))
+        self.client.side_effect = self.reply
+        self.run_review(stage="screen", limit=1)
+        self.assertEqual(inputs(self.client.call_args.args[0])[0]["id"], order[0])
+
     def test_invalid_manual_result_does_not_replace_the_existing_revision(self):
         self.collect(sample())
         self.run_review()
@@ -536,6 +644,53 @@ class EvidenceTests(TestCase):
             with self.subTest(finding=finding):
                 prompts.validate_analysis(dict(id=IDS[0], abstract=quote),
                     dict(analysis(IDS[0]), findings=[dict(finding=finding, quote=quote)]))
+
+    def test_large_figures_keep_significant_digits_and_out_of_range_units_fail_as_a_row(self):
+        a, b = "1234567890123456789012345678901", "1234567890123456789012345678902"
+        prompts.check_numbers(a + "000ms", a + "s", "test")
+        prompts.check_numbers("1e1000001s", "1e1000001s and 10ms", "test")
+        prompts.check_numbers("1e1000001s", "1e1000004ms", "test")
+        for one, other in ((a, b), (a + "000ms", b + "s"), ("1e1000001", "2e1000001"),
+                           ("1e1000001s", "2e1000001ms"), ("1e-1000050ms", "1e-1000050s")):
+            with self.subTest(one=one), self.assertRaises(brief_clients.InvalidOutput):
+                prompts.check_numbers(one, other, "test")
+
+    def test_variant_in_the_abstract_is_not_a_measurement_or_a_source_of_figures(self):
+        quote = "On 10 benchmarks, it matches the baseline."
+        item = dict(id=IDS[0], abstract="We present OV2.5-9B. " + quote)
+
+        def validate(finding, evidence=quote):
+            row = dict(analysis(IDS[0]), findings=[dict(finding=finding, quote=evidence)])
+            return prompts.validate_analysis(item, row)
+
+        self.assertTrue(validate("OV2.5-9B 在 10 项上追平。"))
+        for bad in ("9B", "OV2.5-4B", "OV2.5-9B 增加了 9B", "OV2.5-9B 提升 9%", "OV2.5-9B 共 11 项"):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "找不到数字"):
+                validate(bad)
+        with self.assertRaisesRegex(ValueError, "找不到数字"):
+            validate("共 9B", "We present OV2.5-9B.")
+
+    def test_only_a_matching_reduction_supports_a_reciprocal_comparison(self):
+        quote = "On 10 tests, a 2.3--24.1times reduction in tokens was observed."
+        finding = "在 10 项上，用量降至对照的 1/2.3 至 1/24.1。"
+        row = dict(analysis(IDS[0]), findings=[dict(finding=finding, quote=quote)])
+        result = prompts.validate_analysis(dict(id=IDS[0], abstract=quote), row)
+        self.assertEqual(result["findings"], row["findings"])
+        prompts.check_numbers("用量降到原来的 1/4", "a 4.0 times reduction", "finding")
+        for text, source in [
+            (finding, quote.replace("reduction", "increase")),
+            (finding, quote.replace("times", " percent")),
+            (finding.replace("24.1", "24.2"), quote),
+            (finding.replace("降至", "升至"), quote),
+            (finding.replace("1/2.3", "3/2.3"), quote),
+            (finding.replace("1/24.1", "1/24.1 秒"), quote),
+            (finding + "另有 1 次。", quote),
+            ("样本为 1/4", "a 4 times reduction"),
+            ("用量减至原来的 1/4", "4 methods reported an 8 times reduction"),
+            ("用量减至原来的 1/0.5", "a 0.5 times reduction"),
+        ]:
+            with self.subTest(text=text, source=source), self.assertRaises(brief_clients.InvalidOutput):
+                prompts.check_numbers(text, source, "finding")
 
     def test_versions_cannot_supply_evidence_and_wrong_sizes_or_units_fail(self):
         for finding, quote, reason in [

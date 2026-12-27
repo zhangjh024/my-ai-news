@@ -17,6 +17,7 @@ import {
   nameControl,
   phone,
   readerURL,
+  repositoryName,
   request,
   seenTime,
   setPref,
@@ -24,22 +25,23 @@ import {
   sourceName,
   titleText,
   toast,
+  watchLibrary,
 } from "./common.js";
+import { dayParams, leaveOverview, overviewDay, overviewURL, refreshOverview, showOverview, translateOverview } from "./overview.js";
 import { apiParams, orders, scope, selectScope, switchTab, urlParams, view } from "./query.js";
 import { choices, filterDialog, periodDialog, shortcuts, showTools, sourceTree } from "./controls.js";
-import { badge, decision, renderDetail } from "./detail.js";
+import { badge, decision, markSearchContext, offerMatchJump, renderDetail } from "./detail.js";
 
 init();
 const nav = $("mobileNav"),
   rail = $("rail"),
+  daily = $("daily"),
   desk = $("desk"),
   list = $("feedScroll"),
   article = $("articleScroll");
 const narrow = matchMedia("(max-width: 1169px)");
-const initial = Object.fromEntries(new URLSearchParams(location.search));
-const home = history.state?.home ?? !location.search;
-const restore = history.state?.position;
-let model = view(location.search ? initial : getPref("home", {}));
+let home;
+let model = view(getPref("home", {}));
 let language = getPref("language", "zh");
 if (!["original", "zh", "both"].includes(language)) language = "zh";
 let split = getPref("split", 48);
@@ -61,13 +63,13 @@ let loading = false,
   appending = false,
   pagingPaused = false,
   searchTimer,
+  positionTimer,
   peekTimer;
 const dense = () => density[model.tab] ?? model.tab === "raw";
 const tree = sourceTree(chooseSource, on => {
   model.nonempty = on ? "1" : "";
   sync();
 });
-$("query").value = model.q;
 $("language").value = language;
 $("languageName").textContent = $("language").selectedOptions[0].textContent;
 const fontNames = { 14: "小", 16: "标准", 18: "大", 20: "特大" };
@@ -78,39 +80,134 @@ function setFont(size) {
 setFont(font);
 
 // Full links can be reopened without overwriting preferences for the next visit to the reader.
-// Article contents, search terms and reading position are never put in localStorage.
+// Keep the article id and scroll offsets, never the text or a search in localStorage.
 function sync(position = null) {
+  if (!daily.hidden) return;
   const params = urlParams(model);
   if (home) {
-    const prefs = { ...params };
-    delete prefs.q;
+    const { q, ...prefs } = params;
+    if (!q) Object.assign(prefs, { id: opened, position, savedOn: dayAgo() });
     setPref("home", prefs);
   }
   const dest = readerURL({ ...params, id: opened });
-  history.replaceState({ home, position, articleEntry: !!opened && !!history.state?.articleEntry }, "", dest);
+  const articleEntry = !!opened && !!history.state?.articleEntry;
+  history.replaceState({ ...history.state, home, position, articleEntry }, "", dest);
 }
 function snapshot() {
-  sync({
+  clearTimeout(positionTimer);
+  if (!daily.hidden) {
+    history.replaceState({ ...history.state, top: daily.scrollTop }, "");
+    return;
+  }
+  if (loading || !data) return;
+  sync(readingPosition());
+}
+function readingPosition() {
+  return {
     top: list.scrollTop,
     left: $("sources").scrollTop,
     height: article.scrollTop,
     pages: rows.length,
     trail,
+    ordinary,
     wide: desk.classList.contains("wide"),
     zen: $("app").classList.contains("zen"),
+  };
+}
+window.addEventListener("pagehide", snapshot);
+for (const pane of [article, list, daily]) {
+  pane.addEventListener("scroll", () => {
+    if (pane.hidden || (pane !== daily && desk.hidden)) return;
+    clearTimeout(positionTimer);
+    positionTimer = setTimeout(snapshot, 180);
   });
 }
-window.addEventListener("pagehide", () => {
-  if (!loading) snapshot();
-});
-// A narrow screen replaces the entire list with an article. One history entry
-// lets the browser's back gesture restore that list, even after using J/K.
-window.addEventListener("popstate", ev => {
-  if (!ev.state || location.hash) return;
-  const query = Object.fromEntries(new URLSearchParams(location.search));
+
+function lastReading() {
+  const prefs = getPref("home", {});
+  // Relative ranges move with the calendar. Don't select yesterday's article in today's list.
+  if (prefs.savedOn !== dayAgo() && prefs.days && prefs.days !== "all") {
+    delete prefs.id;
+    delete prefs.position;
+  }
+  return prefs;
+}
+
+function switchPane(overview) {
+  clearTimeout(searchTimer);
+  clearTimeout(positionTimer);
+  hidePeek();
+  if (nav.open) nav.close();
+  if ($("modal").open) dismiss();
+  daily.hidden = !overview;
+  desk.hidden = overview;
+  document.body.classList.toggle("summaryPage", overview);
+  const skip = document.querySelector(".skip");
+  skip.textContent = overview ? "跳至每日概览" : "跳至新闻列表";
+  skip.href = overview ? "#overviewTitle" : "#feedTitle";
+  if (overview) {
+    $("overviewLink").setAttribute("aria-current", "page");
+    $("query").value = "";
+    setZen(false);
+  } else {
+    leaveOverview();
+    $("overviewLink").removeAttribute("aria-current");
+    document.title = "阅读 · My AI News";
+  }
+  updateOverviewLink();
+}
+
+function updateOverviewLink() {
+  const day = history.state?.fromDay || overviewDay;
+  const quick = $("quickOverview");
+  const link = $("overviewLink");
+  link.href = quick.href = overviewURL(day);
+  const short = daily.hidden && day ? day.slice(5).replace("-", "/") : "";
+  link.querySelector("small").textContent = short;
+  quick.hidden = !daily.hidden || (sidebar && !narrow.matches);
+  quick.querySelector("span").textContent = link.title = short ? "回到 " + short + " 概览" : "每日概览";
+}
+
+function showDaily(date) {
+  // A direct overview link has no earlier reading entry. Keep the last drill-down in this tab.
+  if (daily.hidden && data && !loading && !history.state?.fromReader) {
+    const resume = { ...urlParams(model), id: opened, position: readingPosition() };
+    history.replaceState({ ...history.state, resume }, "");
+  }
+  if (loading || appending || (opened && !detail)) data = null;
+  pending?.abort();
+  reading?.abort();
+  loading = appending = false;
+  $("feed").classList.remove("loading");
+  switchPane(true);
+  showOverview(date, page => tree.update({ source: null, nonempty: model.nonempty }, page));
+}
+
+function showReader(query, position) {
+  const wasDaily = !daily.hidden;
+  switchPane(false);
   const next = view(query);
-  const position = ev.state.position;
-  if (data && !loading && JSON.stringify(urlParams(model)) === JSON.stringify(urlParams(next))) {
+  if (position?.ordinary) ordinary = position.ordinary;
+  else if (wasDaily) ordinary = { tab: "screened" };
+  $("query").value = next.q;
+  const same = data && !loading && JSON.stringify(urlParams(model)) === JSON.stringify(urlParams(next));
+  if (wasDaily && same && opened === (query.id || "") && position) {
+    // Reuse the two panes, including expanded passages and already loaded pages.
+    pending = new AbortController();
+    $("refresh").disabled = false;
+    $("refresh").classList.remove("busy");
+    showSources(position.left);
+    showTools(model, data, dense(), apply);
+    alignTabs();
+    setZen(position.zen && !phone.matches);
+    setWide(position.wide && !phone.matches);
+    list.scrollTop = position.top;
+    article.scrollTop = position.height;
+    sync(position);
+    return;
+  }
+  // On narrow screens the browser's back gesture can return from an article to its list.
+  if (!wasDaily && same) {
     if (query.id) {
       if (opened !== query.id) open(query.id, { path: position?.trail, scroll: position?.height });
     } else {
@@ -121,24 +218,78 @@ window.addEventListener("popstate", ev => {
     }
     return;
   }
+  if (wasDaily) {
+    // A different feed may take several requests to restore. Never show the previous story under it.
+    clearReader();
+    $("end").textContent = "正在读取本机数据…";
+  }
   load(next, { id: query.id, position });
+}
+
+function visit() {
+  home = history.state?.home ?? !location.search;
+  const query = Object.fromEntries(new URLSearchParams(location.search));
+  if (location.pathname !== "/") showDaily(query.date);
+  else if (location.search) showReader(query, history.state?.position);
+  else {
+    const last = lastReading();
+    showReader(last, last.position);
+  }
+}
+window.addEventListener("popstate", () => {
+  if (!location.hash) visit();
 });
 document.querySelector(".skip").onclick = ev => {
   ev.preventDefault();
-  if (phone.matches && opened) closeRead();
+  if (!daily.hidden) $("overviewTitle").focus();
+  else if (phone.matches && opened) closeRead();
   else $("feedTitle").focus();
 };
-$("overviewLink").onclick = ev => {
-  if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey || ev.button !== 0) return;
-  snapshot();
-  try {
-    sessionStorage.setItem("my-ai-news:v2:from", "reader");
-  } catch {
+function plainClick(ev) {
+  return !ev.defaultPrevented && ev.button === 0 && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && !ev.altKey;
+}
+$("overviewLink").onclick = $("quickOverview").onclick = ev => {
+  if (!plainClick(ev)) return;
+  ev.preventDefault();
+  if (nav.open) nav.close();
+  if (!daily.hidden) {
+    daily.scrollTop = 0;
     return;
   }
-  ev.preventDefault();
-  location.assign("/overview#from-reader");
+  snapshot();
+  const steps = history.state?.overviewSteps;
+  if (steps && history.length > steps) {
+    history.go(-steps);
+    return;
+  }
+  history.pushState({ home, fromReader: true }, "", $("overviewLink").href);
+  visit();
 };
+$("backReading").onclick = () => {
+  snapshot();
+  if (history.state?.fromReader && history.length > 1) {
+    history.back();
+    return;
+  }
+  const last = history.state?.resume || lastReading();
+  if (!history.state?.resume) home = true;
+  history.pushState({ home }, "", "/");
+  showReader(last, last.position);
+};
+function readFromDay(params) {
+  snapshot();
+  history.pushState({ home, fromDay: $("overviewDate").value, overviewSteps: 1 }, "", readerURL(params));
+  showReader(params);
+}
+// Keep real destinations for copying, opening a new tab and links in the collection dialog.
+for (const container of [daily, $("modalBody")]) {
+  container.addEventListener("click", ev => {
+    const link = ev.target.closest("a[href]");
+    if (daily.hidden || !plainClick(ev) || !link || link.origin !== location.origin || link.pathname !== "/") return;
+    ev.preventDefault();
+    readFromDay(Object.fromEntries(new URLSearchParams(link.search)));
+  });
+}
 
 function setRail(focus = false) {
   const small = narrow.matches;
@@ -148,6 +299,7 @@ function setRail(focus = false) {
     document.querySelector(".mainGrid").prepend(rail);
   }
   $("app").classList.toggle("sideOff", small || !sidebar);
+  updateOverviewLink();
   $("railSwitch").setAttribute("aria-expanded", small ? nav.open : sidebar);
   if (focus) {
     if (small && !nav.open) nav.showModal();
@@ -179,6 +331,10 @@ $("railSwitch").onclick = () => {
 $("scope").onclick = openRail;
 function chooseSource(source) {
   if (nav.open) nav.close();
+  if (!daily.hidden) {
+    readFromDay(dayParams({ source, nonempty: model.nonempty }));
+    return;
+  }
   if (source === model.source) {
     if (phone.matches) closeRead();
     return;
@@ -240,9 +396,10 @@ setRail();
 narrow.onchange = () => setRail();
 const compactHeader = matchMedia("(max-width: 759px)");
 compactHeader.onchange = () => {
-  if (data) showTools(model, data, dense(), apply);
+  if (daily.hidden && data) showTools(model, data, dense(), apply);
 };
 phone.onchange = () => {
+  if (!daily.hidden) return;
   setZen(false);
   setWide(false);
   if (!phone.matches && !opened && !listOnly && rows.length) open(rows[0].id);
@@ -253,6 +410,23 @@ function getSaved() {
   const raw = getPref("shelf", []);
   return new Map(Array.isArray(raw) ? raw.filter(x => typeof x?.id === "string").map(x => [x.id, x]) : []);
 }
+function savedCaption(item) {
+  return { id: item.id, title: titleText(item, language).slice(0, 180), origin: item.origin, channel: item.channel };
+}
+function followEvent(oldId, item) {
+  // Pending stories get a permanent id. Merged stories keep the surviving event's id.
+  opened = item.id;
+  sync();
+  const shelf = getSaved();
+  if (shelf.has(oldId)) {
+    // Refresh the caption in place, preserving the order of the other bookmarks.
+    if (shelf.has(item.id)) shelf.delete(oldId);
+    const entries = [...shelf.values()].map(entry =>
+      entry.id === oldId || entry.id === item.id ? savedCaption(item) : entry
+    );
+    if (setPref("shelf", entries)) saved = getSaved();
+  }
+}
 function markSaved() {
   $("shelf").querySelector("small").textContent = count(saved.size);
   const checked = saved.has(opened);
@@ -261,18 +435,11 @@ function markSaved() {
   $("save").replaceChildren(icon(checked ? "bookmark-check" : "bookmark"));
   for (const [id, card] of cards) card.classList.toggle("saved", saved.has(id));
 }
-function bookmark(item) {
+function bookmark(item, remove = saved.has(item?.id)) {
   if (!item) return;
   saved = getSaved();
-  const remove = saved.has(item.id);
   if (remove) saved.delete(item.id);
-  else
-    saved.set(item.id, {
-      id: item.id,
-      title: titleText(item, language).slice(0, 180),
-      origin: item.origin,
-      channel: item.channel,
-    });
+  else saved.set(item.id, savedCaption(item));
   if (!setPref("shelf", [...saved.values()])) {
     saved = getSaved();
     toast("浏览器无法保存稍后阅读");
@@ -292,14 +459,15 @@ function shelf() {
         [logo(item), el("span", "", sourceName(item), el("strong", "", item.title))],
         () => {
           dismiss();
-          open(item.id, { user: true });
+          if (!daily.hidden) readFromDay(dayParams({ tab: "screened", id: item.id }));
+          else open(item.id, { user: true });
         }
       );
       const remove = button(
         "glyph",
         icon("x"),
         () => {
-          bookmark(item);
+          bookmark(item, true);
           shelf();
         },
         "移出稍后阅读"
@@ -318,6 +486,7 @@ window.addEventListener("storage", ev => {
   if (ev.key === "my-ai-news:v2:shelf" || ev.key === null) {
     saved = getSaved();
     markSaved();
+    if ($("modal").open && $("modalBody").querySelector(".shelfList")) shelf();
   }
 });
 $("copy").onclick = async () => {
@@ -368,6 +537,11 @@ function changeLanguage(value) {
   setPref("language", value);
   $("language").value = value;
   $("languageName").textContent = $("language").selectedOptions[0].textContent;
+  if (!daily.hidden) {
+    translateOverview();
+    data = null; // Rebuild the reader in the newly selected language when it is shown again.
+    return;
+  }
   redraw();
   if (detail) paintDetail(detail, article.scrollTop);
 }
@@ -406,7 +580,7 @@ function entry(item, index) {
       : item.count > 1
         ? count(item.count) + " 个出处"
         : item.nested
-          ? item.relation
+          ? item.parent === item.root ? item.relation : "间接关联"
           : "单一出处"
     : item.paper
       ? item.paper.types.map(k => ({ A: "学术", B: "实用", C: "资讯" })[k]).join(" · ")
@@ -414,18 +588,24 @@ function entry(item, index) {
         ? data.names[item.initial_label] + " → " + data.names[item.label]
         : "";
   const channels = event && item.places.length > 1 ? item.places.join(" · ") : "";
-  const meta = el(
-    "span",
-    "meta",
+  const repo = repositoryName(item, title);
+  const header = sourceName(item);
+  if (repo && header.textContent.startsWith("GitHub ")) {
+    header.replaceChildren(el("span", "sr", "GitHub "), header.textContent.slice("GitHub ".length));
+  }
+  const phaseLabel = phase &&
+    el("span", "middle", item.added_count ? "新增 " + count(item.added_count) + " 个出处" : phase);
+  const labels = [
     logo(item),
-    sourceName(item),
-    phase && el("span", "middle", phase),
+    repo,
+    repo ? el("span", "projectSource", header, phaseLabel) : header,
+    !repo && phaseLabel,
     channels && el("span", "channels ellipsis", channels),
     item.shown > 0 && el("span", "tag", "关联 " + count(item.shown)),
     !phase.includes("→") && (label !== "有价值" || model.label === "all" || model.tab === "raw") && badge(label),
     el("span", "savedMark", icon("bookmark")),
-    seenTime(item)
-  );
+  ];
+  const meta = el("span", "meta", repo ? el("span", "projectMeta", labels) : labels, seenTime(item));
   const card = button(
     "entry",
     [
@@ -441,6 +621,7 @@ function entry(item, index) {
   if (saved.has(item.id)) card.classList.add("saved");
   if (item.id === (trail[0]?.id || opened)) card.setAttribute("aria-current", "true");
   card.dataset.index = index;
+  card.dataset.id = item.id;
   card.onpointerenter = () => peek(card, title, snippet);
   card.onfocus = () => {
     if (card.matches(":focus-visible")) peek(card, title, snippet);
@@ -466,11 +647,11 @@ function entry(item, index) {
   return li;
 }
 // Paint matches without rewriting links, stored text or the user's selection.
-function highlight(root, key, append = false) {
+function highlight(root, key, append = false, query = model.q) {
   if (!globalThis.Highlight || !CSS.highlights) return;
   if (!append) CSS.highlights.delete(key);
   if (!model.q) return;
-  const terms = model.q.split(/\s+/).filter(Boolean).slice(0, 20);
+  const terms = query.split(/\s+/).filter(Boolean).slice(0, 20);
   if (!terms.length) return;
   const pattern = terms.map(term => term.replace(/[.*+?^\x24{}()|[\]\\]/g, "\\$&")).join("|");
   const re = new RegExp(pattern, "giu");
@@ -486,9 +667,10 @@ function highlight(root, key, append = false) {
     }
   }
   CSS.highlights.set(key, marks);
+  return marks;
 }
 article.addEventListener("click", ev => {
-  if (ev.target.closest(".paperTabs")) highlight(article, "article-matches");
+  if (ev.target.closest(".paperTabs")) highlight(article, "article-matches", false, detail?.project_mention);
 });
 function appendRows(next) {
   const index = rows.length;
@@ -545,7 +727,9 @@ function paintDetail(item, y = 0) {
     backLabel: parent?.event ? "返回事件" : "返回原消息",
   });
   article.replaceChildren(body);
-  highlight(article, "article-matches");
+  markSearchContext(body, item, model.q);
+  const marks = highlight(article, "article-matches", false, item.project_mention);
+  offerMatchJump(body, item, model.q, marks);
   article.scrollTop = y;
   $("readerName").textContent =
     item.event === true ? "事件详情" : item.paper ? "论文详情" : model.tab === "raw" ? "原始材料" : "消息详情";
@@ -555,7 +739,9 @@ async function open(id, { path = [], scroll = 0, user = false, reveal = false } 
   if (!id || !data) return;
   if (user && phone.matches && !opened) {
     snapshot();
-    history.pushState({ home, articleEntry: true }, "", readerURL({ ...urlParams(model), id }));
+    const entry = { home, fromDay: history.state?.fromDay, articleEntry: true };
+    if (entry.fromDay) entry.overviewSteps = history.state.overviewSteps + 1;
+    history.pushState(entry, "", readerURL({ ...urlParams(model), id }));
   }
   hidePeek();
   reading?.abort();
@@ -580,8 +766,15 @@ async function open(id, { path = [], scroll = 0, user = false, reveal = false } 
     if (!controller.signal.aborted) article.replaceChildren(el("div", "skeleton"));
   }, 130);
   try {
-    const item = await request("/api/item", { id }, controller.signal);
+    const params = { id };
+    if (model.q && (id.startsWith("event:") || /^https?:\/\/\S+$/i.test(model.q))) params.q = model.q;
+    if (id.startsWith("event:") && ["updates", "firsthand"].includes(model.event_kind)) {
+      const { start, end, source, event_kind } = apiParams(model, dayAgo);
+      Object.assign(params, { start, end, source, event_kind });
+    }
+    const item = await request("/api/item", params, controller.signal);
     if (controller.signal.aborted) return;
+    if (item.event === true && item.id !== id) followEvent(id, item);
     detail = item;
     paintDetail(item, scroll);
   } catch (err) {
@@ -649,7 +842,7 @@ async function move(delta) {
   if (next >= rows.length) {
     const was = pending;
     await more();
-    if (pending !== was || (trail[0]?.id || opened) !== root) return;
+    if (!daily.hidden || pending !== was || (trail[0]?.id || opened) !== root) return;
   }
   const item = rows[next];
   if (item) open(item.id, { user: true, reveal: true });
@@ -675,7 +868,7 @@ function reportEnd() {
               ? "当前没有符合条件的结果"
               : "这段时间没有记录";
     const message = !data.has_db
-      ? "采集完成后，刷新即可查看。"
+      ? "采集完成后会自动显示。"
       : raw
         ? "当前范围有 " + count(data.total) + " 条原始材料，已判断 " + count(data.judged) + " 条。"
         : "可以放宽日期或更换信源。";
@@ -696,6 +889,9 @@ function reportEnd() {
     );
   } else end.textContent = "已显示全部 " + count(rows.length) + " 条";
 }
+function sameFeed(page, first) {
+  return page.revision === first.revision && page.matched === first.matched && page.latest === first.latest;
+}
 async function more() {
   if (loading || pagingPaused || !data || !rows.length || rows.length >= data.matched) return;
   if (appending) return appending;
@@ -707,8 +903,7 @@ async function more() {
       const page = await request("/api/feed", { ...apiParams(model, dayAgo), offset: rows.length }, signal);
       if (signal.aborted) return;
       if (
-        page.matched !== data.matched ||
-        page.latest !== data.latest ||
+        !sameFeed(page, data) ||
         !page.items.length ||
         page.items.some(i => cards.has(i.id))
       ) {
@@ -745,7 +940,39 @@ list.onscroll = () => {
 };
 window.addEventListener("resize", hidePeek);
 
-async function load(next, { id = "", position, force = false, fallback = false } = {}) {
+function showSources(left) {
+  tree.update(model, data);
+  if (left != null) $("sources").scrollTop = left;
+  $("latest").textContent = data.latest ? "最近入库 " + displayTime(data.latest).slice(5) : "暂无采集记录";
+  $("latest").title = data.latest ? "最近入库 " + displayTime(data.latest) : "暂无采集记录";
+}
+let listDay;
+function clearReader() {
+  closeRead(false);
+  data = null;
+  rows = [];
+  cards.clear();
+  $("rows").replaceChildren();
+  $("inlineTools").replaceChildren();
+  $("inlineTools").hidden = true;
+  $("updates").hidden = true;
+}
+function drawList(page, items, left) {
+  data = page;
+  listDay = dayAgo();
+  $("updates").hidden = true;
+  showSources(left);
+  showTools(model, data, dense(), apply);
+  alignTabs();
+  $("feed").classList.toggle("dense", dense());
+  $("rows").replaceChildren();
+  cards.clear();
+  rows = [];
+  appendRows(items);
+  reportEnd();
+}
+
+async function load(next, { id = "", position, force = false } = {}) {
   clearTimeout(searchTimer);
   pending?.abort();
   reading?.abort();
@@ -763,21 +990,10 @@ async function load(next, { id = "", position, force = false, fallback = false }
   $("refresh").disabled = true;
   try {
     const params = apiParams(model, dayAgo);
-    let page = await request("/api/feed", { ...params, refresh: force ? "1" : "" }, signal);
+    const page = await request("/api/feed", { ...params, refresh: force ? "1" : "" }, signal);
     if (signal.aborted) return;
-    if (
-      fallback &&
-      !page.matched &&
-      !page.judged &&
-      page.total &&
-      !model.source &&
-      !model.q &&
-      model.tab === "screened"
-    ) {
-      model = switchTab(model, "raw");
-      page = await request("/api/feed", apiParams(model, dayAgo), signal);
-      if (signal.aborted) return;
-    }
+    // Until today's first judgment arrives, keep the chosen tab. Falling back to
+    // raw data here would persist that choice and miss the next live selection.
     const tab = page.papers?.tab || page.tab || model.tab;
     model = view({ ...model, tab, label: page.label });
     // A historic position beyond page one is reconstituted from the read-only feed.
@@ -785,22 +1001,10 @@ async function load(next, { id = "", position, force = false, fallback = false }
     while (items.length < Math.min(position?.pages || 0, page.matched)) {
       const part = await request("/api/feed", { ...apiParams(model, dayAgo), offset: items.length }, signal);
       if (signal.aborted) return;
-      if (!part.items.length || part.latest !== page.latest || part.matched !== page.matched) break;
+      if (!part.items.length || !sameFeed(part, page)) break;
       items.push(...part.items);
     }
-    data = page;
-    tree.update(model, data);
-    if (position) $("sources").scrollTop = position.left;
-    $("latest").textContent = data.latest ? "最近入库 " + displayTime(data.latest).slice(5) : "暂无采集记录";
-    $("latest").title = data.latest ? "最近入库 " + displayTime(data.latest) : "暂无采集记录";
-    showTools(model, data, dense(), apply);
-    alignTabs();
-    $("feed").classList.toggle("dense", dense());
-    $("rows").replaceChildren();
-    cards.clear();
-    rows = [];
-    appendRows(items);
-    reportEnd();
+    drawList(page, items, position?.left);
     loading = false;
     if (position) {
       setZen(position.zen && !phone.matches);
@@ -818,16 +1022,12 @@ async function load(next, { id = "", position, force = false, fallback = false }
     if (force) toast("已刷新本地数据");
   } catch (err) {
     if (signal.aborted) return;
-    data = null;
-    rows = [];
-    cards.clear();
-    closeRead(false);
-    $("rows").replaceChildren();
+    clearReader();
     $("end").replaceChildren(
       empty(
         "读取失败",
         failure(err),
-        button("button", "重新加载", () => load(next, { id, position, force, fallback })),
+        button("button", "重新加载", () => load(next, { id, position, force })),
         button("button", "重置阅读条件", () => load(view()))
       )
     );
@@ -849,11 +1049,46 @@ function changeTab(tab) {
   if (model.tab !== tab) load(switchTab(model, tab));
 }
 function refresh() {
+  if (!daily.hidden) return refreshOverview();
   if (loading) return;
   snapshot();
   load(model, { id: opened, position: history.state.position, force: true });
 }
 $("refresh").onclick = refresh;
+// A passive refresh may replace the first page but never the article being read,
+// a keyboard selection, or a page someone has already scrolled through.
+function canReplace() {
+  return list.scrollTop <= 1 && rows.length <= data.items.length && !list.contains(document.activeElement)
+    && !document.querySelector("dialog[open]") && !window.getSelection()?.toString();
+}
+async function latest(marker, today, requested = false) {
+  if (loading || appending || !data || (!requested && marker === data.marker && today === listDay)) return;
+  if (!requested && !canReplace()) {
+    $("updates").hidden = false;
+    return;
+  }
+  const signal = pending.signal;
+  const page = await request("/api/feed", apiParams(model, dayAgo), signal);
+  if (signal.aborted || appending || document.hidden) return;
+  if (!requested && !canReplace()) return;
+  if (!requested && sameFeed(page, data) && today === listDay) {
+    data.marker = page.marker;
+    $("updates").hidden = true;
+    return;
+  }
+  const wasEmpty = !rows.length;
+  hidePeek();
+  pagingPaused = false;
+  drawList(page, page.items, $("sources").scrollTop);
+  list.scrollTop = 0;
+  if (wasEmpty && !opened && !listOnly && !phone.matches && rows.length) open(rows[0].id);
+  else markCurrent();
+  $("announce").textContent = "列表已更新，共 " + count(page.matched) + " 条";
+}
+$("updates").onclick = () => latest("", "", true).catch(err => {
+  if (err.name !== "AbortError") toast(failure(err));
+});
+watchLibrary((marker, today) => daily.hidden ? latest(marker, today) : refreshOverview(marker, today));
 $("period").onclick = () => {
   if (data) periodDialog(model, data, apply, dayAgo);
 };
@@ -893,8 +1128,8 @@ function find() {
   }
   const input = el("input");
   input.type = "search";
-  input.placeholder = "标题、原文或判断理由";
-  input.value = model.q;
+  input.placeholder = "标题、正文、理由或原文链接";
+  input.value = daily.hidden ? model.q : "";
   input.setAttribute("aria-label", "搜索新闻");
   const form = el(
     "form",
@@ -905,7 +1140,7 @@ function find() {
       "modalFoot",
       button("button", "清除", () => {
         dismiss();
-        apply({ q: "" });
+        if (daily.hidden) apply({ q: "" });
       }),
       el("button", "button prime", "搜索")
     )
@@ -913,8 +1148,7 @@ function find() {
   form.onsubmit = ev => {
     ev.preventDefault();
     dismiss();
-    closeRead(false);
-    apply({ q: input.value });
+    searchFor(input.value.trim());
   };
   showDialog("搜索新闻", form, input);
   input.select();
@@ -922,7 +1156,13 @@ function find() {
 $("searchSmall").onclick = find;
 function search() {
   clearTimeout(searchTimer);
-  const q = $("query").value.trim();
+  searchFor($("query").value.trim());
+}
+function searchFor(q) {
+  if (!daily.hidden) {
+    if (q) readFromDay(dayParams({ tab: "screened", q }));
+    return;
+  }
   if (q !== model.q) {
     if (phone.matches) closeRead(false);
     apply({ q });
@@ -967,6 +1207,7 @@ document.addEventListener("keydown", ev => {
     return;
   }
   if (ev.repeat && !["j", "k"].includes(key)) return;
+  if (!daily.hidden && key !== "/" && key !== "?") return;
   switch (key) {
     case "/":
       openRail();
@@ -999,4 +1240,8 @@ document.addEventListener("keydown", ev => {
   ev.preventDefault();
 });
 markSaved();
-load(model, { id: initial.id, position: restore, fallback: home && !location.search });
+// Only an unqualified visit to the home page can trigger the daily landing.
+if (location.pathname === "/" && !location.search && !history.state && getPref("overviewDay", "") !== dayAgo()) {
+  history.replaceState({ home: true }, "", "/overview");
+}
+visit();

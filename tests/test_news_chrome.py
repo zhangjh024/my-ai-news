@@ -247,6 +247,10 @@ class Handoff(TestCase):
         self.assertEqual(info["zh_title"], "实验室发布 AI 助手")
         self.assertEqual(info["body"], LEAD)
         self.assertEqual(lib.feed({"source":"news/reuters","tab":"screened"})["items"][0]["preview"],"新功能介绍")
+        member, = lib.event("event:i" + task["id"])["members"]
+        self.assertEqual((member["news_access"], member["level"], member["summary"]),
+                         ("读到文末", "导语", "新功能介绍"))
+        self.assertFalse(member["more"])
         self.assertEqual(self.article()["body"], "")
         self.save(page(seen=NOW.isoformat(), title="Updated report"))
         self.assertNotIn("news_review", web.Library(self.directory).entries[task["id"]].detail)
@@ -262,6 +266,22 @@ class Handoff(TestCase):
         self.judge(label="O",source="human")
         self.assertNotIn("news_review",web.Library(self.directory).entries[task["id"]].detail)
         self.assertEqual(self.cli("queue", "--retry"), [])
+
+    def test_partial_reading_keeps_first_pass_in_event_and_list(self):
+        self.save()
+        self.judge(label="V")
+        task, = self.cli("queue")
+        self.cli("review", self.reading(task, access="仅开头", evidence="只能看到开头",
+                                      decision="待核对", summary="开头的补充", analysis=""))
+        lib = web.Library(self.directory)
+        member, = lib.event("event:i" + task["id"])["members"]
+        self.assertEqual(member["news_access"], "仅开头")
+        self.assertEqual(member["summary"], "初筛")
+        self.assertEqual(lib.feed({"source": "news/reuters", "tab": "screened"})["items"][0]["preview"], "初筛")
+        self.assertEqual(lib.entries[task["id"]].detail["news_review"]["summary"], "开头的补充")
+        self.judge(label="V", source="human")
+        member, = web.Library(self.directory).event("event:i" + task["id"])["members"]
+        self.assertFalse(member.get("news_access"))
 
     def test_incomplete_keeps_original_and_can_retry(self):
         self.save()

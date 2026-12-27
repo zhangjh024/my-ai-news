@@ -378,6 +378,48 @@ class CommunityReviewTests(TestCase):
         self.execute()
         self.assertEqual((len(self.calls), self.stages()["9"]), (3, "读全文定案"))
 
+    def test_a_client_lost_during_outlines_does_not_get_more_whole_articles(self):
+        long = self.seed("1")
+        self.execute(collect_only=True, bodies=[self.file((long, "长文" * 16000 + "要全文"))])
+        def read(task):
+            if len(self.calls) == 1:
+                raise ValueError("Codex 未完成")
+            return self.read(task)
+        self.reader.return_value = (read, 1)
+        with self.assertRaisesRegex(ValueError, "Codex 未完成"):
+            self.execute()
+        self.assertEqual(self.stages()["1"], "待复核")
+        new = self.seed("2")
+        gone = MagicMock(side_effect=ValueError("Codex 未完成"))
+        self.reader.return_value = (gone, 1)
+        with self.assertRaisesRegex(ValueError, "Codex 未完成"):
+            self.execute(bodies=[self.file((new, "短文"))])
+        self.assertEqual(gone.call_count, 1)
+        self.reader.return_value = (self.read, 1)
+        self.execute()
+        self.assertEqual(self.stages(), {"1": "已复核", "2": "已复核"})
+
+    def test_a_late_body_can_still_be_reviewed_and_placed_after_the_post_aged_out(self):
+        from my_ai_news import event_merge
+
+        old = self.seed("1", "?")
+        changed = self.seed("2", "?")
+        self.seed("3", None, text="第一次采集自带的长帖" * 600)
+        at = "2025-02-17T01:00:00+00:00"
+        body.save(self.root, [(m, m.url, at, "主帖", "补到的正文") for m in (old, changed)])
+        with state.database(self.root) as db, db:
+            db.execute("UPDATE channel_entries SET item=json_set(item,'$.title','另一个标题') WHERE uid='2'")
+        since = DAY + timedelta(days=10)
+        status = review.execute(self.root, since=since, status=True, late_since=at)
+        self.assertIn("有正文待复核 1", status)
+        self.assertNotIn("条有正文没读", status)
+        self.assertIn("2 条没初筛", status)
+        self.assertIn("有正文待复核 0", review.execute(self.root, since=since, status=True))
+        review.execute(self.root, since=since, late_since=at, offline=True, client="codex")
+        self.assertEqual([row["id"] for task in self.calls for row in task["items"]], [old.id])
+        self.assertIn("另有 1 条", event_merge.execute(self.root, since=since, late_since=at, offline=True))
+        self.assertNotIn("另有", event_merge.execute(self.root, since=since, late_since=at, offline=True))
+
     def test_a_long_article_is_read_as_an_outline_and_whole_only_on_request(self):
         plain = self.seed("1")
         asks = self.seed("2")
@@ -448,6 +490,25 @@ class CommunityReviewTests(TestCase):
         self.assertEqual(self.collect(AssertionError)[0], 0)
         self.assertEqual(self.stages(), {"1": "正文未取得", "2": "待补正文"})
 
+    def test_browser_refusal_also_pauses_automatic_reads_on_the_same_host(self):
+        post = self.seed()
+        self.seed("2")
+        observed = datetime.now(timezone.utc) - timedelta(minutes=74)
+        report = self.file((post, ""), observed=observed.isoformat(), unavailable="访问受限")
+        count, text = self.collect([http.CollectionError("HTTP 404")] * 2, bodies=[report])
+        self.assertEqual(count, 0)
+        self.assertIn("同站已受限未请求 2", text)
+        with patch.object(review, "datetime") as clock:
+            clock.now.return_value = observed + timedelta(hours=12, seconds=1)
+            self.assertEqual(self.collect([http.CollectionError("HTTP 404")] * 2)[0], 2)
+
+    def test_browser_deleted_or_empty_post_is_not_fetched_automatically(self):
+        for uid, reason in (("1", "已删除"), ("2", "无文字")):
+            post = self.seed(uid)
+            report = self.file((post, ""), unavailable=reason)
+            count, _ = self.collect([http.CollectionError("HTTP 404")], bodies=[report])
+            self.assertEqual(count, 0)
+
     def test_a_post_without_text_is_not_asked_for_again(self):
         empty = self.seed("1", "?")
         gone = self.seed("2")
@@ -474,6 +535,48 @@ class CommunityReviewTests(TestCase):
         self.assertEqual(lib.entries[gone.id].info["label"], "V")
         self.assertEqual(self.execute().count("未调用模型"), 1)
         self.assertEqual(self.calls, [])
+
+    def test_codex_enforces_the_existing_role_and_what_contract_without_changing_the_prompt(self):
+        for kind in ("screen", "review"):
+            task = dict(instructions=review.prompt(kind), items=[])
+            with patch.object(brief_clients, "codex", return_value={"items": []}) as codex, \
+                    patch.object(brief_clients, "claude", return_value={"items": []}) as claude:
+                for client in ("codex", "claude"):
+                    read, _ = READER(client, kind)
+                    read(task)
+            self.assertEqual(codex.call_args.args[0], claude.call_args.args[0])
+            self.assertEqual(codex.call_args.args[0], task["instructions"] + "[]")
+            original = claude.call_args.kwargs["output_schema"]["properties"]["items"]["items"]
+            row = codex.call_args.kwargs["output_schema"]["properties"]["items"]["items"]
+            cases = {label: v for v in row["anyOf"] for label in v["properties"]["label"]["enum"]}
+            self.assertEqual(set(cases), set(judge.LABELS))
+            for label, case in cases.items():
+                self.assertEqual(case["required"], original["required"])
+                self.assertFalse(case["additionalProperties"])
+                props = case["properties"]
+                self.assertRegex("产品 A / B 发布 2.0", props["title_zh"]["pattern"])
+                self.assertNotRegex("英文\n两行", props["title_zh"]["pattern"])
+                self.assertNotRegex("Version 2.0", props["title_zh"]["pattern"])
+                self.assertEqual("" in props["role"]["enum"], label not in ("V", "L"))
+                self.assertEqual(props["what"].get("minLength", 0), int(label in ("V", "L")))
+            self.assertEqual(original["properties"]["what"], {"type": "string"})
+            self.assertIn("", original["properties"]["role"]["enum"])
+
+    def test_only_a_complete_ranked_set_is_reduced_to_its_first_title(self):
+        titles = ["产品 A / B 更新到 2.0", "产品推出新版", "产品的更新", "新功能上线", "新版亮相"]
+        choices = [f"{n}. {text}" for n, text in enumerate(titles, 1)]
+        for separator in (" / ", "\n", "\r\n"):
+            self.assertEqual(review._preferred_title(separator.join(choices)), titles[0])
+        for malformed in (choices[:4], [*choices, "6. 多余的一条"], choices[::-1], titles,
+                          ["1. English", *choices[1:]], ["1. " + "长" * 101, *choices[1:]]):
+            text = " / ".join(malformed)
+            self.assertEqual(review._preferred_title(text), text)
+        with patch.object(brief_clients, "codex", return_value=dict(items=[
+                dict(id="one", title_zh=" / ".join(choices), quote="原文"), dict(id="two", title_zh=None)])):
+            read, _ = READER("codex", "review")
+            got, _, _ = read(dict(instructions="", items=[dict(id="one"), dict(id="two")]))
+        self.assertEqual(got["items"][0], dict(id="one", title_zh=titles[0], quote="原文"))
+        self.assertIsNone(got["items"][1]["title_zh"])
 
     def test_only_the_named_client_runs_and_nothing_else_is_tried(self):
         self.reader.side_effect = READER
@@ -660,6 +763,8 @@ class CommunityReviewTests(TestCase):
             noted = [tuple(r) for r in db.execute("SELECT uid,kind,judge,reason FROM community_failures")]
         self.assertEqual(noted, [("3", "初筛", "mock", "依据在素材里找不到：材料里没有的话")])
         self.assertIn("其中 1 条上次没通过校验，会排在后面重试。", self.execute(status=True))
+        with patch.object(brief_clients, "review_window", return_value="2000-01-01"):
+            self.assertIn("未调用模型", self.execute(stage="screen"))
         # The order is newest first, and a post that failed its checks waits behind the others.
         self.seed("4", None, published="2025-02-03T02:00:00+00:00")
         self.reader.return_value = self.read, 1

@@ -66,6 +66,26 @@ export function internal(children, href, cls) {
   return a;
 }
 
+// Poll a local file marker only while visible. A newer write during a fetch is
+// picked up on the next check because each page carries its own snapshot marker.
+export function watchLibrary(check) {
+  let busy = false;
+  async function poll() {
+    if (document.hidden || busy) return;
+    busy = true;
+    try {
+      const { marker } = await request("/api/revision");
+      if (!document.hidden) await check(marker, dayAgo());
+    } catch {
+      // Keep the current reading position through a restart or a transient lock.
+    } finally {
+      busy = false;
+    }
+  }
+  window.setInterval(poll, 1000);
+  document.addEventListener("visibilitychange", poll);
+}
+
 export async function request(route, params = {}, signal) {
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
@@ -126,15 +146,25 @@ export function displayTime(value, short = false) {
   return datePart + " " + time;
 }
 export function publication(item) {
+  if (item.channel === "producthunt") {
+    // The importer knows the Pacific leaderboard day. The product may have launched much earlier.
+    const day = item.event === true ? item.published : item.day || item.published;
+    if (!day) return "";
+    const rank = item.heat?.rank;
+    const label = item.event === true && item.count > 1 ? "主出处上榜" : "上榜";
+    return label + " " + day + (Number.isInteger(rank) && rank > 0 ? " · 第 " + rank + " 名" : "");
+  }
   const parts = [];
   if (item.published) parts.push((item.basis === "发帖" ? "发帖" : "发布") + " " + displayTime(item.published));
   if (item.day && ["上榜", "观察"].includes(item.basis)) parts.push(item.basis + " " + item.day);
   return parts.join(" · ");
 }
 export function seenTime(item) {
-  const t = el("time", "", displayTime(item.seen, true) || "日期未知");
-  if (item.seen) t.dateTime = item.seen;
+  const seen = item.added_seen || item.seen;
+  const t = el("time", "", displayTime(seen, true) || "日期未知");
+  if (seen) t.dateTime = seen;
   t.title = [
+    item.added_seen && "新增出处入库 " + displayTime(item.added_seen),
     (item.event === true ? "最早入库 " : "首次入库 ") + (displayTime(item.seen) || "未知"),
     publication(item),
   ]
@@ -204,6 +234,13 @@ export function sourceName(item) {
   const name = el("span", "sourceName ellipsis", shortName(item));
   name.title = item.origin || name.textContent;
   return name;
+}
+export function repositoryName(item, title) {
+  if (item.channel !== "github") return null;
+  // The project review writes a purpose as the headline, leaving the name to the reader.
+  const repo = item.event === true ? item.repository : item.original || item.title;
+  if (!repo || !repo.includes("/") || title.toLowerCase().includes(repo.toLowerCase())) return null;
+  return el("span", "repository", repo);
 }
 export function titleText(item, lang = "zh") {
   if (item.event === true || lang === "original") return item.title;

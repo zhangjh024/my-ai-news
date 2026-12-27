@@ -21,19 +21,17 @@ def _reason(note):
     return ""
 
 
-def _issues(directory, tree, today):
-    """Latest incomplete checks observed today, not a guess based on a quiet feed."""
+def _issues(directory, tree, day):
+    """Incomplete checks at the end of the selected local day, grouped by query day."""
     with read_database(directory) as db:
-        # A backfill can check an older posting day today. Keep its query day for display,
-        # but select checks by their actual local timestamp. Do not infer WeChat batch gaps.
-        rows = shortlist._gaps(db, catalog.load(), None, "", "9999-12-31", ())
+        rows = shortlist._gaps(db, catalog.load(), None, "", "9999-12-31", (), observed_on=day.isoformat())
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if "news_listings" in tables:
             for record in db.execute("""
                 SELECT site, observed, status, note FROM news_listings
-                WHERE id IN (SELECT max(id) FROM news_listings GROUP BY site)
+                WHERE id IN (SELECT max(id) FROM news_listings WHERE date(observed, 'localtime') = ? GROUP BY site)
                   AND status != 'ok'
-            """):
+            """, (day.isoformat(),)):
                 rows.append(dict(feed="news/" + record["site"], observed=record["observed"],
                                  status=record["status"], note=record["note"]))
         if "news_chrome_progress" in tables:
@@ -48,7 +46,7 @@ def _issues(directory, tree, today):
     for row in rows:
         when = utc_time(row["observed"])
         feed = row["feed"]
-        if not when or when.astimezone().date() != today or feed not in tree:
+        if not when or when.astimezone().date() != day or feed not in tree:
             continue
         if "note" in row:
             row["note"] = _reason(row["note"] or "")
@@ -56,12 +54,20 @@ def _issues(directory, tree, today):
     return sorted(issues, key=lambda issue: issue["observed"], reverse=True)
 
 
-def overview(library, directory):
+def overview(library, directory, requested=""):
     """Use the reader's source hierarchy, first-seen dates and effective verdicts."""
     today = date.today()
+    try:
+        selected = date.fromisoformat(requested) if requested else today
+    except ValueError:
+        raise ValueError("概览日期应为有效的 YYYY-MM-DD 日期") from None
+    if requested and (requested != selected.isoformat() or selected.toordinal() < 14):
+        raise ValueError("概览日期应为有效的 YYYY-MM-DD 日期")
+    if selected > today:
+        raise ValueError("概览日期不能晚于今天")
     history = []
     for offset in reversed(range(14)):
-        day = (today - timedelta(days=offset)).isoformat()
+        day = (selected - timedelta(days=offset)).isoformat()
         # Reuse feed rather than counting rows of either SQLite database. A single
         # screened article can occur in multiple sections, and judgments can expire.
         page = library.feed(dict(start=day, end=day, tab="screened"))
@@ -70,12 +76,25 @@ def overview(library, directory):
         history.append(dict(day=day, raw=page["total"], selected=page["matched"], judged=page["judged"],
                             ready=len(events) - waiting, pending=waiting,
                             multiple=sum(e["count"] > 1 for e in events)))
-    raw = library.feed(dict(start=day, end=day, tab="raw"))
-    sources = [dict(key=key, name=source["title"], count=page["counts"].get(key, 0),
-                    raw=raw["counts"].get(key, 0))
-               for key, source in library.tree.items() if not source["parent"]]
-    return dict(history=history, sources=sources, items=page["items"][:5],
-                latest=page["latest"], has_db=page["has_db"],
-                issues=_issues(directory, library.tree, today) if page["has_db"] else [],
+    raw = library.feed(dict(start=day, end=day, tab="raw", order="collected"))
+    counts = page["counts"].copy()
+    sources = []
+    for key, source in library.tree.items():
+        if source["parent"]:
+            continue
+        row = dict(key=key, name=source["title"], count=page["counts"].get(key, 0), raw=raw["counts"].get(key, 0))
+        if key == "@official" and row["raw"]:
+            # Older generic verdicts appear in the mixed list, but opening this row shows official tiers.
+            scoped = library.feed(dict(start=day, end=day, tab="screened", source=key))
+            if scoped["matched"] != row["count"]:
+                row.update(mixed_count=row["count"], count=scoped["matched"])
+            for node in counts.keys() | scoped["counts"].keys():
+                if library._within(node, key):
+                    counts[node] = scoped["counts"].get(node, 0)
+        sources.append(row)
+    latest = page["latest"] if selected == today else (raw["items"][0]["seen"] if raw["items"] else "")
+    return dict(history=history, sources=sources, items=page["items"][:5], tree=page["tree"], counts=counts,
+                latest=latest, has_db=page["has_db"],
+                issues=_issues(directory, library.tree, selected) if page["has_db"] else [],
                 warnings=[label for label, error in (("本机翻译缓存读取失败", library.cache_error),
                                                      ("中文提炼缓存读取失败", library.brief_error)) if error])

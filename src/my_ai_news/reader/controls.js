@@ -133,8 +133,9 @@ export function sourceTree(choose, toggleEmpty) {
     const label = selected ? nodes.get(selected)?.title || selected : "全部信源";
     $("scope").querySelector("span").textContent = label;
     $("scope").title = "选择信源 · " + label;
-    $("all").setAttribute("aria-pressed", !selected);
-    $("all").querySelector("small").textContent = count(selected ? counts[""] : data.matched);
+    // A null selection leaves the entire source tree unselected in the daily overview.
+    $("all").setAttribute("aria-pressed", selected === "");
+    $("all").querySelector("small").textContent = count(selected === "" ? data.matched : counts[""]);
     $("nonempty").checked = !!model.nonempty;
     if (changed) {
       input.value = "";
@@ -214,7 +215,10 @@ function toggle(label, on, change) {
 export function periodDialog(model, data, apply, ago) {
   if (data.papers) {
     const days = Object.fromEntries(data.papers.days.map(d => [d, d + " 上榜"]));
-    choices("HF 上榜日", { all: "全部上榜日", ...days }, data.papers.day, paper_day => apply({ paper_day }));
+    const { day, collected } = data.papers;
+    const options = { all: "全部上榜日", ...days };
+    if (collected) options[""] = collected + " 入库";
+    choices(collected ? "论文日期" : "HF 上榜日", options, day, paper_day => apply({ paper_day }));
     return;
   }
   const presets = el("div", "presets");
@@ -252,7 +256,11 @@ export function periodDialog(model, data, apply, ago) {
     dismiss();
     apply({ start: first.value, end: last.value, days: "custom" });
   };
-  showDialog("首次入库日期", el("div", "", note("按本机时间筛选。事件以最早入库的出处为准。"), presets, form));
+  const updates = model.event_kind === "updates";
+  const help = updates
+    ? "只看事件首次入库日之后，在所选日期又入库的出处。按本机时间计算。"
+    : "按本机时间筛选。事件以最早入库的出处为准。";
+  showDialog(updates ? "新增出处入库日期" : "首次入库日期", el("div", "", note(help), presets, form));
 }
 function note(value) {
   return el("p", "muted", value);
@@ -292,7 +300,14 @@ export function filterDialog(model, data, apply) {
     );
   }
   if (data.events) {
-    field("event_kind", "事件范围", eventKinds);
+    const kind = field("event_kind", "事件范围", eventKinds);
+    const help = note("所选信源中至少一条出处标为一手。独家和调查报道也算，转发原文链接本身不算。详情保留全部出处。");
+    function showHelp() {
+      help.hidden = kind.value !== "firsthand";
+    }
+    kind.addEventListener("change", showHelp);
+    showHelp();
+    form.append(help);
     if (canFold(model, data))
       form.append(
         toggle("展开关联事件", model.related === "flat", on => {
@@ -374,17 +389,19 @@ export function showTools(model, data, dense, apply) {
     btn.querySelector("small").textContent = count(n);
     btn.title =
       tab === "events"
-        ? "按最早入库日浏览合并和待合并的消息"
+        ? model.event_kind === "updates" ? "按新增出处的入库日浏览事件" : "按最早入库日浏览合并和待合并的消息"
         : tab === "raw"
           ? "逐条查看原始材料"
           : "按生效的判断浏览筛选结果";
+    if (data.paper_edition && tab !== "events") btn.title += "（HF 上榜日 " + data.paper_edition + "）";
   }
   const day = data.papers?.day;
-  const period = data.papers
-    ? day === "all"
-      ? "全部上榜日"
-      : day || "上榜日"
-    : periods[model.days] || (model.start === model.end ? model.start : model.start + " 至 " + model.end);
+  const collected = data.papers?.collected;
+  const period = collected
+    ? "入库 " + collected.slice(5).replace("-", "/")
+    : data.papers
+      ? day === "all" ? "全部上榜日" : day || "上榜日"
+      : periods[model.days] || (model.start === model.end ? model.start : model.start + " 至 " + model.end);
   $("period").querySelector("span").textContent = period;
   const abbreviated = period.startsWith("全部")
     ? "全部"
@@ -394,7 +411,8 @@ export function showTools(model, data, dense, apply) {
         ? period.slice(5).replace("-", "/")
         : period.replaceAll(" ", "");
   $("period").dataset.short = abbreviated;
-  nameControl($("period"), (data.papers ? "HF 上榜日" : "首次入库日期") + " · " + period);
+  const basis = data.papers ? "HF 上榜日" : model.event_kind === "updates" ? "新增出处入库日期" : "首次入库日期";
+  nameControl($("period"), collected ? "首次入库日期 · " + collected : basis + " · " + period);
   $("sort").hidden = !!data.papers;
   nameControl($("sort"), "排序 · " + orders[model.order]);
   $("sort").replaceChildren(icon(model.order === "oldest" ? "arrow-up-wide-narrow" : "arrow-down-wide-narrow"));
@@ -415,18 +433,13 @@ export function showTools(model, data, dense, apply) {
     event_kind: model.event_kind && eventKinds[model.event_kind],
   };
   if (data.events) {
-    const { waiting, several, items } = data.events;
-    const description = count(items) + " 条入选消息 · " + count(several) + " 个多出处事件";
-    const info = el(
-      "span",
-      "eventInfo ellipsis",
-      waiting === items && waiting
-        ? "待合并的 " + count(waiting) + " 条消息按单条展示"
-        : waiting
-          ? count(waiting) + " 条待合并"
-          : description
-    );
-    info.title = description + (waiting ? "，还有 " + count(waiting) + " 条消息待比对" : "");
+    const { waiting, several, items, additions, firsthand } = data.events;
+    const sources = firsthand == null ? count(items) + " 条入选消息" : count(firsthand) + " 个一手出处";
+    const description = additions
+      ? count(additions) + " 个新增出处 · 涉及 " + count(several) + " 件事"
+      : sources + " · " + count(several) + " 个多出处事件";
+    const info = el("span", "eventInfo ellipsis", waiting ? "待合并 " + count(waiting) + " 项" : description);
+    info.title = description + (waiting ? "，待合并 " + count(waiting) + " 项，按列表项计数" : "");
     if (items > 0) row.append(info);
     if (canFold(model, data)) {
       const flat = model.related === "flat";

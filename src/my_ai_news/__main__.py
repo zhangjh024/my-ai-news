@@ -572,6 +572,8 @@ def main() -> int:
     joined.add_argument("--limit", type=int, metavar="N", help="本次最多处理 N 条，先处理最早的")
     joined.add_argument("--late-since", type=_instant, metavar="TIME", help=LATE)
     counted = steps.add_parser("status", help="只读，看入选条目归成了多少事件、还有多少没处理")
+    counted.add_argument("--same-title", action="store_true",
+                         help="另查不同信源原题相同却分属不同事件的出处，按归入事件的 UTC 日筛选")
     told = steps.add_parser("show", help="只读，按重要性列出事件和每个事件的全部出处")
     told.add_argument("--several", action="store_true", help="只看有两个以上出处的事件")
     told.add_argument("--limit", type=int, help="只显示前若干个")
@@ -665,7 +667,7 @@ def main() -> int:
             if args.limit is not None and args.limit < 1:
                 raise ValueError("--limit 必须大于零")
             directory = args.data_dir or DEFAULT_DIR
-            library = Library(directory)
+            library = Library(directory, entries_only=True)
             if library.cache_error:
                 raise ValueError(library.cache_error)
             pending = reader_zh.pending(library.entries.values(), library.translations, retry=args.retry)
