@@ -6,8 +6,10 @@ the configuration names for it. When that client gives out, its stages wait. No 
 """
 
 from collections import Counter
+from contextlib import nullcontext
 from datetime import timedelta
 import json
+import math
 import os
 import re
 import sqlite3
@@ -18,6 +20,12 @@ from . import daily, daily_collect
 from .daily import CLIENT_DOWN, CLIENTS, LOCAL, STAGES, Outcome, library, moment, stamp
 
 TITLES = dict(STAGES, **{"github-readme": "GitHub README 复核", "translate": "阅读页译文", "process": "集中处理"})
+TITLES.update({"papers-analysis": "重点论文解读", "official-review": "官网原文复核",
+               "news-review": "新闻正文待办", "community-bodies": "社区正文待办",
+               "x": "X 初筛", "hf-blog": "Hugging Face 博客初筛", "models": "热门模型初筛"})
+for _key, _name in (("hn", "Hacker News"), ("forum", "开发者论坛"), ("jike", "即刻"), ("linuxdo", "Linux.do"),
+                    ("producthunt", "Product Hunt"), ("reddit", "Reddit"), ("v2ex", "V2EX")):
+    TITLES[_key], TITLES[_key + "-review"] = _name + "初筛", _name + "正文复核"
 # The tables of the screening library each stage writes to. What a stage added is counted there.
 # How the reviewers say three different things when they end badly. Another run of the same step holds
 # their lock. They stopped before they had tried everything, which is worth another go soon. Or they went
@@ -66,8 +74,9 @@ def stages(ctx, late: str, since: str) -> list[tuple[str, str, str, list]]:
                                             "models", "--client", ai["general"], "--late-since", late,
                                             *most("general")]))
     else:
+        news_cap = ["--news-limit", str(ctx.config.limits["news"])] if "news" in ctx.config.limits else []
         rows.append(("general", "general", ["judge", "run", "--client", ai["general"], "--late-since", late,
-                                            *most("general")]))
+                                            *most("general"), *news_cap]))
     rows.append(("events", "events", ["events", "run", "--client", ai["events"], "--late-since", late,
                                       *most("events")]))
     return [(key, stage, ai[stage], argv) for key, stage, argv in rows]
@@ -102,8 +111,13 @@ def client_problem(client: str, stage: str) -> str:
     return ""
 
 
-def _counts(directory, key) -> int:
+def _counts(directory, key, channel=None) -> int:
     with library(directory, "screened.sqlite3") as db:
+        if channel and channel not in ("official", "papers", "events"):
+            return (db.execute("SELECT count(*) FROM judgments WHERE channel=?", (channel,)).fetchone()[0]
+                    if daily._has(db, "judgments") else 0)
+        if channel:
+            key = channel
         return sum(db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
                    for table in WRITES.get(key, ()) if daily._has(db, table))
 
@@ -119,18 +133,30 @@ def _event_calls(directory, since_id):
 
 
 def _used(path):
-    """What the reviewers of one stage noted down: calls to a model, seconds waited for it, tokens if known."""
-    total = Counter()
+    """Usage and the final failure, if known. Older commands only report usage."""
+    total, failure = Counter(), ""
     if path.is_file():
-        for line in path.read_text(encoding="utf-8").splitlines():
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
             try:
                 row = json.loads(line)
             except ValueError:
                 continue
-            total.update({key: row.get(key, 0) for key in ("calls", "seconds", "input_tokens", "output_tokens")
-                          if isinstance(row.get(key, 0), (int, float))})
+            if not isinstance(row, dict):
+                continue
+            if row.get("review_failure") in ("partial", "error"):
+                failure = row["review_failure"]
+            if type(row.get("written_at")) is int and row["written_at"] > 0:
+                total.setdefault("first_write", row["written_at"])
+            for key in ("calls", "seconds", "input_tokens", "cached_input_tokens", "output_tokens",
+                        "readme_failures", "readme_waiting", "held_by_limit", "held_by_validation",
+                        "retry_calls", "retry_items", "streamed"):
+                value = row.get(key)
+                if type(value) is int and value >= 0:
+                    total[key] += value
+                elif key == "seconds" and type(value) is float and math.isfinite(value) and value >= 0:
+                    total[key] += value
         path.unlink()
-    return total
+    return total, failure
 
 
 def _tail(text, size=1200):
@@ -145,20 +171,30 @@ def _reason(text) -> str:
     return daily_collect._last_line(text)
 
 
-def run_stage(ctx, key, argv, timeout) -> tuple[Outcome, daily.Ran]:
+def run_stage(ctx, key, argv, timeout, *, channel=None, workers=1, collecting=False) -> tuple[Outcome, daily.Ran]:
     usage = ctx.directory / f".daily-usage-{key}.jsonl"
     usage.unlink(missing_ok=True)
-    before = _counts(ctx.directory, key)
+    before = _counts(ctx.directory, key, channel)
     mark = _event_calls(ctx.directory, 0)[0] if key == "events" else 0
-    ran = ctx.start(argv, timeout=timeout, env={"MY_AI_NEWS_USAGE": str(usage)})
-    used = _used(usage)
-    if key == "events":
+    env = {"MY_AI_NEWS_USAGE": str(usage)}
+    if collecting:
+        env["MY_AI_NEWS_FULL_BATCHES"] = "1"
+    if channel:
+        env["MY_AI_NEWS_BATCH_WORKERS"] = str(workers)
+        env["MY_AI_NEWS_REVIEW_WINDOW"] = stamp(daily.process_slot(ctx.now, ctx.config.hours))
+    ran = ctx.start(argv, timeout=timeout, env=env)
+    used, failure = _used(usage)
+    if key == "events" and not used["calls"]:
+        # Older runs and interrupted commands may only have the successful batches in the database.
         _, calls, seconds = _event_calls(ctx.directory, mark)
         used.update(calls=calls, seconds=seconds)
-    written = max(0, _counts(ctx.directory, key) - before)
+    written = max(0, _counts(ctx.directory, key, channel) - before)
     text = ran.out + "\n" + ran.err
     if ran.timed_out:
         status, note = "timeout", f"超过 {int(timeout // 60)} 分钟被结束，已经写入的都在"
+    elif ran.code and failure == "partial":
+        # A title or a validator's explanation in the report can also contain a client's error message.
+        status, note = "partial", "有条目没通过校验或过长，下次接着处理"
     elif ran.code and CLIENT_DOWN.search(text):
         status, note = "down", daily_collect._last_line(ran.err or ran.out)
     elif ran.code and (daily.BUSY in text or RUNNING.search(text)):
@@ -166,25 +202,40 @@ def run_stage(ctx, key, argv, timeout) -> tuple[Outcome, daily.Ran]:
     elif ran.code and ABORTED.search(text):
         # One batch went wrong and the rest were never sent. The pass is not done.
         status, note = "error", "中途停下，后面的没有处理：" + _reason(ran.err or ran.out)
-    elif ran.code and LEFT.search(text) and "Traceback (most recent call last)" not in ran.err:
+    elif ran.code and not failure and LEFT.search(text) and "Traceback (most recent call last)" not in ran.err:
         status, note = "partial", "有条目没通过校验，下次接着处理"
     elif ran.code:
         # The command itself failed. That is no row failing its checks, and the pass is not done.
         status, note = "error", "命令出错：" + daily_collect._last_line(ran.err or ran.out)
     elif HANDED_OUT in text:
         status, note = "partial", "有一批手动导出的还没导入，这一步没有处理。导入或取消以后才会继续"
+    elif used["readme_failures"] or used["readme_waiting"]:
+        status, note = "partial", ""
     else:
         status, note = ("ok", "") if written or used["calls"] else ("empty", "没有要处理的新内容，未调用模型")
     parts = [note] if note else []
+    if used["streamed"]:
+        parts.append(f"采集期间先筛 {used['streamed']} 条")
+    if used["readme_failures"]:
+        parts.append(f"README 补采报错 {used['readme_failures']} 次，保留初筛判断")
+    if used["readme_waiting"]:
+        parts.append(f"{used['readme_waiting']} 组暂无可读 README，暂不重复请求")
+    if used["held_by_limit"]:
+        parts.append(f"受条数上限影响，{used['held_by_limit']} 项留到下次")
+    if used["held_by_validation"]:
+        parts.append(f"本时段已补跑仍未通过校验，{used['held_by_validation']} 项留待下次补漏")
     if written:
         parts.append(f"写入 {written} 条")
     if used["calls"]:
         parts.append(f"调用模型 {used['calls']} 次，等了 {used['seconds']:.0f} 秒")
     extra = dict(calls=used["calls"], model_seconds=round(used["seconds"], 1), client=argv[argv.index("--client") + 1]
                  if "--client" in argv else "", tail=_tail(ran.out))
-    for name in ("input_tokens", "output_tokens"):
-        if used[name]:
+    for name in ("input_tokens", "cached_input_tokens", "output_tokens", "held_by_limit", "held_by_validation",
+                 "retry_calls", "retry_items", "streamed", "readme_failures", "readme_waiting"):
+        if name in used:
             extra[name] = used[name]
+    if "first_write" in used:
+        extra["first_batch_seconds"] = max(0, used["first_write"] - int(ctx.now.timestamp()))
     return Outcome(status, written, "，".join(parts), extra=extra), ran
 
 
@@ -192,16 +243,31 @@ def _offer(ctx, db, key, count, helper, start) -> int | None:
     """Keep one piece of reading work on the to-do list, and hand it to the user's browser agent when there
     is one. Returns how many items are still waiting, or None when the list could not be made this time.
 
-    start is when this pass was due. The agent gets the work once for a pass, however often the pass is retried.
+    Keep the built-in model and unchanged lists to one handoff per pass. A scoped external
+    reader can pick up newly eligible posts without waiting for another sweep.
     """
+    # A manual collection can be using the browser even while we own the process lock.
+    with daily.only_one(ctx.directory, "browser") if helper else nullcontext(True) as free:
+        if not free:
+            return None
+        return _update_offer(ctx, db, key, count, helper, start)
+
+
+def _update_offer(ctx, db, key, count, helper, start):
     title, _ = daily_collect.BROWSER[key]
     number, detail = count(ctx)
     if number is None:
         return None  # Not knowing is no reason to close a to-do, least of all one waiting for a person.
     if number:
+        fresh = False
+        if (key == "community-bodies" and helper and helper != daily_collect.BUILT_IN
+                and ctx.config.browser_tasks is not None):
+            old = db.execute("SELECT state,detail FROM todos WHERE key=?", (key,)).fetchone()
+            seen = json.loads(old["detail"]).get("requests", ()) if old and old["state"] != "done" else ()
+            fresh = bool(set(detail.get("requests", ())).difference(seen))
         state = daily_collect.todo(db, key, title, detail, stamp(ctx.clock()))
         row = db.execute("SELECT handed FROM todos WHERE key=?", (key,)).fetchone()
-        if helper and state != "blocked" and row["handed"] < stamp(start):
+        if helper and state != "blocked" and (fresh or row["handed"] < stamp(start)):
             with db:
                 db.execute("UPDATE todos SET handed=? WHERE key=?", (stamp(ctx.clock()), key))
             daily_collect.hand_over(ctx, helper, key, title, detail)
@@ -251,8 +317,13 @@ def _bodies(ctx, late=""):
             return None, {}  # The list the to-do points to is left where it is.
         try:
             listed = json.loads(fresh.read_text(encoding="utf-8"))
-        except ValueError:
+        except (ValueError, OSError):
             return None, {}
+        if not isinstance(listed, list) or any(
+            not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"]
+            or not isinstance(row.get("reason"), str) for row in listed
+        ):
+            return None, {}  # Even an empty JSON object must not close an existing list.
     finally:
         fresh.unlink(missing_ok=True)
     # The list also names posts the program can read itself and has not got to yet. Those are not a person's work.
@@ -264,6 +335,7 @@ def _bodies(ctx, late=""):
     os.replace(fresh, path)
     client = clients(ctx)["community"] or "客户端"
     return len(rows), dict(count=len(rows), file=str(path),
+                           requests=[r["id"] + "." + str(r.get("base_digest", "")) for r in rows],
                            command=" ".join(["./news community-review --bodies 写好的文件 --client", client, *more]),
                            first=[dict(title=row.get("title", ""), url=row.get("url", "")) for row in rows[:10]])
 
@@ -301,7 +373,6 @@ def process(ctx, db, tick, *, force=False) -> list[tuple[str, Outcome]]:
     began = ctx.clock()
     ctx.say(f"集中处理：{start.astimezone():%m-%d %H:%M} 这一轮。GitHub 和论文从 {since} 起逐日逐期处理，其余步骤用各自的默认范围，"
             f"另加 {late} 之后才入库的更早条目")
-    helper = daily_collect.agent(config)
 
     def note(key, outcome, at, seconds=0.0, ran=None):
         with db:
@@ -316,7 +387,8 @@ def process(ctx, db, tick, *, force=False) -> list[tuple[str, Outcome]]:
         if key == "events":
             # Whatever a browser has to read is asked for before the merge, which then sees what came of it.
             for name, count in (("news-review", _news_queue), ("community-bodies", _bodies)):
-                left = _offer(ctx, db, name, lambda ctx, count=count: count(ctx, late), helper, start)
+                left = _offer(ctx, db, name, lambda ctx, count=count: count(ctx, late),
+                              daily_collect.agent(config, name), start)
                 if left is None:
                     ctx.say(f"· 待办 {name}：这次没能列出要读的清单，待办保持原样")
                 elif left:
@@ -326,20 +398,20 @@ def process(ctx, db, tick, *, force=False) -> list[tuple[str, Outcome]]:
             if stage != "news":
                 note(key, Outcome("off", note="配置里没有给这一步指定客户端"), at)
             continue
-        if client in down:
-            note(key, Outcome("skipped", note=f"{client} 这一轮不可用（{down[client]}），没有运行"), at)
-            continue
+        # Each local stage has a separate executable. Only subscription stages share a client.
         probe = (client, stage if client == "local" else "")
+        if probe in down:
+            note(key, Outcome("skipped", note=f"{client} 这一轮不可用（{down[probe]}），没有运行"), at)
+            continue
         if probe not in checked:
             checked[probe] = client_problem(client, stage)
         if checked[probe]:
-            if client != "local":
-                down[client] = checked[probe]
+            down[probe] = checked[probe]
             note(key, Outcome("down", note=checked[probe]), at)
             continue
         outcome, ran = run_stage(ctx, key, argv, config.stage_timeout)
         if outcome.status in ("down", "timeout"):
-            down[client] = outcome.note or "超时"
+            down[probe] = outcome.note or "超时"
         note(key, outcome, at, ran.seconds, ran)
     if config.translate:
         from . import reader_zh

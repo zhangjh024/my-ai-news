@@ -1,7 +1,7 @@
 # 怎么采 Linux.do
 
 > 什么时候用：要把 Linux.do 的热门主题收进采集库时。原因和没选的方案见[社区决定记录](../../decisions/communities.md)。
-> 依赖：要有能操作本机 Chrome 的 agent。Claude Code 用的是 Claude in Chrome 扩展，换别的 agent 要用它自己的浏览器控制方式，步骤不变。这条渠道不能无人值守，不在默认采集里。
+> 依赖：需要获准操作本机 Chrome。可在[日常设置](../../daily-run.md#到期时交给谁做)里按需启用榜单助手，默认留待办。遇到登录或人机验证仍须本人处理。
 
 ## 分工
 

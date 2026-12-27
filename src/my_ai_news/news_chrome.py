@@ -21,7 +21,8 @@ PATHS = {
     "reuters": r"/.+-20\d\d-\d\d-\d\d/?",
     "wsj": r"/.+(?:-[a-z0-9]{8}|/[0-9a-f-]{36})/?",
     "ft": r"/content/[0-9a-f-]{25,}/?",
-    "nyt": r"/(?:(?:athletic/\d+/)?20\d\d/\d\d/\d\d/.+|video/.+\.html)",
+    "nyt": (r"/(?:(?:athletic/\d+/)?20\d\d/\d\d/\d\d/.+|video/.+\.html|"
+            r"interactive/20\d\d/\d\d/\d\d/(?:[a-z0-9_-]+/)+[a-z0-9_-]+\.html)"),
     "wapo": r"/.*20\d\d/\d\d/\d\d/.+",
 }
 # Higher quality date evidence wins. A date without a clock never acquires a made-up time.
@@ -439,8 +440,9 @@ def status(db, selected):
     return dict(sites=info, progress=[v for (s, _), v in _progress(db).items() if s in selected])
 
 
-def version(item, row):
-    return f"{row['id']}-{item.digest}"
+def version(row):
+    """The reading belongs to the judged snapshot, even while a longer text is pending."""
+    return f"{row['id']}-{row['material']}"
 
 
 def readings(db):
@@ -473,7 +475,7 @@ def queue(db, directory, selected, since=None, until=None, retry=False):
         details = judge.news_details(row)
         if details and not row["need_more"]:
             continue
-        token = version(item, row)
+        token = version(row)
         saved = done.get((item.uid, token))
         if saved and not (retry and saved["access"] in ("仅开头", "正文未核实")):
             continue

@@ -6,6 +6,8 @@ export const eventKinds = {
   "": "全部事件",
   top: "重点关注",
   multiple: "多个出处",
+  firsthand: "有一手出处",
+  updates: "跨日新增出处",
   ready: "已整理",
   pending: "待合并",
 };
@@ -39,6 +41,7 @@ export const tiers = {
 };
 
 export const papers = k => k === "@papers" || k === "papers";
+const editionView = model => papers(model.source) && model.tab !== "events";
 export const github = k => ["@github", "trending", "github-search"].includes(k);
 export const community = k =>
   ["@community", "@reddit", "@jike", "v2ex", "hn", "producthunt", "linuxdo"].includes(k) ||
@@ -60,9 +63,9 @@ const flag = s => (s === "1" ? "1" : "");
 
 export function view(input = {}) {
   const source = value(input.source);
-  const paper = papers(source);
+  const paper = editionView(input);
   const tier = scope(source);
-  const tab = (paper ? ["raw", "screened"] : ["raw", "screened", "events"]).includes(input.tab)
+  const tab = ["raw", "screened", "events"].includes(input.tab)
     ? input.tab
     : tier
       ? "auto"
@@ -83,6 +86,7 @@ export function view(input = {}) {
   };
   if (paper) {
     result.paper_day = input.paper_day === "all" || validDate(input.paper_day) ? input.paper_day : "";
+    if (!result.paper_day && validDate(input.paper_collected)) result.paper_collected = input.paper_collected;
   } else if (tab === "events") {
     result.event_kind = one(eventKinds, input.event_kind);
   } else {
@@ -113,7 +117,7 @@ export function urlParams(model) {
       delete p.end;
     }
   }
-  if (papers(model.source)) {
+  if (editionView(model)) {
     delete p.days;
     delete p.start;
     delete p.end;
@@ -135,7 +139,7 @@ export function apiParams(model, ago) {
   delete p.days;
   delete p.date;
   delete p.nonempty;
-  if (!papers(p.source)) Object.assign(p, periodRange(model, ago));
+  if (!editionView(p)) Object.assign(p, periodRange(model, ago));
   return p;
 }
 export function switchTab(current, tab) {
@@ -144,6 +148,8 @@ export function switchTab(current, tab) {
   return view(next);
 }
 export function selectScope(current, source, lastOrdinary) {
+  // Narrowing an event search must preserve the query, even for sources with their own reading view.
+  if (current.tab === "events") return view({ ...current, source });
   const from = scope(current.source),
     to = scope(source);
   let next = { ...current, source };

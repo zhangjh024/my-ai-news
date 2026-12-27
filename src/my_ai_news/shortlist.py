@@ -106,21 +106,26 @@ def _wechat_gaps(events, start, end):
                        note=f"推送 {mid} 本地只保留序号 {listed}，可能缺篇或已按规则排除")
 
 
-def _gaps(db, sources, channels, start, end, events):
+def _gaps(db, sources, channels, start, end, events, *, observed_on=None):
     """Last attempts, independent of which items survived the filter."""
     known = {s.id for s in sources if s.rule}
+    # Only the overview limits attempts to one local day. Filter before max(id)
+    # so a later retry cannot erase a failure from a previous day's overview.
+    params = {"observed_on": observed_on}
     rows = [("official/" + r["source"], "", r) for r in db.execute("""
         SELECT source, observed, status, note FROM runs
-        WHERE id IN (SELECT max(id) FROM runs GROUP BY source)
-    """) if r["source"] in known]
+        WHERE id IN (SELECT max(id) FROM runs
+                     WHERE :observed_on IS NULL OR date(observed, 'localtime') = :observed_on GROUP BY source)
+    """, params) if r["source"] in known]
     columns = {r[1] for r in db.execute("PRAGMA table_info(channel_runs)")}
     if columns:
         # Earlier archives had no day field. Opening one here must not migrate it.
         scope = "feed, query_day" if "query_day" in columns else "feed"
         for r in db.execute(f"""
             SELECT * FROM channel_runs
-            WHERE id IN (SELECT max(id) FROM channel_runs GROUP BY {scope})
-        """):
+            WHERE id IN (SELECT max(id) FROM channel_runs
+                         WHERE :observed_on IS NULL OR date(observed, 'localtime') = :observed_on GROUP BY {scope})
+        """, params):
             day = r["query_day"] if "query_day" in columns else ""
             if not day or start <= day <= end:
                 rows.append((r["feed"], day, r))

@@ -608,6 +608,44 @@ class TestCatchUp(TestCase):
             self.at(DAY + timedelta(days=1), api)
             self.assertEqual(reach(db, DAY + timedelta(days=1)), 7)
 
+    def test_short_api_snapshot_cannot_cover_the_last_day_of_a_window(self):
+        from my_ai_news.github_search import reach
+        with database(self.root) as db:
+            self.at(DAY)
+            client = Mock()
+            # The last repository on page one turned up again on page two.
+            client.get.side_effect = [api((1, "a/b", 501), (2, "c/d", 301), total=3),
+                                      api((2, "c/d", 301), total=3)]
+            capture(db, client, 1)
+            self.assertEqual(client.get.call_count, 2)
+            self.assertEqual(len(snapshot(db, DAY)), 2)
+            self.assertEqual(reach(db, DAY + timedelta(days=1)), 8)
+            # A later complete snapshot covers the gap, even when the earlier query was not kept.
+            db.execute("UPDATE github_search SET query='', query_total=NULL")
+            self.assertEqual(reach(db, DAY + timedelta(days=1)), 8)
+            self.at(DAY + timedelta(days=1))
+            client.get.side_effect = [api((1, "a/b", 501), (2, "c/d", 301), total=3),
+                                      api((3, "e/f", 201), total=3)]
+            capture(db, client, 1)
+            self.assertEqual(reach(db, DAY + timedelta(days=2)), 7)
+
+    def test_only_an_incomplete_creation_day_needs_catching_up_after_split_queries(self):
+        from my_ai_news.github_search import reach
+        ago = lambda n: (DAY - timedelta(days=n)).isoformat()  # noqa: E731
+        items = [repo(i, f"a/repo{i}", 200, ago(i)) for i in range(1, 7)]
+        api = DatedApi(items, cap=4)
+        with database(self.root) as db:
+            self.at(DAY, api)
+            capture(db, api, 1)
+            # One more result was reported for a day still inside tomorrow's normal window.
+            db.execute("UPDATE github_search SET total=total+1, query_total=query_total+(query LIKE ?)",
+                       (f"created:{ago(2)} %",))
+            self.assertEqual(reach(db, DAY + timedelta(days=1)), 7)
+            # An incomplete query for the creation day leaving the window must be covered.
+            db.execute("UPDATE github_search SET total=total+1, query_total=query_total+(query LIKE ?)",
+                       (f"created:{ago(6)} %",))
+            self.assertEqual(reach(db, DAY + timedelta(days=1)), 8)
+
     def test_what_the_search_page_showed_counts_for_no_day(self):
         from my_ai_news.github_search import reach
         with database(self.root) as db:

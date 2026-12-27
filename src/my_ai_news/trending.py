@@ -26,7 +26,7 @@ class Repository:
     forks: int | None = None
 
 
-def public_readme(data, repo):
+def public_readme(data, repo, *, allow_missing=False):
     """Match the public repository, not a fork, redirect, profile or search result."""
     try:
         doc = html.fromstring(data.decode("utf-8"))
@@ -40,8 +40,14 @@ def public_readme(data, repo):
         raw, = doc.xpath('//meta[@name="octolytics-dimension-repository_id"]/@content')
         if not re.fullmatch("[1-9][0-9]*", raw) or int(raw) >= 2**63:
             raise CollectionError("没能核实仓库编号")
-        article, = doc.xpath('//article[contains(concat(" ", normalize-space(@class), " "), " markdown-body ")]')
-        return int(raw), article
+        articles = doc.xpath('//article[contains(concat(" ", normalize-space(@class), " "), " markdown-body ")]')
+        if not articles:
+            if allow_missing:
+                return int(raw), None
+            raise CollectionError("仓库首页未显示 README 正文")
+        if len(articles) != 1:
+            raise CollectionError("仓库首页有多个正文区，无法核对仓库 README")
+        return int(raw), articles[0]
     except (ValueError, etree.LxmlError) as exc:
         raise CollectionError("无法核对仓库 README") from exc
 

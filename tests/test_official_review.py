@@ -1,6 +1,7 @@
 """Offline contracts from collected listings to stored screenings, for both clients."""
 
 from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from io import StringIO
 import json
@@ -153,6 +154,9 @@ class OfficialReview(TestCase):
         # Another label is not new material. Text beyond the old 280 character excerpt is.
         self.collect(NEWS, ("Ada", "https://lab.org/ada", TODAY, "Product", LEAD), ("Tips", "https://lab.org/tips", TODAY, "", ""))
         self.assertIn("待初筛 0", self.cli("official-review", "--status"))
+        general = self.cli("judge", "status")
+        self.assertNotIn("official |", general)
+        self.assertIn("official-review --status", general)
         self.collect(NEWS, ("Ada", "https://lab.org/ada", TODAY, "", LEAD + " Open to all."), ("Tips", "https://lab.org/tips", TODAY, "", ""))
         self.assertIn("待初筛 1", self.cli("official-review", "--status"))
         self.cli("official-review", "--client", "codex")
@@ -222,6 +226,11 @@ class OfficialReview(TestCase):
         # In mixed feeds the first two tiers count as valuable, again once per original.
         mixed = lib.feed({"tab": "screened"})
         self.assertEqual((mixed["matched"], mixed["counts"]["@official"], lib.feed({})["matched"]), (2, 2, 7))
+        all_rows = lib.feed({"tab": "screened", "label": "all"})
+        self.assertEqual((mixed["judged"], all_rows["matched"], all_rows["screened_count"]), (4, 4, 4))
+        self.assertEqual({row["official"]["decision"] for row in all_rows["items"] if not row["label"]},
+                         {"略过", "待核对"})
+        self.assertEqual(lib.feed({"tab": "screened", "label": "?"})["matched"], 0)
         self.assertEqual(lib.feed({"source": "@papers", "tab": "screened"})["counts"]["@official"], 2)
         with judge.screened(self.root, create=False) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM judgments").fetchone()[0], 0)
@@ -351,6 +360,37 @@ class OfficialReview(TestCase):
         self.assertEqual((len(self.seen), len(self.asked)), (calls + 2, 1))
         self.assertIn("重点关注 1", self.cli("official-review", "--status"))
 
+    def test_a_matching_article_heading_can_confirm_a_short_metadata_title(self):
+        self.undecided("Ada")
+        url = "https://lab.org/ada"
+        self.pages[url] = (
+            f'<head><title>Research | Lab</title><link rel="canonical" href="{url}"></head>'
+            '<main><h1><span>Ada</span></h1><article><p>' + "Ada now solves problems. " * 20 +
+            '</p></article></main>').encode()
+        self.assertIn("待核对 1 篇，读到 1 篇", self.cli("official-review"))
+        self.assertEqual(self.asked, [url])
+        self.assertEqual([row["basis"] for row in self.stored()], ["标题和导语", "原文"])
+
+    def test_a_matching_heading_in_the_wrong_place_does_not_confirm_the_article(self):
+        url = "https://lab.org/ada"
+        canonical = f'<link rel="canonical" href="{url}">'
+        story = '<article><p>' + "This is a different article. " * 20 + '</p></article>'
+        h1 = "<h1>Ada</h1>"
+        for meta, content in [
+            ("", h1 + story), (canonical.replace("/ada", "/other"), h1 + story),
+            (canonical, h1 + story * 2), (canonical, h1 * 2 + story), (canonical, story + h1),
+            (canonical, "<h1 hidden>Ada</h1>" + story), (canonical, "<h1>Ada 2</h1>" + story),
+            (canonical, '<div style="display: none"><h1>Ada</h1></div>' + story),
+            (canonical, '<h1><span style="VISIBILITY:hidden">Ada</span></h1>' + story),
+            (canonical, '<h1 aria-hidden="true">Ada</h1>' + story),
+            (canonical, '<nav><h1>Ada</h1></nav>' + story),
+        ]:
+            with self.subTest(meta=meta, content=content[:40]):
+                data = f"<head><title>Other</title>{meta}</head><main>{content}</main>".encode()
+                self.pages[url] = data
+                outcome, _, body = official_body._read(http.Client(), url, "Ada", {"lab.org"})
+                self.assertEqual((outcome, body), (official_body.UNSURE, ""))
+
     def test_one_that_stays_undecided_with_its_page_is_not_asked_about_again(self):
         self.undecided("Ada")
         self.pages["https://lab.org/ada"] = page("Ada")
@@ -424,6 +464,74 @@ class OfficialReview(TestCase):
         self.assertIn("重点关注 1", self.cli("official-review"))
         self.assertEqual(len(self.seen), 2)  # The first verdict stood. Only the second look was new.
 
+    def test_subscribed_article_enriches_only_the_reader_and_refreshes_without_a_revision(self):
+        blog = replace(BLOG, keep_feed_body=True)
+        catalog.load.return_value = [blog]
+        yesterday = (NOW - timedelta(days=1)).date().isoformat()
+        raw = feed(("Recent", "https://lab.org/blog/news", TODAY, "", "Overview"),
+                   ("Earlier", "https://lab.org/blog/info", yesterday, "", "Needle"))
+
+        def collect(word):
+            article = f'<c:encoded xmlns:c="http://purl.org/rss/1.0/modules/content/"><![CDATA[' \
+                      f'<p>{word} {"Some further context. " * 12}</p>]]></c:encoded>'
+            client = Mock()
+            client.get.return_value = raw.replace(b"</item>", article.encode() + b"</item>", 1)
+            with state.database(self.root) as db:
+                return state.update(db, blog, client, NOW.isoformat(timespec="seconds"))
+
+        self.assertEqual(collect("Needle").status, "baseline")
+        self.cli("official-review")
+        self.assertEqual({i["lead"] for i in self.seen[0]}, {"Overview", "Needle"})
+        first = web.Library(self.root, raw_marker="one")
+        for tab in ("raw", "screened", "events"):
+            params = dict(tab=tab, q="Needle")
+            earlier, recent = first.feed(params)["items"]
+            self.assertEqual(earlier["day"], yesterday)
+            self.assertNotIn("feed_blocks", recent)
+            self.assertEqual(first.feed(dict(params, order="newest"))["items"][0]["day"], TODAY)
+            self.assertEqual(first.feed(dict(params, q="Overview Needle"))["matched"], 1)
+        record, = first.feed(dict(tab="raw", q="Overview"))["items"]
+        detail = first.item(record["id"])
+        self.assertEqual(detail["body"], "Overview")
+        self.assertTrue(detail["feed_blocks"][0][1].startswith("Needle "))
+        self.assertNotIn("feed_blocks", web.Library(self.root, entries_only=True).entries[record["id"]].detail)
+        self.assertEqual(collect("Replacement").revised, 0)
+        self.cli("official-review")
+        self.assertEqual((len(self.seen), self.asked), (1, []))
+        second = web.Library(self.root, previous=first, raw_marker="two")
+        self.assertEqual(second.feed(dict(q="Needle", tab="events"))["matched"], 1)
+        self.assertEqual(second.feed(dict(q="Replacement", tab="events"))["matched"], 1)
+        self.assertTrue(second.same_pages(web.Library(self.root)))
+        self.assertNotIn("Replacement", str(detail))
+
+    def test_reader_shows_the_page_for_this_verdict_without_replacing_the_listing(self):
+        self.undecided("Ada")
+        self.pages["https://lab.org/ada"] = page("Ada", "Ada now solves problems. " * 20 + "Notebook access.")
+        self.cli("official-review")
+        lib = web.Library(self.root)
+        entry, = lib.entries.values()
+        self.assertEqual((entry.detail["body"], entry.detail["screening"]["lead"]), ("", ""))
+        self.assertTrue(entry.detail["official_body"].endswith("Notebook access."))
+        self.assertTrue(entry.detail["official_at"])
+        for tab in ("raw", "screened", "events"):
+            hit, = lib.feed(dict(tab=tab, q="Notebook"))["items"]
+            self.assertNotIn("official_body", hit)
+        compact, = web.Library(self.root, entries_only=True).entries.values()
+        self.assertNotIn("official_body", compact.detail)
+
+        # The same URL with another lead cannot supply the evidence. Old libraries may lack pages.
+        with state.database(self.root, supplement=True) as raw, raw:
+            raw.execute("UPDATE official_bodies SET material='other'")
+        for missing in (False, True):
+            if missing:
+                with state.database(self.root, supplement=True) as raw, raw:
+                    raw.execute("DROP TABLE official_bodies")
+            refreshed = web.Library(self.root, previous=lib)
+            self.assertNotIn("official_body", refreshed.entries[entry.info["id"]].detail)
+            self.assertEqual(refreshed.feed({"q": "Notebook"})["matched"], 0)
+            self.assertFalse(refreshed.same_pages(lib))
+        self.assertEqual(self.asked, ["https://lab.org/ada"])
+
     def test_a_long_page_is_handed_over_as_an_outline_with_the_lead_it_lacks(self):
         long = "\n".join(f"Paragraph {n} says something new about Ada." + " More." * 40 for n in range(200))
         text = review._with_page("The lead only the listing has.", long)
@@ -431,6 +539,55 @@ class OfficialReview(TestCase):
         self.assertIn("此处省略约", text)
         self.assertLess(len(text), 12_000)
         self.assertEqual(review._with_page("says something", "Ada says something."), "Ada says something.")
+
+    def test_page_keeps_each_table_with_its_own_heading(self):
+        self.undecided("Ada")
+        table = ('<table><thead><tr><th>Model</th><th>Code<br>agent</th><th>Other</th></tr></thead>'
+                 '<tbody><tr><td>Ada</td><td>{}</td><td></td></tr></tbody></table>')
+        url = "https://lab.org/ada"
+        self.pages[url] = page("Ada").replace(b"</article>", (
+            "<p>Score</p>" + table.format("87") + "<p>Cost</p>" + table.format("$12") + "</article>").encode())
+        self.cli("official-review")
+        text = self.seen[1][0]["lead"]
+        self.assertIn("Score\n\nModel\tCode agent\tOther\nAda\t87\t\n\nCost\n\nModel\tCode agent\tOther\nAda\t$12\t", text)
+        self.assertEqual(review._source_text(self.seen[1][0], "Ada $12"), "Ada\t$12")
+        entry, = (e.detail for e in web.Library(self.root).entries.values() if e.detail["title"] == "Ada")
+        self.assertEqual(entry["official_body"], text)
+        self.assertEqual(self.asked, [url])
+
+    def test_tables_do_not_prove_readability_or_promote_layout_to_data(self):
+        url = "https://lab.org/ada"
+        table = "<table><tr><th>Name</th><th>Cost</th></tr><tr><td>Ada</td><td>$12</td></tr></table>"
+        def read(data):
+            self.pages[url] = data
+            return official_body._read(http.Client(), url, "Ada", {"lab.org"})
+        short = page("Ada", "Too short.").replace(b"</article>", table.encode() * 20 + b"</article>")
+        self.assertEqual(read(short)[0], official_body.UNSURE)
+        plain = read(page("Ada"))
+        for bad in (
+            table.replace("<table>", '<table role="presentation">'), table.replace("<table>", "<table hidden>"),
+            table.replace("<table>", '<table style="display:none">'), table.replace("th>", "td>"),
+            table.replace("Ada", table), table.replace("<td>Ada</td>", ""),
+            table.replace("<td>", '<td colspan="2">'), "<figure>" + table + "</figure>",
+        ):
+            with self.subTest(bad=bad):
+                self.assertEqual(read(page("Ada").replace(b"</article>", bad.encode() + b"</article>")), plain)
+        named = table.replace("<table>", "<table><caption>Cost per run</caption>")
+        text = read(page("Ada").replace(b"</article>", named.encode() + b"</article>"))[2]
+        self.assertIn("Cost per run\nName\tCost\nAda\t$12", text)
+
+    def test_tables_use_only_the_room_left_after_the_original_prose(self):
+        row = "Name\tCost\nAda\t$12"
+        huge = row + "\nAda\t$999" * 1800
+        before = "All cost figures in dollars."
+        prose = "Sentence. " * 1100
+        text = review._with_page("", "\n\n".join((before, row, prose, huge)))
+        self.assertEqual(text, "\n\n".join((before, row, prose)))
+        long = "\n\n".join(f"Paragraph {n}. " + "More. " * 40 for n in range(150))
+        original = review._with_page("", long + "\n\n" + before)
+        text = review._with_page("", "\n\n".join((long, before, row, huge)))
+        self.assertEqual(text, original + "\n\n" + before + "\n" + row)
+        self.assertLessEqual(len(text), 12_000)
 
     def test_output_contract(self):
         item = dict(id="1", title="Meet Ada", lead="Ada is “new”.")

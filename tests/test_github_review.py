@@ -2,8 +2,11 @@
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import date, datetime, timedelta, timezone
 from io import StringIO
+import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Barrier
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -53,6 +56,40 @@ class GitHubReviewCase(TestCase):
 
 
 class GitHubReviewTests(GitHubReviewCase):
+    def test_only_scheduled_descriptions_can_use_more_assigned_readers(self):
+        self.record(*(repo(n) for n in range(1, 22)))
+        ready = Barrier(2, timeout=3)
+
+        def read(task, *args, **kwargs):
+            ready.wait()
+            return answer(task)
+
+        self.assertEqual(github_review._reader(self.root, "codex")[1], 1)
+        with patch.dict(os.environ, MY_AI_NEWS_BATCH_WORKERS="1"):
+            self.assertEqual(github_review._reader(self.root, "codex")[1], 1)
+        with patch.dict(os.environ, MY_AI_NEWS_BATCH_WORKERS="3"):
+            self.assertEqual(github_review._reader(self.root, "codex")[1], 3)
+            self.assertEqual(github_review._reader(self.root, "codex", readme=True)[1], 1)
+        with patch.dict(os.environ, MY_AI_NEWS_BATCH_WORKERS="2"):
+            self.assertEqual(github_review._reader(self.root, "codex", readme=True)[1], 1)
+            self.assertEqual(github_review._reader(self.root, "codex")[1], 2)
+            with patch.object(brief_clients, "codex", side_effect=read) as call:
+                self.assertIn("已写入 21 条", self.run_review(client="codex"))
+                self.assertIn("未调用模型", self.run_review(client="codex"))
+                self.assertCountEqual([len(c.args[0]["items"]) for c in call.call_args_list], [20, 1])
+
+    def test_automatic_screening_starts_with_the_new_day_and_also_drains_the_backlog(self):
+        today = datetime.now(timezone.utc)
+        since = (today - timedelta(days=1)).date()
+        for n in (1, 2):
+            seen = (today - timedelta(days=2 - n)).isoformat(timespec="seconds")
+            self.record(repo(n, observed=seen), seen=seen)
+        with patch.dict(os.environ, MY_AI_NEWS_BATCH_WORKERS="1"), \
+                patch.object(brief_clients, "codex", side_effect=answer) as call:
+            self.run_review(client="codex", since=since)
+            self.assertEqual([c.args[0]["items"][0]["repo"] for c in call.call_args_list],
+                             ["Example/tool2", "Example/tool1"])
+
     def test_status_then_only_latest_github_day_and_no_cache_backfill(self):
         self.record(repo(9, observed=BEFORE), seen=BEFORE)
         self.record(gather.Signal("1", "Other", "https://other.example.org"), feed="hn")
@@ -88,6 +125,20 @@ class GitHubReviewTests(GitHubReviewCase):
         self.assertEqual(detail["review"]["points_to"], [detail["url"]])
         self.assertIn(detail["review"]["facts"][0]["quote"], detail["body"])
 
+    def test_project_names_are_not_lost_when_two_purpose_titles_are_identical(self):
+        self.record(repo(1))
+        self.record(repo(2), feed="trending")
+        with patch.object(brief_clients, "codex", side_effect=answer):
+            self.run_review()
+        lib = web.Library(self.root)
+        rows = lib.feed({"tab": "events", "source": "@github"})["items"]
+        self.assertEqual({r["title"] for r in rows}, {"编程助手的新工具"})
+        self.assertCountEqual([r["repository"] for r in rows], ["Example/tool1", "Example/tool2"])
+        for row in rows:
+            event = lib.event(row["id"])
+            self.assertEqual(row["repository"], event["members"][0]["original"])
+            self.assertEqual(event["title"], row["title"])
+
     def test_shared_repo_id_same_material_one_call_different_text_two_observations(self):
         self.record(repo(1), repo(2))
         self.record(repo(1), repo(2, "Different"), feed="trending")
@@ -121,6 +172,7 @@ class GitHubReviewTests(GitHubReviewCase):
     def test_batch_flag_change_invalidates_old_verdict(self):
         self.record(repo(1, batch={"size": 9}))
         self.assertIn("未调用模型", self.run_review())
+        self.assertIn("规则标记疑似刷量 1 条", self.run_review(status=True))
         self.assertEqual(self.results()["labels"], {"?": 1})
         self.record(repo(1))
         self.assertEqual(self.results()["matched"], 0)
@@ -342,6 +394,29 @@ class ReadmeTests(GitHubReviewCase):
         with patch.object(brief_clients, "codex", side_effect=answer):
             self.run_review()
 
+    def test_automatic_readme_review_puts_the_latest_day_before_unreadable_old_pages(self):
+        today = datetime.now(timezone.utc)
+        since = (today - timedelta(days=1)).date()
+        yesterday = (today - timedelta(days=1)).isoformat(timespec="seconds")
+        self.record(*(repo(n, observed=yesterday) for n in (1, 2, 3)), seen=yesterday)
+        self.record(repo(4, observed=today.isoformat()), seen=today.isoformat())
+        pages = {1: readme_page(1).split(b"<article")[0],
+                 2: readme_page(2) + b'<article class="markdown-body">another</article>',
+                 3: readme_page(3, "<img>"), 4: readme_page(4)}
+        with patch("my_ai_news.http.Client") as net, patch.object(brief_clients, "codex", side_effect=answer) as ai:
+            self.run_review(since=since)
+            ai.reset_mock()
+            net.return_value.get.side_effect = lambda url, **kw: pages[int(url[-1])]
+            with patch.dict(os.environ, MY_AI_NEWS_BATCH_WORKERS="1"):
+                msg = self.run_review(since=since, readme=True)
+            self.assertEqual([c.args[0][-1] for c in net.return_value.get.call_args_list], list("4123"))
+            self.assertIn("未显示 README 正文", msg)
+            self.assertIn("有多个正文区", msg)
+            self.assertIn("README 没有可读文字", msg)
+            ai.assert_called_once()
+            self.assertEqual(ai.call_args.args[0]["items"][0]["repo"], "Example/tool4")
+            self.assertEqual(self.results()["labels"], {"V": 4})
+
     def test_readmes_of_several_days_share_one_reader_so_a_refusal_holds_for_the_days_after(self):
         from my_ai_news.http import Restricted
         today = datetime.now(timezone.utc)
@@ -365,6 +440,7 @@ class ReadmeTests(GitHubReviewCase):
             db.execute("UPDATE judgments SET label='O',need_more=1 WHERE uid='id:4'")
             db.execute("UPDATE judgments SET label='?' WHERE uid='id:2'")
         self.record(repo(7))
+        self.assertIn("规则标记疑似刷量 1 条，模型看不出 1 条", self.run_review(status=True))
         raw = (self.root / "news.sqlite3").read_bytes()
 
         def revised(task, *args, **kw):
@@ -463,6 +539,91 @@ class ReadmeTests(GitHubReviewCase):
             with judge.screened(self.root, create=False) as db:
                 self.assertEqual(db.execute("SELECT count(*) FROM judgments").fetchone()[0], 3)
 
+    def test_a_missing_readme_does_not_take_the_only_slot_every_time(self):
+        self.initial(repo(1), repo(2), repo(3))
+        calls = []
+        ledger = self.root / "usage.jsonl"
+        self.enterContext(patch.dict(os.environ, {"MY_AI_NEWS_USAGE": str(ledger)}))
+
+        def page(url, **options):
+            n = int(url[-1])
+            calls.append(n)
+            return readme_page(n, "<img>") if n == 1 and len(calls) < 4 else readme_page(n)
+
+        with (patch("my_ai_news.http.Client") as net, patch.object(brief_clients, "codex", side_effect=answer) as ai):
+            net.return_value.get.side_effect = page
+            for i in range(4):
+                self.run_review(readme=True, limit=1)
+                self.assertEqual(len(calls), i + 1)
+            self.assertEqual(calls, [1, 2, 3, 1])
+            usage = [json.loads(line) for line in ledger.read_text().splitlines()]
+            self.assertEqual(sum(row.get("readme_failures", 0) for row in usage), 1)
+            self.assertEqual(sum(row.get("calls", 0) for row in usage), 3)
+            with state.read_database(self.root) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM github_readme_failures").fetchone()[0], 0)
+            self.assertEqual(ai.call_count, 3)
+            self.assertIn("未完成 0 条", self.run_review(readme=True, status=True))
+            self.assertEqual(web.Library(self.root).feed(dict(level="全文"))["matched"], 3)
+
+    def test_automatic_readme_waits_only_for_verified_empty_pages_and_releases_the_limit(self):
+        self.initial(repo(1), repo(2))
+        missing = readme_page(1).split(b"<article")[0]
+        ledger = self.root / "usage"
+        now = datetime.now(timezone.utc)
+        with (patch("my_ai_news.http.Client") as net, patch.object(brief_clients, "codex", side_effect=answer) as ai,
+              patch.dict(os.environ, MY_AI_NEWS_REVIEW_WINDOW=(now - timedelta(hours=1)).isoformat(),
+                         MY_AI_NEWS_USAGE=str(ledger))):
+            net.return_value.get.side_effect = [missing, readme_page(2, "<img>")] * 2 + [readme_page(3),
+                                                readme_page(1), readme_page(2)]
+            for _ in range(2):
+                self.assertIn("未完成 2 条", self.run_review(readme=True))
+            self.assertEqual(net.return_value.get.call_count, 4)
+            ai.assert_not_called()
+            self.initial(repo(3))
+            out = self.run_review(readme=True, limit=1)
+            self.assertIn("2 组已核实页面没有可读 README", out)
+            self.assertIn("已按 README 复核 1 条，未完成 2 条", out)
+            self.assertIn("tool3", net.return_value.get.call_args.args[0])
+            self.assertEqual(sum(json.loads(s).get("readme_waiting", 0) for s in ledger.read_text().splitlines()), 2)
+            with patch.dict(os.environ, MY_AI_NEWS_REVIEW_WINDOW=""):
+                self.assertIn("未完成 1 条", self.run_review(readme=True, limit=1))
+            with patch.dict(os.environ, MY_AI_NEWS_REVIEW_WINDOW=(now + timedelta(minutes=1)).isoformat()):
+                self.assertIn("未完成 0 条", self.run_review(readme=True))
+        with state.read_database(self.root) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM github_readme_empty").fetchone()[0], 0)
+
+    def test_changed_material_timeouts_and_old_empty_readmes_are_still_due(self):
+        from my_ai_news.http import CollectionError
+        self.initial(repo(1), repo(2), repo(3), repo(4))
+        missing = readme_page(4, rid=9).split(b"<article")[0]
+        with (patch("my_ai_news.http.Client") as net, patch.object(brief_clients, "codex", side_effect=answer),
+              patch.dict(os.environ, MY_AI_NEWS_REVIEW_WINDOW="2020-01-01T00:00:00+00:00")):
+            net.return_value.get.side_effect = [readme_page(1, "<img>"), readme_page(2, "<img>"),
+                                                CollectionError("连接超时"), missing] * 2
+            for _ in range(2):
+                self.run_review(readme=True)
+            with state.database(self.root, supplement=True) as db, db:
+                self.assertEqual(db.execute("SELECT count(*) FROM github_readme_empty").fetchone()[0], 2)
+                now = datetime.now(timezone.utc) - timedelta(hours=7)
+                db.execute("UPDATE github_readme_empty SET checked=? WHERE uid='id:1'", (now.isoformat(),))
+            self.record(repo(2, "Changed description"))
+            self.run_review()
+            net.return_value.get.side_effect = lambda url, **kw: readme_page(int(url[-1]))
+            self.assertIn("未完成 0 条", self.run_review(readme=True))
+            self.assertEqual(net.return_value.get.call_count, 12)
+
+    def test_missing_readme_priority_is_only_for_the_same_listing_and_never_for_a_host_refusal(self):
+        from my_ai_news.http import Restricted
+        self.initial(repo(1), repo(2))
+        with (patch("my_ai_news.http.Client") as net, patch.object(brief_clients, "codex", side_effect=answer)):
+            net.return_value.get.side_effect = [readme_page(1, "<img>"), Restricted("HTTP 403"), readme_page(1)]
+            self.run_review(readme=True, limit=1)
+            self.record(repo(1, "Changed description"))
+            self.run_review()
+            self.assertIn("停止访问 GitHub", self.run_review(readme=True, limit=1))
+            self.run_review(readme=True, limit=1)
+            self.assertEqual([call.args[0][-1] for call in net.return_value.get.call_args_list], ["1"] * 3)
+
     def test_missing_redirect_changed_id_non_public_fork_and_access_stop_preserve_initial(self):
         from my_ai_news.http import Redirect, Restricted
         self.initial(*(repo(n) for n in range(1, 8)))
@@ -514,6 +675,27 @@ class ReadmeTests(GitHubReviewCase):
             self.assertEqual(web.Library(self.root).feed(dict(level="全文"))["matched"], 4)
             self.record(repo(3, stars=9000))
             self.assertIn("未调用模型", self.run_review(readme=True))
+
+    def test_an_oversize_readme_does_not_block_neighbours_or_discard_its_first_pass(self):
+        self.record(repo(1), repo(2), repo(3))
+        with (patch("my_ai_news.http.Client") as net, patch.object(brief_clients, "codex", side_effect=answer) as ai):
+            self.run_review()
+            ai.reset_mock()
+            net.return_value.get.side_effect = [readme_page(1), readme_page(2, "大" * 40000), readme_page(3)]
+            with patch.object(github_review.agent_files, "MAX_BYTES", 25000), \
+                    self.assertRaisesRegex(brief_clients.InvalidItems, "README 超过单次任务上限"):
+                self.run_review(readme=True)
+            self.assertEqual(sum(len(call.args[0]["items"]) for call in ai.call_args_list), 2)
+            self.assertIn("已按 README 复核 2 条，未完成 1 条", self.run_review(readme=True, status=True))
+            self.record(repo(4))
+            self.run_review()
+            net.return_value.get.side_effect = [readme_page(4)]
+            with patch.object(github_review.agent_files, "MAX_BYTES", 25000), \
+                    self.assertRaisesRegex(brief_clients.InvalidItems, "README 超过单次任务上限"):
+                self.run_review(readme=True, limit=1)
+            self.assertIn("已按 README 复核 3 条，未完成 1 条", self.run_review(readme=True, status=True))
+            self.assertIn("已按 README 复核 4 条", self.run_review(readme=True))
+            self.assertEqual(net.return_value.get.call_count, 4)
 
     def test_opt_in_cli_and_private_reader_selection(self):
         self.record(repo(1))

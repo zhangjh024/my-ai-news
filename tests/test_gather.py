@@ -1,15 +1,18 @@
 from contextlib import redirect_stdout, redirect_stderr
+from dataclasses import replace
 from io import StringIO
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 from unittest import TestCase
 from unittest.mock import patch
 
 from my_ai_news.__main__ import main
 from my_ai_news import gather
 from my_ai_news.gather import Batch, Signal, _record
-from my_ai_news.http import CollectionError, Restricted
+from my_ai_news.http import Client, CollectionError, Restricted
 from my_ai_news.state import database, read_database
 from test_papers import DAY, page, paper
 from test_state import SOURCE, OTHER, feed
@@ -48,6 +51,54 @@ class GatherTest(TestCase):
             self.assertEqual(db.execute("SELECT feed FROM channel_entries").fetchone()[0], "papers")
             self.assertEqual(db.execute("SELECT count(*) FROM reports").fetchone()[0], 0)
         self.assertFalse((self.directory / "reports").exists())
+
+    def test_official_reads_independent_hosts_ahead_but_keeps_checkpoints_in_order(self):
+        other = replace(OTHER, url="https://other.example", feed="https://other.example/feed")
+        self.catalog.return_value = [SOURCE, other]
+        ready = Event()
+
+        def page_at(url):
+            if url == SOURCE.feed:
+                self.assertTrue(ready.wait(3))
+                return feed("old-a")
+            self.assertEqual(url, other.feed)
+            ready.set()
+            return feed("old-b")
+
+        with patch.dict(os.environ, MY_AI_NEWS_OFFICIAL_PARALLEL="1"):
+            self.client.get.side_effect = page_at
+            code, out, err = self.call("--channel", "official")
+            self.assertEqual((code, err), (0, ""))
+            self.assertLess(out.index("official/a"), out.index("official/b"))
+            self.client.get.side_effect = lambda url: (feed("fresh", "old-a") if url == SOURCE.feed
+                                                        else feed("fresh", "old-b"))
+            for _ in range(2):
+                self.assertEqual(self.call("--channel", "official")[0], 0)
+        with read_database(self.directory) as db:
+            self.assertEqual([r[0] for r in db.execute("SELECT source FROM runs ORDER BY id")], ["a", "b"] * 3)
+            self.assertEqual([r[0] for r in db.execute("SELECT source FROM changes ORDER BY run")], ["a", "b"])
+
+    def test_official_read_ahead_respects_prior_skips_and_current_stops(self):
+        other = replace(OTHER, id="c", url="https://other.example", feed="https://other.example/feed")
+        last = replace(OTHER, id="d", url="https://safe.example", feed="https://safe.example/feed")
+        self.catalog.return_value = [SOURCE, OTHER, other, last]
+
+        def fetch(url, host, follow):
+            if host == "example.org":
+                raise Restricted("HTTP 403")
+            return feed("ok")
+
+        with patch.dict(os.environ, MY_AI_NEWS_OFFICIAL_PARALLEL="1"), patch("my_ai_news.http.Client", Client), \
+                patch.object(Client, "_fetch", side_effect=fetch) as read:
+            code, out, err = self.call("--channel", "official", "--skip-host", "other.example")
+        self.assertCountEqual([c.args[0] for c in read.call_args_list], [SOURCE.feed, last.feed])
+        self.assertEqual(code, 1)
+        self.assertIn("同域名本轮已遇到访问限制", err)
+        self.assertIn("按指定跳过", err)
+        self.assertIn("official/d 首次建基线", out)
+        with read_database(self.directory) as db:
+            self.assertEqual([tuple(r) for r in db.execute("SELECT * FROM access_stops ORDER BY run")],
+                             [(1, "example.org"), (3, "other.example")])
 
     def test_invalid_source_never_falls_back_to_all(self):
         self.assertEqual(self.call("--channel", "papers", "--source", "a")[0], 1)

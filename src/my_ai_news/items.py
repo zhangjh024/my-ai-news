@@ -66,6 +66,8 @@ class Item:
     reference_hash: str = ""
     # The whole lead when the summary dropped part of it. Never compared for revisions.
     full_lead: str = ""
+    # Only for the local reader. Neither the lead nor a signal that an entry changed.
+    feed_blocks: tuple[tuple[str, str], ...] = ()
 
     @classmethod
     def from_record(cls, record: dict) -> "Item":

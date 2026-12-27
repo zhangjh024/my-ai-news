@@ -1,4 +1,4 @@
-"""The daily routine: collect what is due, and twice a day screen, review and merge what came in.
+"""Collect what is due, screen each arrival and periodically group related stories.
 
 Every call does what is due and ends. Nothing stays running, so launchd or cron can call it every
 half hour, and so can a person. Collectors and reviewers are started as the commands a person would
@@ -94,6 +94,18 @@ CREATE TABLE IF NOT EXISTS attempts (
     detail TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS attempts_by_task ON attempts(task, id);
+-- Coalesce work, never material. Bumping generation while a reader is busy makes it take
+-- another snapshot on completion. No article or model prompt is kept in this table.
+CREATE TABLE IF NOT EXISTS inbox (
+    key TEXT PRIMARY KEY,
+    generation INTEGER NOT NULL DEFAULT 1,
+    queued TEXT NOT NULL,
+    priority INTEGER NOT NULL DEFAULT 1,
+    due TEXT NOT NULL DEFAULT '',
+    started TEXT NOT NULL DEFAULT '',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    note TEXT NOT NULL DEFAULT ''
+);
 -- Where each task stands. slot is the stretch the last attempt was made for, outcome how it ended: a
 -- slot is done when the last attempt made for it read all it set out to read. tried is when that attempt
 -- ended, done when the last complete one began. unfinished is what the last one left unread, rested the
@@ -140,6 +152,7 @@ CREATE TABLE IF NOT EXISTS todos (
 """
 # Columns added since the first books were written.
 ADDED = {"tasks": {"rested": "TEXT NOT NULL DEFAULT '[]'", "resume": "TEXT NOT NULL DEFAULT ''"},
+         "inbox": {"priority": "INTEGER NOT NULL DEFAULT 1"},
          "todos": {"handed": "TEXT NOT NULL DEFAULT ''", "resumed": "TEXT NOT NULL DEFAULT ''"}}
 
 
@@ -181,6 +194,7 @@ class Config:
     agent: str
     agent_timeout: float
     browser_client: str = ""  # Who does browser work when the user installed no program of their own.
+    browser_tasks: tuple | None = None  # Optional allowlist. All other work remains on the to-do list.
 
 
 def span(value) -> timedelta:
@@ -247,7 +261,7 @@ def _config(data) -> Config:
     process = _table(data, "process", ("hours", "window_days", "retry_after", "translate", "timeout"))
     ai = dict(_table(data, "ai", (*STAGES, "limit")))
     limits = ai.pop("limit", {})
-    browser = _table(data, "browser", ("agent", "timeout", "client"))
+    browser = _table(data, "browser", ("agent", "timeout", "client", "tasks"))
     tasks = {}
     for row in data.get("task", ()):
         row = dict(row)
@@ -299,11 +313,18 @@ def _config(data) -> Config:
         raise ValueError("translate 写 true 或 false，agent 写程序路径")
     if browser.get("client", "") not in ("", "codex"):
         raise ValueError("[browser] 的 client 只能写 codex，或者留空表示只记待办")
+    allowed = browser.get("tasks")
+    if allowed is not None:
+        from .daily_collect import BROWSER
+        if not isinstance(allowed, list) or any(not isinstance(k, str) or k not in BROWSER for k in allowed):
+            raise ValueError("[browser] 的 tasks 要写浏览器任务编号列表，可用 " + "、".join(BROWSER))
+        allowed = tuple(dict.fromkeys(allowed))
     return Config(tasks, numbers["retries"], span(run.get("retry_after", "10m")), span(run.get("host_rest", "6h")),
                   numbers["quiet_days"], numbers["track_days"], tuple(sorted(hours)), numbers["window_days"],
                   span(process.get("retry_after", "1h")), process.get("translate", True),
                   span(process.get("timeout", "90m")).total_seconds(), ai, dict(limits),
-                  browser.get("agent", ""), span(browser.get("timeout", "45m")).total_seconds(), browser.get("client", ""))
+                  browser.get("agent", ""), span(browser.get("timeout", "45m")).total_seconds(),
+                  browser.get("client", ""), allowed)
 
 
 def check() -> str:
@@ -332,11 +353,13 @@ def check() -> str:
     active = [task for task in config.tasks.values() if task.enabled]
     unset = [STAGES[stage] for stage in STAGES if not config.ai[stage] and stage != "news"]
     text = (f"{len(active)} 个任务启用，{len(config.tasks) - len(active)} 个停用。"
-            f"每天 {'、'.join(f'{h:02d}:00' for h in config.hours)} 集中处理")
+            f"采完即筛，每 6 小时归并事件，每天 {'、'.join(f'{h:02d}:00' for h in config.hours)} 检查遗漏")
     if unset:
         text += "，没有指定客户端的步骤不会运行：" + "、".join(unset)
     text += "。浏览器任务" + ("交给 Codex 在本机 Chrome 里做" if helper == daily_collect.BUILT_IN
                          else "交给自己装的 agent 程序" if helper else "只记待办，等人或 agent 来做")
+    if helper and config.browser_tasks is not None:
+        text += "，只交接 " + "、".join(config.browser_tasks) + "，其余记待办"
     return text + ("。另有个人设置 " + str(PERSONAL).replace(str(Path.home()), "~") if PERSONAL.is_file() else "")
 
 
@@ -438,6 +461,12 @@ def process_slot(now: datetime, hours) -> datetime:
     return max(start for start in starts if start <= now).astimezone(timezone.utc)
 
 
+def outcome_name(status, detail):
+    if status == "empty" and detail.get("discovered"):
+        return "有首次发现的待核对条目"
+    return NAMES[status]
+
+
 @dataclass
 class Outcome:
     status: str
@@ -497,17 +526,21 @@ def _spawn(command, timeout, environment, echo, *, argv=(), given=None, cwd=None
                     except (OSError, ValueError):
                         pass  # Nobody is listening any more. The command is still read to its end.
 
-    readers = [Thread(target=follow, args=pair, daemon=True) for pair in zip((process.stdout, process.stderr), kept)]
-    for reader in readers:
-        reader.start()
+    def deliver():
+        # An unresponsive helper can fill the stdin pipe before the parent gets to wait(timeout).
+        try:
+            with process.stdin as stream:
+                stream.write(given)
+        except BrokenPipeError:
+            pass  # The helper closed its input or the timeout ended it.
+
+    pipes = [Thread(target=follow, args=pair, daemon=True) for pair in zip((process.stdout, process.stderr), kept)]
+    if given is not None:
+        pipes.append(Thread(target=deliver, daemon=True))
     timed_out = False
     try:
-        if given is not None:
-            try:
-                process.stdin.write(given)
-                process.stdin.close()
-            except BrokenPipeError:
-                pass
+        for thread in pipes:
+            thread.start()
         process.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
         timed_out = True
@@ -518,8 +551,8 @@ def _spawn(command, timeout, environment, echo, *, argv=(), given=None, cwd=None
     # What the command printed last may still be on its way. A pipe held open by something it left
     # running is not waited for beyond that.
     patience = time.monotonic() + LINGER
-    for reader in readers:
-        reader.join(timeout=max(0.0, patience - time.monotonic()))
+    for thread in pipes:
+        thread.join(timeout=max(0.0, patience - time.monotonic()))
     return Ran(process.returncode, "".join(kept[0]), "".join(kept[1]), time.monotonic() - began, timed_out, argv)
 
 
@@ -563,6 +596,7 @@ class Context:
     client: str = ""  # Given on the command line: every stage uses this one for this call.
     clock: object = None  # The time as it moves on while tasks run. now stays where the call began.
     lines: list = field(default_factory=list)
+    progress: object = None  # Only the scheduled owner watches committed account batches.
 
     def __post_init__(self):
         self.clock = self.clock or (lambda: datetime.now(timezone.utc) if self.run is launch else self.now)
@@ -586,12 +620,12 @@ def _state(db, name):
 
 
 def _settle(db, tick, name, began, seconds, outcome: Outcome, start: datetime, config: Config, ran=None, *,
-            pause=None):
+            pause=None, finished=None):
     """Write one attempt down, and move the task on or set when it may be tried again.
 
     pause is the wait before the first retry, when it is not the one collecting tasks share.
     """
-    end = began + timedelta(seconds=seconds)
+    end = finished or began + timedelta(seconds=seconds)
     state = _state(db, name)
     tries = state["tries"] if state["slot"] == stamp(start) else 0
     wait = resume = ""
@@ -621,6 +655,11 @@ def _settle(db, tick, name, began, seconds, outcome: Outcome, start: datetime, c
                    (name, stamp(end), done, stamp(start), tries, wait, outcome.status, outcome.note,
                     json.dumps(outcome.unfinished, ensure_ascii=False),
                     json.dumps(outcome.rested, ensure_ascii=False), resume))
+        fresh = outcome.new or outcome.extra.get("discovered")
+        if name in config.tasks and (fresh or outcome.extra.get("updated_material")
+                                     or outcome.status in (*COMPLETE, "partial")):
+            from . import daily_queue
+            daily_queue.enqueue(db, daily_queue.CHANNEL[name], stamp(end), priority=0 if fresh else 1)
 
 
 def settled(state, start: datetime) -> bool:
@@ -644,6 +683,16 @@ def standing(db, task: Task, now: datetime, config: Config):
         return "off", start, state
     if settled(state, start):
         return "done", start, state
+    if (task.id == "x-discover" and task.every == timedelta(days=1) and start.date() < now.date()
+            and state["slot"] != stamp(start)):
+        # This is a rolling 48-hour search, not a dated archive. Starting yesterday's missed search
+        # now would spend today's two quotas a second time at the configured hour. An existing job
+        # can still be verified and saved without paying for another search.
+        from .daily_collect import discover_root
+        if not (discover_root() / f"daily-{start:%Y%m%d}.job").exists():
+            state["wait_until"] = stamp(start + task.every)
+            state["note"] = "等今天的搜索时段，不额外发送昨天错过的滚动搜索"
+            return "waiting", start, state
     if state["slot"] == stamp(start):
         if state["tries"] > config.retries:
             # The tries may all have gone on other sources while a site that said no kept some back.
@@ -658,10 +707,10 @@ def standing(db, task: Task, now: datetime, config: Config):
 
 # ---------------------------------------------------------------- one call
 
-def run(directory: Path, *, only=None, tasks=(), force=False, within=None, client="", dry_run=False,
+def run(directory: Path, *, only=None, tasks=(), force=False, within=None, client="", dry_run=False, scheduled=False,
         quiet=False, now=None, runner=launch, config=None, clock=None) -> int:
     """Do what is due and end. Collecting and reviewing each step aside for a call that is already at it."""
-    from . import daily_collect, daily_process, daily_report
+    from . import daily_process, daily_queue, daily_report
 
     config = config or load()
     now = now or datetime.now(timezone.utc)
@@ -669,8 +718,11 @@ def run(directory: Path, *, only=None, tasks=(), force=False, within=None, clien
         raise ValueError("不认识的任务：" + "、".join(unknown) + "。可用的任务：" + "、".join(config.tasks))
     if client and client not in ("claude", "codex", "local"):
         raise ValueError("--client 只能写 claude、codex 或 local")
+    if scheduled and (only or tasks or force):
+        raise ValueError("--scheduled 用于整套日常运行，不能和 --only、--task 或 --force 同用")
     if dry_run:
-        print(daily_report.plan(directory, config, now, only=only, tasks=tasks, force=force, client=client))
+        print(daily_report.plan(directory, config, now, only=only, tasks=tasks, force=force, client=client,
+                                scheduled=scheduled))
         return 0
     # Whoever watches a log wants each line as it happens, not when the call ends.
     ctx = Context(directory, config, now, run=runner, echo=None if quiet else lambda text: print(text, flush=True),
@@ -685,13 +737,12 @@ def run(directory: Path, *, only=None, tasks=(), force=False, within=None, clien
             ctx.say("第一次运行日常流程。从现在起入库的内容会被追踪，之前已有的沿用原来的范围规则，不补跑历史。")
         note = ""
         try:
-            if only != "process":
-                with only_one(directory, "collect") as free:
-                    if free:
-                        results = daily_collect.collect(ctx, db, tick, chosen=tasks, force=force, within=within)
-                    else:
-                        ctx.say("另一轮采集还在进行，这次不重复采集。")
-            if only != "collect" and (not tasks or only == "process"):
+            if not only and not tasks:
+                results, staged = daily_queue.run(ctx, db, tick, force=force, within=within, scheduled=scheduled)
+            elif only != "process":
+                for browser in (False, True):
+                    results.extend(daily_queue.collect(ctx, tick, browser, force, within, chosen=tasks))
+            else:
                 with only_one(directory, "process") as free:
                     if free:
                         staged = daily_process.process(ctx, db, tick, force=force and only == "process")
@@ -737,14 +788,23 @@ def note_todo(directory: Path, key: str, *, block=False, page="", note="", now=N
             return f"{key} 现在没有在等人工验证。"
         if not row or row["state"] == "done":
             daily_collect.todo(db, key, daily_collect.BROWSER[key][0], dict(blocked=stuck), at)
+        post = key == "linuxdo" and row and row["page"].startswith("https://linux.do/t/")
         with db:
             # Checks met before this moment count as passed. The next call may hand the work out again,
             # as if this slot had not been tried.
             db.execute("UPDATE todos SET state='open', updated=?, note='', page='', handed='', resumed=? "
                        "WHERE key=?", (at, at, key))
-            db.execute("UPDATE tasks SET outcome='', tries=0, wait_until='' WHERE id=?", (key,))
-        if key in ("news-review", "community-bodies"):
-            return (f"已恢复 {key}。下一轮集中处理时接着做。想马上做，运行 ./news daily run --only process --force")
+            db.execute("UPDATE tasks SET outcome='', tries=0, wait_until='' WHERE id=? AND (? OR outcome='blocked')",
+                       (key, not post))
+            if key in ("news-review", "community-bodies") or post:
+                from . import daily_queue
+
+                target = "community-bodies" if post else key
+                if post:
+                    db.execute("UPDATE todos SET handed='' WHERE key=?", (target,))
+                    db.execute("UPDATE todos SET state='done', closed=? WHERE key=?", (at, key))
+                daily_queue.enqueue(db, target, at)
+                return f"已恢复 {key}。已将 {target} 放回处理队列。想马上做，运行 ./news daily run"
         return f"已恢复 {key}。下一次运行会从断点接着做。"
 
 
@@ -757,7 +817,7 @@ def main(args) -> int:
     if args.action == "run":
         return run(directory, only=args.only, tasks=args.task or (), force=args.force,
                    within=span(args.within).total_seconds() if args.within else None, client=args.client or "",
-                   dry_run=args.dry_run, quiet=args.quiet)
+                   dry_run=args.dry_run, quiet=args.quiet, scheduled=args.scheduled)
     if args.action == "status":
         print(daily_report.status(directory, load(), now, as_json=args.json))
     elif args.action == "report":

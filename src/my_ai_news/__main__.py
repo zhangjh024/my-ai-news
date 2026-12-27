@@ -82,11 +82,13 @@ def run_collection(entries, args, parser):
         return 0
     if args.command == "github-search":
         from .github_search import capture, render_search
-        if args.pages < 1:
+        # Python 3.11 argparse can miss a conflict when an explicit integer is the default object.
+        pages = 2 if args.pages is None else args.pages
+        if pages < 1:
             parser.error("--pages 至少为 1")
         connection = read_database if args.on else database
         with connection(directory) as db:
-            day = args.on or capture(db, Client(), args.pages)
+            day = args.on or capture(db, Client(), pages)
             body = render_search(db, day, everything=args.all)
         print(body, end="")
         return 0
@@ -284,7 +286,7 @@ def main() -> int:
     search = commands.add_parser("github-search", help="独立试查近期新建、超过 100 星的公开仓库")
     search.add_argument("--data-dir", type=Path, help="本地状态目录")
     search_mode = search.add_mutually_exclusive_group()
-    search_mode.add_argument("--pages", type=int, default=2,
+    search_mode.add_argument("--pages", type=int,
                              help="搜索接口用不了、改读网页时的页数上限，默认 2 页")
     search_mode.add_argument("--on", type=date.fromisoformat, metavar="YYYY-MM-DD",
                              help="只读查看指定 UTC 观察日的已有搜索快照")
@@ -309,6 +311,9 @@ def main() -> int:
     text_mode = news_text.add_mutually_exclusive_group()
     text_mode.add_argument("--review", action="store_true", help="采集后用 V2 筛选最近 7 个 UTC 日的待筛新闻")
     text_mode.add_argument("--replay", action="store_true", help="不联网，用存下的原始网页按现有规则重新提取")
+    text_mode.add_argument("--differences", action="store_true", help="列出需要 AI 离线核对的两份新闻正文，每行一个 JSON")
+    text_mode.add_argument("--confirm-extraction", nargs=2, metavar=("版本", "核对依据"),
+                           help="核对两份正文后确认保留站点提取结果，不改变新闻判断")
     text_mode.add_argument("--summary", action="store_true", help="不联网，按网站看已存文章的完整度")
     text_mode.add_argument("--export", action="store_true", help="不联网，每行输出一篇已存文章的 JSON")
     chrome = commands.add_parser("news-chrome", help="六家新闻媒体的 Chrome 补采、去重入库和正文复核")
@@ -404,7 +409,7 @@ def main() -> int:
     review.add_argument("--since", type=date.fromisoformat, metavar="YYYY-MM-DD",
                         help="依次处理这天起的每个 UTC 观察日，不和 --on 一起用")
     review.add_argument("--status", action="store_true", help="只看已有结果和待处理数量，不调用模型")
-    review.add_argument("--limit", type=int, help="限制本次交给模型的项目数，不限制规则预筛")
+    review.add_argument("--limit", type=int, help="每个 UTC 观察日交给模型的项目数上限，不限制规则预筛")
     review.add_argument("--recheck", metavar="OWNER/REPO", action="append", help="只复核指定仓库已有的模型判断，可重复")
     review.add_argument("--data-dir", type=Path, help="与 gather 使用同一目录")
     papers_ai = commands.add_parser("paper-review", help="用完整原始摘要初筛 HF 每日论文，只解读重点论文")
@@ -413,7 +418,7 @@ def main() -> int:
                            help="依次处理这天起上榜的每一期，不和 --on 一起用")
     papers_ai.add_argument("--stage", choices=("screen", "analysis", "both"), default="both", help="初筛、解读或依次处理")
     papers_ai.add_argument("--client", choices=("codex", "claude"), help="默认 Codex Astra medium")
-    papers_ai.add_argument("--limit", type=int, help="每阶段最多处理的论文数")
+    papers_ai.add_argument("--limit", type=int, help="每一期、每阶段最多处理的论文数")
     papers_ai.add_argument("--data-dir", type=Path, help="与 gather 使用同一目录")
     action = papers_ai.add_mutually_exclusive_group()
     action.add_argument("--status", action="store_true", help="只读进度，不调用模型")
@@ -427,6 +432,8 @@ def main() -> int:
     official_ai.add_argument("--client", choices=("codex", "claude"),
                              help="默认 Claude Sonnet 5.6 high，Codex 用 Astra medium")
     official_ai.add_argument("--limit", type=int, help="最多处理的文章数，先处理最新的")
+    official_ai.add_argument("--stage", choices=("both", "screen", "review"), default="both",
+                             help="只初筛、只补原文复核，或依次做完（默认）")
     official_ai.add_argument("--data-dir", type=Path, help="与 gather 使用同一目录")
     action = official_ai.add_mutually_exclusive_group()
     action.add_argument("--status", action="store_true", help="只看各档数量，不调用模型")
@@ -528,6 +535,9 @@ def main() -> int:
     ran.add_argument("--client", choices=news_clients,
                      help="默认 Claude Sonnet 5.6 high，Codex 新闻用 Luna high，其他用 Astra medium。local 仅用于新闻")
     ran.add_argument("--limit", type=int, metavar="N", help="本次最多判断 N 条，先处理最新的")
+    ran.add_argument("--news-limit", type=int, metavar="N", help="本次判断的条目中，新闻最多 N 条")
+    ran.add_argument("--include-listings", action="store_true",
+                     help="配合 --channel news，文章页排队时先筛已有标题和导语")
     ran.add_argument("--late-since", type=_instant, metavar="TIME", help=LATE)
     given = actions.add_parser("export", help="把还没有判断的条目连同素材写成文件，命中规则预筛的直接记进筛选库")
     given.add_argument("--output", type=Path, required=True, metavar="FILE",
@@ -562,6 +572,8 @@ def main() -> int:
     joined.add_argument("--limit", type=int, metavar="N", help="本次最多处理 N 条，先处理最早的")
     joined.add_argument("--late-since", type=_instant, metavar="TIME", help=LATE)
     counted = steps.add_parser("status", help="只读，看入选条目归成了多少事件、还有多少没处理")
+    counted.add_argument("--same-title", action="store_true",
+                         help="另查不同信源原题相同却分属不同事件的出处，按归入事件的 UTC 日筛选")
     told = steps.add_parser("show", help="只读，按重要性列出事件和每个事件的全部出处")
     told.add_argument("--several", action="store_true", help="只看有两个以上出处的事件")
     told.add_argument("--limit", type=int, help="只显示前若干个")
@@ -577,15 +589,16 @@ def main() -> int:
     parted.add_argument("item", help="条目编号，见 events show --json")
     for step in (joined, counted, told, united, parted):
         step.add_argument("--data-dir", type=Path, help="与 gather 使用同一目录")
-    routine = commands.add_parser("daily", help="日常运行：只做到期的采集，每天两次做初筛、复核和事件合并")
+    routine = commands.add_parser("daily", help="按期采集，采完即筛，每 6 小时合并新事件")
     parts = routine.add_subparsers(dest="action", required=True)
     going = parts.add_parser("run", help="做完到期的任务就退出。可以手动运行，也可以交给系统定时每 30 分钟调用一次")
     going.add_argument("--only", choices=("collect", "process"), help="只做采集，或只做集中处理")
+    going.add_argument("--scheduled", action="store_true", help="定时调用时使用，处理跨过下一轮时继续按时采集，空闲就退出")
     going.add_argument("--task", action="append", metavar="ID", help="只做指定的采集任务，可重复，编号见 config/daily.toml")
     going.add_argument("--force", action="store_true", help="不管到没到期都做。和 --only process 一起用时立刻做一轮集中处理")
     going.add_argument("--within", metavar="时长", help="这一轮采集最多用多久，如 25m。放不下的任务留到下一轮，定时调用时用")
     going.add_argument("--client", choices=("claude", "codex", "local"),
-                       help="这一次集中处理的每一步都用这个客户端，代替配置里写的。不支持它的步骤仍按配置")
+                       help="这一次处理的每一步都用这个客户端，代替配置里写的。不支持它的步骤仍按配置")
     going.add_argument("--dry-run", action="store_true", help="只看现在运行会做什么，不联网，不写任何文件")
     going.add_argument("--quiet", action="store_true", help="不显示各命令的输出，只在最后说一句")
     shown = parts.add_parser("status", help="只读，看每个任务上次尝试、上次读全、缺口和人工待办")
@@ -655,7 +668,7 @@ def main() -> int:
             if args.limit is not None and args.limit < 1:
                 raise ValueError("--limit 必须大于零")
             directory = args.data_dir or DEFAULT_DIR
-            library = Library(directory)
+            library = Library(directory, entries_only=True)
             if library.cache_error:
                 raise ValueError(library.cache_error)
             pending = reader_zh.pending(library.entries.values(), library.translations, retry=args.retry)
@@ -708,7 +721,8 @@ def main() -> int:
             from .official_review import execute
             from .state import DEFAULT_DIR
             print(execute(args.data_dir or DEFAULT_DIR, since=args.since, client=args.client, limit=args.limit,
-                          recheck=args.recheck, status=args.status, listing=args.listing, failures=args.failures))
+                          recheck=args.recheck, status=args.status, listing=args.listing, failures=args.failures,
+                          stage=args.stage))
             return 0
         if args.command == "wechat-review":
             from .state import DEFAULT_DIR
@@ -865,6 +879,9 @@ def main() -> int:
         print("缺少 lxml，请在虚拟环境中安装 requirements.txt", file=sys.stderr)
         return 1
     except (CollectionError, OSError, ValueError, sqlite3.Error) as exc:
+        if os.environ.get("MY_AI_NEWS_USAGE"):
+            from .brief_clients import log_failure
+            log_failure(exc)
         print(exc, file=sys.stderr)
         return 1
     return 0

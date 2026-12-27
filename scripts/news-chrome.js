@@ -6,7 +6,7 @@
     "www.reuters.com": ["reuters", /-20\d\d-\d\d-\d\d\/?$/],
     "www.wsj.com": ["wsj", /(?:-[a-z0-9]{8}|\/[0-9a-f-]{36})\/?$/i],
     "www.ft.com": ["ft", /^\/content\/[0-9a-f-]{25,}\/?$/i],
-    "www.nytimes.com": ["nyt", /^\/(?:(?:athletic\/\d+\/)?20\d\d\/\d\d\/\d\d\/.+|video\/.+\.html)$/],
+    "www.nytimes.com": ["nyt", /^\/(?:(?:athletic\/\d+\/)?20\d\d\/\d\d\/\d\d\/.+|video\/.+\.html|interactive\/20\d\d\/\d\d\/\d\d\/(?:[a-z0-9_-]+\/)+[a-z0-9_-]+\.html)$/],
     "www.washingtonpost.com": ["wapo", /\/20\d\d\/\d\d\/\d\d\/.+/]
   };
   const rule = sites[location.hostname];

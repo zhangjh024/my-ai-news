@@ -111,12 +111,30 @@ class JudgeTests(TestCase):
         self.assertNotIn("id:6", json.dumps(items))  # Only the short code is handed out.
         self.assertIn("已有判断 0 条，规则预筛 3 条，待判断 4 条，本次导出 4 条", text)
 
+    def test_scoped_reviews_read_only_the_requested_feeds_in_the_original_order(self):
+        with database(self.root) as db, db:
+            copy = dict(ROWS[5][1], uid="id:7", metrics=dict(ROWS[5][1]["metrics"], repo_id=7))
+            db.execute("INSERT INTO channel_entries VALUES ('trending','id:7',?,1,1)", (json.dumps(copy),))
+            db.execute("INSERT INTO channel_entries VALUES ('forum/test','bad','not JSON',1,1)")
+        with read_database(self.root) as raw:
+            scope = (raw, [], "2026-03-03", "2026-03-09")
+            repos = list(judge.materials(*scope, {"github"}))
+            self.assertEqual([(m.feed, m.uid) for m in repos],
+                             [("github-search", "id:5"), ("github-search", "id:6"), ("trending", "id:7")])
+            self.assertEqual([m.uid for m in judge.materials(*scope, {"wechat"})], ["w1"])
+            self.assertEqual(list(judge.materials(*scope, {"not-collected"})), [])
+            self.assertEqual([m.uid for m in judge.materials(*scope, skip={"github", "wechat", "v2ex", "forum"})],
+                             ["1", "2"])
+
     def test_obvious_promotions_and_farmed_repositories_are_recorded_without_a_reader(self):
         self.export()
         rules = {r["title"]: r for r in self.stored("source='rule'")}
         self.assertEqual({t: (r["label"], r["need_more"]) for t, r in rules.items()},
                          {"自建中转站限时优惠": ("M", 0), "Acme 招聘算法工程师": ("E", 0), "bot/farmed": ("?", 0)})
         self.assertIn("同批 7 个", rules["bot/farmed"]["reason"])
+        with read_database(self.root) as raw, judge.screened(self.root, create=False) as db:
+            self.assertIn("规则标记疑似刷量 1 条", judge.status(raw, db, [], now=NOW, channels=["github"]))
+            self.assertNotIn("规则标记疑似刷量", judge.status(raw, db, [], now=NOW, channels=["hn"]))
         self.assertIn("中转站", rules["自建中转站限时优惠"]["reason"])
 
     def test_long_bodies_are_cut_except_wechat_and_a_small_batch_is_a_stable_sample(self):
@@ -298,6 +316,7 @@ class JudgeTests(TestCase):
         self.assertTrue(refused)
         for reason in ("收下 2 条，拒收 2 条", "依据在素材里找不到", "title_zh 应为一行中文"):
             self.assertIn(reason, report)
+        self.assertIn("1 行、9 字、不含汉字", report)
         with read_database(self.root) as raw, judge.screened(self.root) as sdb:
             listed = json.loads(judge.show(raw, sdb, [], now=NOW, labels=["V"], as_json=True))["items"]
         self.assertEqual({r["title"]: r["title_zh"] for r in listed},
@@ -322,7 +341,7 @@ class JudgeTests(TestCase):
         with database(self.root) as db, db:
             db.execute("INSERT INTO runs (source, observed, status) VALUES ('acme-news', ?, 'baseline')", (SEEN,))
 
-        def refs(*_):
+        def refs(*_, **kwargs):
             for uid, published, seen in (("old", "", SEEN), ("dated", "2026-03-08", SEEN),
                                          ("later", "", "2026-03-09T07:30:00+00:00")):
                 yield Evidence("official/acme-news", "Acme · News",

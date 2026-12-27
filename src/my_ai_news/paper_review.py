@@ -239,9 +239,22 @@ def _run(directory, db, day, rows, stage, client, limit, recheck):
         raise ValueError("指定论文不可重跑，请核对上榜日、摘要、当前分档和人工修正")
     if not pending:
         return ""
-    # Stable permutation independent of rank, votes, partial retries and other papers.
+    # Keep the stable permutation independent of rank and votes. Only if some papers
+    # must wait, rotate past inputs that already failed both attempts in an earlier run.
     pending.sort(key=lambda item: _hash([day, item["id"]]))
-    pending = pending[:limit]
+    window = brief_clients.review_window() if not recheck else ""
+    if window or (limit and len(pending) > limit):
+        failed = [row for row in _failures(db, day, stage) if row["source"] == "model" and row["attempt"] == 2
+                  and row["prompt_version"] == prompts.VERSIONS[stage]]
+        if window:
+            recent = {row["input_hash"] for row in failed if row["created_at"] >= window}
+            pending = brief_clients.after_failures(pending, recent, _hash)
+            if not pending:
+                return ""
+        if failed and limit and len(pending) > limit:
+            misses = Counter(row["input_hash"] for row in failed)
+            pending.sort(key=lambda item: misses[_hash(item)])
+    pending = brief_clients.limited(pending, limit)
     size = BATCH if stage == "screen" else 1
     tasks = (dict(items=pending[i:i+size]) for i in range(0, len(pending), size))
 
@@ -335,12 +348,12 @@ def execute(directory, *, on=None, since=None, status=False, client=None, stage=
             problems = problems or invalid
         text = "\n\n".join(reports) or f"{since} 起没有已采集的论文期次，未调用模型。"
         if problems:
-            raise ValueError(text)
+            raise brief_clients.InvalidItems(text)
         return text
     report, invalid = _edition(directory, on=on, status=status, client=client, stage=stage, limit=limit,
                                recheck=recheck, show=show, correct=correct, failures=failures)
     if invalid:
-        raise ValueError(report)
+        raise brief_clients.InvalidItems(report)
     return report
 
 

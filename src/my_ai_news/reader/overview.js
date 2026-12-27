@@ -2,6 +2,7 @@ import {
   $,
   button,
   count,
+  dayAgo,
   displayTime,
   el,
   empty,
@@ -10,35 +11,98 @@ import {
   groupIcon,
   groupTitle,
   icon,
-  init,
   internal,
   logo,
   readerURL,
   request,
   seenTime,
+  setPref,
   showDialog,
   sourceName,
   svgElement,
   titleText,
   toast,
 } from "./common.js";
+import { papers, validDate } from "./query.js";
 
-init();
-if (location.hash === "#from-reader") {
-  let from = false;
-  try {
-    from = sessionStorage.getItem("my-ai-news:v2:from") === "reader";
-    sessionStorage.removeItem("my-ai-news:v2:from");
-  } catch {}
-  history.replaceState({ from }, "", "/overview");
+const picker = $("overviewDate");
+let chosen = ""; // An empty date follows the local calendar across midnight.
+export { chosen as overviewDay };
+let updateTree, current, lastToday, pending;
+
+export function showOverview(date, onSources) {
+  updateTree = onSources;
+  chooseDay(date, history.state?.top || 0);
 }
-if (history.state?.from && history.length > 1) {
-  $("backReading").onclick = ev => {
-    if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey || ev.button !== 0) return;
-    ev.preventDefault();
-    history.back();
-  };
+
+export function leaveOverview() {
+  pending?.abort();
+  current = null;
 }
+
+export function refreshOverview(marker, today) {
+  if (marker === undefined) return update(true);
+  if (!$("refresh").disabled && (current?.marker !== marker || lastToday !== today)) return update(false, true);
+}
+
+export function translateOverview() {
+  if (current?.has_db) selected(current);
+}
+
+export function overviewURL(day = chosen) {
+  return day && day !== dayAgo() ? "/overview?date=" + day : "/overview";
+}
+
+function chooseDay(value, top = 0) {
+  const today = dayAgo();
+  if (value && (!validDate(value) || value < picker.min || value > today)) {
+    toast("请选择今天或更早的有效日期");
+    value = chosen;
+  }
+  chosen = value && value !== today ? value : "";
+  // Keep the reader's original history entry one step back, even after many date changes.
+  $("overviewLink").href = overviewURL();
+  history.replaceState({ ...history.state, top }, "", $("overviewLink").href);
+  update(false, false, top);
+}
+picker.onchange = () => chooseDay(picker.value || chosen);
+picker.onkeydown = event => {
+  if (event.key === "Enter" && picker.showPicker) {
+    event.preventDefault();
+    picker.showPicker();
+  }
+};
+$("prevDay").onclick = () => {
+  picker.stepDown();
+  chooseDay(picker.value);
+};
+$("nextDay").onclick = () => {
+  picker.stepUp();
+  chooseDay(picker.value);
+};
+$("goToday").onclick = () => chooseDay("");
+
+function showDay(today) {
+  const day = chosen || today;
+  picker.max = today;
+  picker.value = day;
+  $("prevDay").disabled = day <= picker.min;
+  $("nextDay").disabled = day >= today;
+  $("goToday").hidden = !chosen;
+  const date = new Date(day + "T12:00:00");
+  $("dateline").textContent = date.toLocaleDateString("zh-CN", { dateStyle: "long" }) + " " +
+    date.toLocaleDateString("zh-CN", { weekday: "short" });
+  document.title = (chosen ? day + " 概览" : "每日概览") + " · My AI News";
+  $("metrics").setAttribute("aria-label", chosen ? day + " 数据" : "今日数据");
+  $("priorityLabel").textContent = chosen ? "当日入选" : "今日入选";
+}
+
+export function dayParams(params) {
+  if (!params.tab) params = { ...params, tab: current?.counts[params.source] ? "screened" : "raw" };
+  if (papers(params.source)) return { ...params, paper_collected: picker.value };
+  return { ...params, ...(chosen ? { date: chosen } : { days: "1" }) };
+}
+const dayLink = params => readerURL(dayParams(params));
 
 const percent = n => (n * 100).toFixed(1).replace(/\.0$/, "") + "%";
 function spark(data) {
@@ -111,7 +175,7 @@ function metric(name, symbol, value, caption, plot, params, hint) {
     el("div", "number", el("strong", "", count(value)), el("small", caption.includes("+") ? "gain" : "", caption))
   );
   const title = el("div", "metricTitle", el("div", "pict", icon(symbol)), text);
-  const card = internal([title, plot], readerURL({ days: "1", ...params }), "metric");
+  const card = internal([title, plot], dayLink(params), "metric");
   card.title = hint;
   plot.setAttribute("aria-hidden", "true");
   return card;
@@ -120,17 +184,19 @@ function metrics(history) {
   const t = history.at(-1),
     y = history.at(-2);
   const change = t.raw - y.raw;
+  const previous = chosen ? "前一天" : "昨日";
+  const range = history[0].day + " 至 " + t.day;
   const rate = t.judged ? t.selected / t.judged : 0;
   const progress = t.raw ? t.judged / t.raw : 0;
   $("metrics").replaceChildren(
     metric(
-      "今日新增",
+      chosen ? "当日新增" : "今日新增",
       "inbox",
       t.raw,
-      change ? "较昨日 " + (change > 0 ? "+" : "") + count(change) : "与昨日持平",
+      change ? "较" + previous + " " + (change > 0 ? "+" : "") + count(change) : "与" + previous + "持平",
       spark(history),
       { tab: "raw" },
-      "近 14 天首次入库的原始材料数，点击查看今天的原始数据"
+      range + " 的首次入库数，点击查看 " + t.day + " 的原始数据"
     ),
     metric(
       "入选消息",
@@ -139,7 +205,7 @@ function metrics(history) {
       t.judged ? "入选率 " + percent(rate) : "尚无判断",
       bars(history),
       { tab: "screened" },
-      "近 14 天入选数，入选率按有效判断计算"
+      range + " 的入选数，入选率按有效判断计算"
     ),
     metric(
       "有效判断",
@@ -148,7 +214,7 @@ function metrics(history) {
       t.raw ? "占新增 " + percent(progress) : "尚无新增",
       dots(progress),
       { tab: "screened", label: "all" },
-      "去重后仍然有效的判断，点击查看全部标签"
+      "按综合列表去重后统计，点击查看全部标签和重复出处"
     ),
     metric(
       "已整理事件",
@@ -157,10 +223,9 @@ function metrics(history) {
       t.pending ? count(t.pending) + " 条待合并" : count(t.multiple) + " 个多出处",
       bars(history, true),
       { tab: "events", event_kind: "ready", related: "flat" },
-      "近 14 天已整理事件（深色）和待合并消息（浅色），按最早入库日统计"
+      range + " 的已整理事件（深色）和待合并消息（浅色），按最早入库日统计"
     )
   );
-  $("metrics").setAttribute("aria-busy", "false");
 }
 function groupBy(values, key) {
   const groups = new Map();
@@ -175,11 +240,12 @@ function showIssues({ issues, warnings }) {
   const body = el(
     "div",
     "issueList",
-    el("p", "muted", "按本机时间列出今天仍未完成的采集。同一信源按查询日期分别核对，刷新只会重读本地记录。")
+    el("p", "muted", "按本机时间列出当天最后一次检查仍未完成的采集。同一信源按查询日期分别核对。"),
+    chosen && el("p", "muted", "媒体栏目补采只保留最新进度，已被覆盖的暂停记录无法回看。")
   );
   const statuses = { error: "采集失败", partial: "部分采集", paused: "补采暂停" };
   for (const warning of warnings) body.append(el("div", "issue", warning));
-  if (!issues.length) body.append(el("p", "", "未发现今天的未完成记录。未运行的信源没有采集状态。"));
+  if (!issues.length) body.append(el("p", "", "未发现当天的未完成记录。未运行的信源没有采集状态。"));
   for (const [paused, part] of groupBy(issues, r => r.status === "paused")) {
     body.append(el("h3", "", paused ? "媒体栏目补采" : "未完整采集的信源"));
     for (const [feed, records] of groupBy(part, r => r.feed)) {
@@ -211,10 +277,10 @@ function showIssues({ issues, warnings }) {
         el(
           "div",
           "issueFooter",
-          "最近记录 " + displayTime(row.observed, true),
+          "最后检查 " + displayTime(row.observed).slice(-5),
           internal(
             ["查看已入库", icon("arrow-right")],
-            readerURL({ source: feed, tab: "raw", days: "all" }),
+            dayLink({ source: feed, tab: "raw" }),
             "more"
           )
         )
@@ -222,7 +288,7 @@ function showIssues({ issues, warnings }) {
       body.append(section);
     }
   }
-  showDialog("今日采集记录", body);
+  showDialog(chosen ? chosen + " 采集记录" : "今日采集记录", body);
 }
 function alerts(data) {
   const { issues, warnings } = data;
@@ -251,32 +317,35 @@ function alerts(data) {
     );
 }
 function selected(data) {
-  const today = data.history.at(-1);
+  const day = data.history.at(-1);
   const language = getPref("language", "zh");
-  $("priorityCount").textContent = count(today.selected);
-  $("allSelected").hidden = !today.selected;
+  $("priorityCount").textContent = count(day.selected);
+  $("allSelected").hidden = !day.selected;
+  $("allSelected").href = dayLink({ tab: "screened" });
   $("priority").replaceChildren(
     ...data.items.map(item => {
       const title = titleText(item, language);
-      const row = el("span", "meta", logo(item), sourceName(item), seenTime(item));
+      const time = seenTime(item);
+      if (chosen) time.textContent = displayTime(item.seen).slice(-5);
+      const row = el("span", "meta", logo(item), sourceName(item), time);
       const a = internal(
         [row, el("span", "priorityTitle", title)],
-        readerURL({ tab: "screened", days: 1, id: item.id }),
+        dayLink({ tab: "screened", id: item.id }),
         "priorityLink"
       );
       a.title = title;
       return el("li", "", a);
     })
   );
-  if (!today.selected)
+  if (!day.selected)
     $("priority").append(
       el(
         "li",
         "",
         empty(
-          "今天尚无入选消息",
-          "有效判断完成后，入选内容会出现在这里。",
-          internal("浏览原始数据", readerURL({ tab: "raw", days: 1 }), "button")
+          day.raw ? (chosen ? "当日没有入选消息" : "今天尚无入选消息") : "当日暂无新增",
+          day.raw ? "可查看这一天首次入库的原始数据。" : "这一天没有首次入库的材料，可以换个日期查看。",
+          day.raw > 0 && internal("浏览原始数据", dayLink({ tab: "raw" }), "button")
         )
       )
     );
@@ -284,7 +353,7 @@ function selected(data) {
   const high = Math.max(1, ...sources.map(s => s.raw));
   const dist = $("distribution");
   dist.replaceChildren(
-    ...sources.map(({ key, name, count: n, raw }) => {
+    ...sources.map(({ key, name, count: n, raw, mixed_count }) => {
       const value = el("i"),
         track = el("span", "track", value);
       value.style.width = percent(raw ? n / raw : 0);
@@ -294,55 +363,77 @@ function selected(data) {
       const totals = el("span", "distCount", el("strong", "", count(n)), " / " + count(raw));
       const kids = [label, bar, totals, icon("chevron-right")];
       const row = raw
-        ? internal(kids, readerURL({ source: key, tab: n ? "screened" : "raw", days: 1 }), "distRow")
+        ? internal(kids, dayLink({ source: key, tab: n ? "screened" : "raw" }), "distRow")
         : el("div", "distRow quiet", kids);
       row.title = name + " · 入选 " + count(n) + " 条，新增 " + count(raw) + " 条";
+      if (mixed_count !== undefined)
+        row.title += "。此处按官网专项判断统计，综合列表中有 " + count(mixed_count) + " 条官网消息入选。";
       return row;
     })
   );
   const more = el("div", "eventLinks");
   for (const [kind, n, title] of [
-    ["pending", today.pending, "条待合并"],
-    ["multiple", today.multiple, "个多出处事件"],
+    ["pending", day.pending, "条待合并"],
+    ["multiple", day.multiple, "个多出处事件"],
   ]) {
     if (n)
       more.append(
         internal(
           [count(n) + " " + title, icon("arrow-right")],
-          readerURL({ days: 1, tab: "events", event_kind: kind, related: "flat" }),
+          dayLink({ tab: "events", event_kind: kind, related: "flat" }),
           "more"
         )
       );
   }
   if (more.childElementCount) dist.append(more);
 }
-async function update(refresh = false) {
+async function update(refresh = false, automatic = false, top = $("daily").scrollTop) {
+  pending?.abort();
+  pending = new AbortController();
+  const { signal } = pending;
+  const today = dayAgo();
   $("refresh").classList.add("busy");
   $("refresh").disabled = true;
   const state = $("dailyState"),
     details = document.querySelector(".overviewDetails");
+  if (!refresh && !automatic) {
+    state.hidden = false;
+    state.textContent = "正在读取本机数据…";
+    details.hidden = $("status").hidden = $("metrics").hidden = true;
+    $("metrics").setAttribute("aria-busy", "true");
+    $("warning").replaceChildren();
+    current = null;
+    $("latest").textContent = $("latest").title = "";
+    updateTree({ tree: [], counts: {} });
+    showDay(today);
+  }
   try {
-    const data = await request("/api/overview", refresh ? { refresh: 1 } : {});
-    const date = new Date(data.history.at(-1).day + "T12:00:00");
-    $("dateline").textContent = date.toLocaleDateString("zh-CN", {
-      month: "long",
-      day: "numeric",
-      weekday: "long",
-    });
-    $("lastSeen").textContent = data.latest ? "最新入库 " + displayTime(data.latest) : "";
+    const data = await request("/api/overview", { date: chosen, refresh: refresh ? 1 : "" }, signal);
+    if (signal.aborted) return;
+    if (chosen && data.history.at(-1).day !== chosen) throw new Error("请重启本地阅读服务后再查看历史概览。");
+    current = data;
+    lastToday = today;
+    if (!chosen) setPref("overviewDay", today);
+    showDay(today);
+    updateTree(data);
+    const label = chosen ? "当日最后入库 " : "最新入库 ";
+    $("latest").title = data.latest ? label + displayTime(data.latest) : "当日暂无新增";
+    $("latest").textContent = data.latest ? label + displayTime(data.latest).slice(5) : "当日暂无新增";
     state.hidden = data.has_db;
     details.hidden = $("metrics").hidden = !data.has_db;
     $("warning").replaceChildren();
     $("status").hidden = !data.has_db;
     if (!data.has_db) {
-      state.replaceChildren(empty("暂无采集记录", "本机数据入库后，刷新即可查看。"));
+      state.replaceChildren(empty("暂无采集记录", "本机数据入库后会自动显示。"));
       return;
     }
     metrics(data.history);
     selected(data);
     alerts(data);
+    $("daily").scrollTop = top;
     if (refresh) toast("已刷新本地数据");
   } catch (err) {
+    if (signal.aborted || (automatic && current)) return;
     state.hidden = false;
     state.replaceChildren(
       empty(
@@ -354,9 +445,10 @@ async function update(refresh = false) {
     details.hidden = $("status").hidden = $("metrics").hidden = true;
     $("warning").replaceChildren();
   } finally {
-    $("refresh").classList.remove("busy");
-    $("refresh").disabled = false;
+    if (!signal.aborted) {
+      $("metrics").setAttribute("aria-busy", "false");
+      $("refresh").classList.remove("busy");
+      $("refresh").disabled = false;
+    }
   }
 }
-$("refresh").onclick = () => update(true);
-update();

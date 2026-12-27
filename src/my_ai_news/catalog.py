@@ -81,6 +81,7 @@ class Source:
     include: tuple[str, ...] = ()
     include_words: tuple[str, ...] = ()  # Also keep entries without an included tag that mention these.
     selectors: Selectors | None = None
+    keep_feed_body: bool = False
 
     @property
     def label(self) -> str:
@@ -125,7 +126,7 @@ def load(path: Path = CONFIG) -> list[Source]:
             source = Source(**row)
         except TypeError as exc:
             raise ValueError(f"信源配置字段错误：{exc}") from exc
-        flags = {"require_tags", "review_only", "prefer_https", "track_details"}
+        flags = {"require_tags", "review_only", "prefer_https", "track_details", "keep_feed_body"}
         if not all(isinstance(v, str) and v.strip() for k, v in row.items()
                    if k not in flags | {"include", "exclude", "include_words", "selectors"}):
             raise ValueError(f"字段值无效：{source.id}")
@@ -137,6 +138,9 @@ def load(path: Path = CONFIG) -> list[Source]:
             raise ValueError(f"关键词只能补充指定分类：{source.id}")
         if source.track_details and source.rule != "feed":
             raise ValueError(f"正文比对需要订阅：{source.id}")
+        if source.keep_feed_body and (source.rule != "feed" or
+                                      urlsplit(source.feed).netloc != urlsplit(source.url).netloc):
+            raise ValueError(f"保留文章正文需要同站的订阅：{source.id}")
         if source.lead_feed and (source.rule != "html" or source.feed or
                                  urlsplit(source.lead_feed).netloc != urlsplit(source.url).netloc):
             raise ValueError(f"补导语的订阅必须与网页同站，不能用作采集入口：{source.id}")

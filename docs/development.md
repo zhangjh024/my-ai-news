@@ -5,12 +5,14 @@
 
 ## 环境和测试
 
-- Python 3.11 或更新，依赖只有 `requirements.txt` 里的 lxml。`./news` 会用项目里的 `.venv`。
+- Python 3.11 或更新，Python 依赖见 `requirements.txt`。`./news` 会用项目里的 `.venv`。新闻的第二份正文对照可选用 Node.js 20 或更新版本。在仓库根目录运行 `npm ci --prefix scripts/webxtract --ignore-scripts --no-audit --no-fund` 安装锁定版本。只装 Python 也能采集，实际调用 webxtract 的集成测试会跳过。
 - 整套测试：`PYTHONPATH=src .venv/bin/python -m unittest discover -s tests`。离线，不联网，不调用模型，约半分钟。
 - 只跑一个文件：在上面的命令后面加 `-p test_daily.py`。项目没装 pytest。
+- 阅读页的切换测试使用 Playwright 启动独立的无头 Chrome，只访问临时库的本地服务。缺少 Playwright 或 Chrome 时跳过这项，接口测试照常运行。
 - 测试里的网络用假客户端，数据库建在临时目录里。新功能照同一个文件里已有的写法补测试。
 - Reddit 周榜用独立的 HTTPS 连接。测试里同时替换 `redlisten.KEY_FILE` 和 `redlisten.HTTPSConnection`，只替换通用客户端挡不住它。测旧归档时明确指定 `--reddit-source arctic-shift` 或日期参数。
 - 测试要核对按本机时间显示的时刻时，先在测试里固定时区：`patch.dict(os.environ, TZ="America/New_York")` 加 `time.tzset()`，结束时再调一次 `time.tzset()` 恢复。不固定的话只在自己电脑的时区能通过，2026-12-23 日常运行的测试有 7 个漏了这一步。
+- 互斥参数要测显式传入默认值的情况。Python 3.11 的 argparse 可能把显式传入的小整数当成没有传，例子是 GitHub 搜索的页数。互斥组里可先用 `None`，解析完成后再补默认值。
 - 环境或某个渠道不对劲时运行 `./news doctor`，只读。
 
 整套测试还替你检查下面这些，改了相关内容不用另外核对：
@@ -52,12 +54,13 @@ grep -m1 '"""' src/my_ai_news/*.py
 | 官网采集和 Markdown 日报 | `catalog.py`（配置和清单）、`collect.py`、`readers.py`（各类页面的解析）、`items.py`、`state.py`（原始库和断点）、`http.py`（请求和访问限制）、`schedule.py`、`report.py`、`audit.py` |
 | 多渠道统一采集 | `gather.py` 是入口。各渠道：`wechat.py`、`trending.py`、`github_search.py`、`github_readme.py`、`papers.py`、`hf_blog.py`、`models.py`、`discussions.py`（Hacker News、V2EX 和讨论页）、`forum.py`、`reddit.py`（版块、主帖和日期归档）、`redlisten.py`（Reddit 周榜）、`jike.py`、`media.py`、`raw_files.py` |
 | 浏览器读好再入库 | `linuxdo.py`、`producthunt.py`，共用 `agent_files.py` 的校验 |
+| 两家榜单及 Linux.do 楼主帖的可选本机助手 | `chrome_boards.py`、`board_browser.py`、`chrome_posts.py`、`scripts/chrome-boards/`。只用已获授权的 Chrome，日常任务读回入库结果 |
 | X | 固定名单：`x_accounts.py`、`x_timeline.py`、`fxtwitter.py`。名单外发现和 Grok 退路：`x_discover.py`、`x_found.py`、`grok_build.py`、`x_posts.py` |
-| 新闻 | `news_text.py`（找文章、存正文）、`article.py`、`news_chrome.py`（六家媒体补采）、`news_review.py`（初筛） |
+| 新闻 | `news_text.py`（找文章、存正文）、`article.py`、`news_extract.py`（网页主标题与正文差异）、`news_chrome.py`（六家媒体补采）、`news_review.py`（初筛） |
 | 初筛和判断 | `judge.py`（筛选库、导出导入和校验）、`judge_run.py`（通用筛选）、`official_review.py`、`official_body.py`（待核对的官网文章读原文）、`github_review.py`、`paper_review.py`、`paper_prompts.py`、`paper_numbers.py`、`wechat_review.py`、`community_review.py`、`community_body.py`、`brief_clients.py`（调用 Claude Code、Codex 和本机程序）、`briefs.py` |
 | 合成事件 | `events.py`（按硬依据分组）、`priority.py`（规则分档，社区的促销招聘预筛也在这里）、`shortlist.py`、`event_merge.py`（模型合并） |
-| 日常运行 | `daily.py`、`daily_collect.py`、`daily_process.py`、`daily_report.py` |
-| 阅读页 | `web.py`（阅读服务和列表）、`web_overview.py`（今日概览）、`reader_zh.py`（本机翻译），页面文件在 `reader/` |
+| 日常运行 | `daily.py`、`daily_collect.py`、`daily_queue.py`、`daily_process.py`、`daily_report.py` |
+| 阅读页 | `web.py`（阅读服务和列表）、`web_overview.py`（每日概览）、`reader_zh.py`（本机翻译），页面文件在 `reader/` |
 | 环境检查 | `doctor.py` |
 
 - 给已有的一类信源加一个新成员时，它的名字会登记在采集、补正文、事件、阅读页、日常配置和文档里。先搜一个相邻成员的名字把这些地方找全，比如 `grep -rn "forum/grok" src tests config docs`。

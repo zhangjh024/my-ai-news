@@ -45,10 +45,10 @@ def _fetch(client, url, title, hosts):
             raise _Unsuitable("原文地址跳转到清单以外的网站") from exc
         url = exc.target
         data = client.get(url)
-    page = article.read_page(data, url, ("//article", "//main", "generic"))
+    page = article.read_page(data, url, ("//article", "//main", "generic"), listed_title=title, official_tables=True)
     if not _alike(title, page.title):
         raise _Unsuitable(f"页面标题是「{page.title[:60]}」，和列表里的对不上")
-    if page.paid or len(page.body) < LEAST:
+    if page.paid or len("\n\n".join(p for p in page.paragraphs if "\t" not in p)) < LEAST:
         raise _Unsuitable("页面上没有可读的正文")
     return page.body
 
@@ -99,9 +99,7 @@ def collect(directory, articles, hosts):
         outcome, reason, body = _read(client, one.url, one.input["title"], hosts)
         if outcome == BLOCKED:
             refused.add(host)
-        # The page is read already. Whoever is writing the library is let finish.
-        with state.database(directory, supplement=True, wait=600) as raw, raw:
-            raw.execute(SCHEMA)
+        with state.evidence(directory, SCHEMA) as raw:
             raw.execute("INSERT INTO official_bodies (link,material,url,at,outcome,reason,body) VALUES (?,?,?,?,?,?,?)",
                         (one.link, one.material, one.url, datetime.now(timezone.utc).isoformat(timespec="seconds"),
                          outcome, reason[:200], body))

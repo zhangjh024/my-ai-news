@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -93,6 +94,17 @@ class WebTests(TestCase):
         self.assertEqual(len(lib.entries), original["total"])
         self.assertEqual((self.root / "news.sqlite3").read_bytes(), before)
 
+    def test_recent_first_keeps_subsecond_order_across_sources(self):
+        self.seed()
+        with database(self.root) as db, db:
+            db.execute("UPDATE channel_runs SET observed='2026-03-09T12:00:00.069Z'")
+            db.execute("UPDATE news_articles SET first_seen='2026-03-09T20:00:00.226+08:00'")
+        lib = web.Library(self.root)
+        page = lib.feed({"tab": "raw", "order": "collected"})
+        self.assertEqual(page["items"][0]["feed"], "news/bbc")
+        self.assertEqual(page["latest"], "2026-03-09T12:00:00.226000+00:00")
+        self.assertLess(web._stamp(SEEN), web._stamp("2026-03-09T12:00:00.000001Z"))
+
     def test_first_collection_filters_raw_and_screened_across_local_midnight(self):
         self.seed()
         self.judge_post("2", "V")
@@ -148,6 +160,139 @@ class WebTests(TestCase):
         changed, = web.Library(self.root).feed({"q": "Changed"})["items"]
         self.assertNotIn("zh_title", changed)
         self.assertEqual(changed["zh_preview"], "文章开头")
+
+    def test_processing_skips_the_search_index_without_changing_materials(self):
+        self.seed()
+        self.judge_post(judge.standard(), "V")
+        full = web.Library(self.root)
+        with patch.object(web.Library, "_tell", side_effect=AssertionError):
+            items = web.Library(self.root, entries_only=True)
+        self.assertEqual(list(items.entries), list(full.entries))
+        self.assertFalse(any(e.text for e in items.entries.values()))
+        for key, entry in items.entries.items():
+            self.assertEqual(entry.info, full.entries[key].info)
+            self.assertEqual(reader_zh.brief_digest(entry.detail), reader_zh.brief_digest(full.entries[key].detail))
+        self.assertEqual(reader_zh.pending(items.entries.values(), {}), reader_zh.pending(full.entries.values(), {}))
+
+    def test_refresh_shares_unchanged_text_but_a_body_change_updates_only_the_new_index(self):
+        self.seed()
+        with web.Reader(self.root, 0) as reader:
+            first = reader.library()
+            key = first.feed({"q": "最后一行"})["items"][0]["id"]
+            same = reader.library(refresh=True)
+            self.assertIs(same.entries[key].detail["body"], first.entries[key].detail["body"])
+            self.assertIs(same.entries[key].text, first.entries[key].text)
+            self.assertIsNot(same.entries[key].detail, first.entries[key].detail)
+            self.assertEqual(same.revision, first.revision)
+            with database(self.root) as db, db:
+                db.execute("UPDATE channel_bodies SET body=?", (LONG.replace("最后一行", "变更末行"),))
+            fresh = reader.library(refresh=True)
+            self.assertNotEqual(fresh.revision, first.revision)
+            self.assertEqual(fresh.feed({"q": "最后一行"})["matched"], 0)
+            self.assertEqual(fresh.feed({"q": "变更末行"})["items"][0]["id"], key)
+            self.assertEqual(first.feed({"q": "最后一行"})["items"][0]["id"], key)
+
+    def test_same_page_reading_uses_the_external_body_in_this_event_only(self):
+        lib = web.Library(self.root)
+        source = dict(id="site", channel="official", url=URL, discussion="", event={"id": "event:1"})
+        post = dict(id="hn", channel="hn", origin="Hacker News", title="帖名", body="外链正文",
+                    body_kind="原文", body_source=URL, body_at=SEEN, url=URL + "/?utm_medium=forum")
+        start = dict(post, id="other", channel="reddit", body_kind="开头", body_at="2026-03-10")
+        for d in (source, post, start):
+            lib.entries[d["id"]] = web.Entry({}, d, [], "", "", "")
+        cards = [SimpleNamespace(id=k) for k in lib.entries]
+        lib.told["event:1"] = web.Told({}, SimpleNamespace(cards=cards), set(), "", "", "")
+        self.assertEqual(lib.item("site")["other_reading"], dict(id="hn", origin="Hacker News", kind="原文"))
+        self.assertNotIn("other_reading", source)
+        self.assertNotIn("_links", vars(lib))
+        source["official_body"] = "官网已另存原文"
+        self.assertIs(lib.item("site"), source)
+        del source["official_body"]
+        cards.pop(1)  # Same address, manually separated.
+        self.assertEqual(lib.item("site")["other_reading"]["kind"], "开头")
+        for change in (dict(url=URL + "#2"), dict(body_source=URL + "?day=2"), dict(body_kind="主帖"),
+                       dict(body=""), dict(body=start["title"]), dict(channel="producthunt")):
+            with self.subTest(change=change):
+                lib.entries["other"].detail = dict(start, **change)
+                self.assertIs(lib.item("site"), source)
+        self.assertIsNone(lib.item("missing"))
+
+    def test_saved_copies_point_to_the_latest_different_text_in_the_same_story(self):
+        lib = web.Library(self.root)
+        url = "https://github.com/team/project"
+        repo = dict(id="repo", channel="github", url=url, event={"id": "event:1"},
+                    title="仓库", readme_at=SEEN, body="早期 版本")
+        hn = dict(id="hn", channel="hn", url=url, event=repo["event"], title="介绍", body_kind="README",
+                  body_source=url, body_at="2026-03-10T11:00:00+08:00", body="后续版本")
+        newer = dict(hn, id="more", channel="reddit", body_at="2026-03-10T04:00:00Z", body="后续版本\n")
+        for d in (repo, hn, newer):
+            lib.entries[d["id"]] = web.Entry({}, d, [], "", "", "", identity=("1", ("repo", 42)))
+        cards = [SimpleNamespace(id=k) for k in lib.entries]
+        lib.told["event:1"] = web.Told({}, SimpleNamespace(cards=cards), set(), "", "", "")
+        self.assertEqual(lib.item("repo")["other_reading"], dict(id="more", at=newer["body_at"]))
+        self.assertEqual(lib.item("more")["other_reading"], dict(id="repo", at=SEEN))
+        self.assertNotIn("other_reading", repo)
+        cards.pop()  # The newer post was manually separated.
+        self.assertEqual(lib.item("repo")["other_reading"], dict(id="hn", at=hn["body_at"]))
+        for change in (dict(body="  早期\n版本 "), dict(body="介绍"), dict(body=""), dict(body_kind="开头"),
+                       dict(body_kind="主帖"), dict(body_kind="原文"), dict(body_source=url + "/issues"),
+                       dict(url=url + "#part", body_source=url + "#part"), dict(body_at="2026-03-10"),
+                       dict(body_at="2026-03-09T20:00:00+08:00")):
+            with self.subTest(change=change):
+                lib.entries["hn"].detail = dict(hn, **change)
+                self.assertIs(lib.item("repo"), repo)
+        lib.entries["hn"].detail = hn
+        lib.entries["hn"].identity = ("1", ("repo", 43))
+        self.assertIs(lib.item("repo"), repo)
+
+    def test_undecided_post_can_open_a_news_review_but_does_not_inherit_it(self):
+        lib = web.Library(self.root)
+        post = dict(id="hn", channel="hn", reading="待补正文", url=URL, discussion=URL + "/talk", label="?")
+        news = dict(id="n", channel="news", origin="新闻 · BBC", url=URL, news_review=dict(access="读到文末"))
+        for d in (post, news):
+            lib.entries[d["id"]] = web.Entry({}, d, [], "", "", "")
+        detail = lib.item("hn").copy()
+        self.assertEqual(detail.pop("other_reading"), dict(id="n", origin="新闻 · BBC", kind="新闻复核"))
+        self.assertEqual(detail, post)
+        for change in (dict(label="V"), dict(reading="已复核"), dict(discussion=URL)):
+            lib.entries["hn"].detail = dict(post, **change)
+            self.assertNotIn("other_reading", lib.item("hn"))
+        lib.entries["hn"].detail = post
+        news["news_review"]["access"] = "仅开头"
+        self.assertIs(lib.item("hn"), post)
+        news["news_review"]["access"] = "读到文末"
+        post["url"] = news["url"] = "https://example.org"
+        self.assertIs(lib.item("hn"), post)
+
+    def test_link_search_preserves_filters_anchors_and_path_case(self):
+        self.seed()
+        self.judge_post(judge.standard(), "V")
+        lib = web.Library(self.root)
+        self.assertEqual(lib.feed({"q": "example.org"})["matched"], 0)
+        self.assertNotIn("_links", vars(lib))
+        link = {"q": "  https://EXAMPLE.org/post/?utm_source=test  "}
+        self.assertEqual(lib.feed(link)["matched"], 4)
+        self.assertEqual(lib.feed(dict(link, tab="screened"))["matched"], 1)
+        self.assertEqual(lib.feed(dict(link, tab="events"))["matched"], 1)
+        self.assertEqual(lib.feed(dict(link, source="@news"))["matched"], 1)
+        self.assertEqual(lib.feed(dict(link, start="2026-03-10"))["matched"], 0)
+        for other in (URL + "#2026-03", URL + "?page=2", URL + " 测试", URL.upper(), "https://[bad"):
+            with self.subTest(q=other):
+                self.assertEqual(lib.feed({"q": other})["matched"], 0)
+
+    def test_thread_member_and_discussion_are_links_but_quotes_and_parents_are_not(self):
+        self.seed()
+        lib = web.Library(self.root)
+        entry = next(iter(lib.entries.values()))
+        entry.detail["discussion"] = "https://example.org/talk/99"
+        post = "https://x.com/example/status/"
+        entry.detail["post"] = {"posts": [{"url": post + "22", "quoted": [{"url": post + "21"}]}],
+                                "parent": {"url": post + "20"}}
+        for q in (post + "22", "https://twitter.com/old/status/22?s=3", "https://x.com/i/web/status/22",
+                  entry.detail["discussion"]):
+            self.assertEqual([i["id"] for i in lib.feed({"q": q})["items"]], [entry.info["id"]])
+        for q in (post + "2", post + "20", post + "21", "https://notx.com/example/status/22"):
+            self.assertEqual(lib.feed({"q": q})["matched"], 0)
 
     def test_corrupted_cache_still_allows_reading(self):
         self.seed()
@@ -317,6 +462,9 @@ class WebTests(TestCase):
             self.assertEqual((result["screened_count"], result["matched"]), (count, count))
             self.assertEqual(result["labels"], {"V": 1, "?": 1})
         self.assertEqual(lib.feed({"tab": "screened", "source": "@news"})["screened_count"], 0)
+        unresolved = lib.feed({"tab": "screened", "source": "@news", "label": "待核对"})
+        self.assertIn("待核对", unresolved["tiers"])
+        self.assertEqual((unresolved["label"], unresolved["matched"]), ("待核对", 1))
 
     def test_old_raw_links_ignore_result_filters_but_keep_the_requested_scope(self):
         self.seed()

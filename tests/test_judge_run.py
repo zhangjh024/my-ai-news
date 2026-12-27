@@ -5,13 +5,14 @@ from datetime import datetime, timedelta, timezone
 import fcntl
 from io import StringIO
 import json
+import os
 from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from my_ai_news import brief_clients, judge, judge_run, news_text, web
+from my_ai_news import brief_clients, judge, judge_run, news_chrome, news_text, web
 from my_ai_news.__main__ import main
 from my_ai_news.gather import _SCHEMA
 from my_ai_news.state import database
@@ -82,6 +83,20 @@ class JudgeRun(TestCase):
             return {r["title"]: dict(r) for r in db.execute(
                 "SELECT j.*, t.title_zh FROM judgments j LEFT JOIN judgment_titles t ON t.judgment_id=j.id ORDER BY j.id")}
 
+    def test_x_can_send_a_whole_batch_without_repeating_it_when_collection_finishes(self):
+        for n in range(23):
+            self.add("x/openai", f"Post {n}")
+        args = ("judge", "run", "--channel", "x", "--client", "codex")
+        usage = self.root / "early"
+        with patch.dict(os.environ, MY_AI_NEWS_FULL_BATCHES="1", MY_AI_NEWS_USAGE=str(usage)):
+            self.cli(*args)
+            self.assertEqual(list(map(len, self.sent)), [20])
+            self.assertIn("未调用模型", self.cli(*args))
+        self.assertEqual(sum(json.loads(s).get("streamed", 0) for s in usage.read_text().splitlines()), 20)
+        self.cli(*args)
+        self.assertEqual(list(map(len, self.sent)), [20, 3])
+        self.assertEqual(len(self.stored()), 23)
+
     def test_one_command_judges_and_titles_everything_without_its_own_first_pass(self):
         self.answers["Chip rules"] = lambda i: answer(i, "O")
         text = self.cli("judge", "run")
@@ -118,9 +133,33 @@ class JudgeRun(TestCase):
         self.assertEqual(self.sent[-1], ["Model X is out"])
         self.assertEqual(len(self.stored()), 3)
 
+    def test_a_malformed_id_label_or_null_title_only_retries_bad_rows(self):
+        for name in ("bad label", "bad title", "good one", "good two"):
+            self.add("hf-blog", name)
+        self.answers["Model X is out"] = lambda i: dict(answer(i), id=[])
+        self.answers["bad label"] = lambda i: dict(answer(i), label={})
+        self.answers["bad title"] = lambda i: dict(answer(i), title_zh=None)
+        self.arrange = lambda rows: rows[::-1]
+        self.cli("judge", "run", "--channel", "hf-blog", "--client", "codex", code=1)
+        self.assertEqual(set(self.stored()), {"good one", "good two"})
+        self.assertEqual(list(map(len, self.sent)), [5, 3])
+        self.assertCountEqual(self.sent[-1], self.answers)
+        self.answers.clear()
+        self.cli("judge", "run", "--channel", "hf-blog", "--client", "codex")
+        self.assertEqual(len(self.stored()), 5)
+        self.assertEqual(len(self.sent[-1]), 3)
+
     def test_a_news_report_that_keeps_failing_its_check_does_not_stop_the_other_channels(self):
         self.answers["Chip rules"] = lambda i: answer(i, quote="原文里没有的一句话")
-        text = self.cli("judge", "run", code=1)
+        path = self.root / "usage.jsonl"
+        with patch.dict(os.environ, MY_AI_NEWS_USAGE=str(path)):
+            text = self.cli("judge", "run", code=1)
+            rows = [json.loads(line) for line in path.read_text().splitlines()]
+            self.assertEqual(rows[-1]["review_failure"], "partial")
+            self.assertEqual(sum(row["calls"] for row in rows), 3)
+            self.codex.side_effect = ValueError("Codex 未完成")
+            self.cli("judge", "run", "--client", "codex", code=1)
+            self.assertEqual(json.loads(path.read_text().splitlines()[-1])["review_failure"], "error")
         # The report is asked about twice and set aside. The blog post behind it is read all the same.
         self.assertEqual(self.sent, [["Chip rules"], ["Chip rules"], ["Model X is out"]])
         self.assertIn("没通过校验：Chip rules", text)
@@ -146,6 +185,97 @@ class JudgeRun(TestCase):
             self.assertIn("已有通用筛选任务在运行", self.cli("judge", "run", code=1))
         self.assertEqual(len(self.sent), 1)
         self.assertIn("judge run 可以处理其中 1 条", self.cli("judge", "status"))
+
+    def test_status_distinguishes_unread_article_pages_from_what_run_can_judge(self):
+        with database(self.root) as db, db:
+            for key, tries in (("waiting", 0), ("done", news_text.TRIES)):
+                db.execute("INSERT INTO news_articles(key,site,url,first_seen,read_at,via,level,title,tries) "
+                           "VALUES (?,'fortune',?,?,?,?, '只有标题',?,?)",
+                           (key, "https://fortune.com/" + key, SEEN, SEEN, news_text.LISTED, key, tries))
+        status = self.cli("judge", "status", "--channel", "news")
+        self.assertIn("news | 3 | 0 | 0 | 3 |", status)
+        self.assertIn("judge run 可以处理其中 2 条", status)
+        self.assertIn("1 条新闻还在等文章页", status)
+        self.assertNotIn("还在等文章页", self.cli("judge", "status", "--channel", "hf-blog"))
+        self.cli("judge", "run", "--channel", "news", "--client", "codex")
+        self.assertCountEqual(self.sent[0], ["Chip rules", "done"])
+        self.assertIn("judge run 可以处理其中 0 条", self.cli("judge", "status", "--channel", "news"))
+
+    def test_a_listed_story_is_visible_before_and_during_enrichment_without_refetching_the_same_verdict(self):
+        with database(self.root) as db, db:
+            db.execute("""INSERT INTO news_articles(key,site,url,first_seen,read_at,via,level,title,tries)
+                          VALUES ('soon','fortune','https://fortune.com/soon',?,?,?,'只有标题','New AI tool',0)""",
+                       (SEEN, SEEN, news_text.LISTED))
+        args = ("judge", "run", "--channel", "news", "--include-listings", "--client", "codex")
+        self.cli(*args)
+        self.assertCountEqual(self.sent[0], ["New AI tool", "Chip rules"])
+        key = judge.item_id("news/fortune", "soon")
+
+        def seen():
+            lib = web.Library(self.root)
+            info = lib.entries[key].info
+            for source in ("@news", ""):
+                visible = lib.feed({"source": source, "tab": "screened"})["items"]
+                self.assertEqual(key in {i["id"] for i in visible}, info["label"] == "V")
+            return info
+
+        self.assertEqual(seen()["label"], "V")
+        self.cli(*args)
+        self.assertEqual(len(self.sent), 1)
+        with database(self.root) as db, db:
+            db.execute("UPDATE news_articles SET via='文章页', level='全文',body='More details' WHERE key='soon'")
+        waiting = seen()
+        self.assertEqual((waiting["label"], waiting["state"]), ("V", "待复核"))
+        self.assertEqual(waiting["brief"]["title_zh"], "中文标题 New AI tool")
+        # A final browser reading of the original selection outranks it during enrichment.
+        row = self.stored()["New AI tool"]
+        with database(self.root) as db, db:
+            db.executescript(news_chrome.SCHEMA)
+            db.execute("INSERT INTO news_chrome_reviews VALUES ('soon',?,'读到文末','','略过','已核实','',?)",
+                       (f"{row['id']}-{row['material']}", SEEN))
+        self.assertEqual(seen()["label"], "L")
+        with database(self.root) as db, db:
+            db.execute("UPDATE news_articles SET title='A different headline' WHERE key='soon'")
+        self.assertFalse(seen()["label"])
+        with database(self.root) as db, db:
+            db.execute("UPDATE news_articles SET title='New AI tool' WHERE key='soon'")
+        self.answers["New AI tool"] = lambda item: answer(item, label="O")
+        self.cli(*args)
+        self.assertEqual(self.sent[1:], [["New AI tool"]])
+        self.assertEqual(seen()["label"], "O")
+
+    def test_automatic_news_reads_a_fresh_listing_before_rechecking_a_changed_article(self):
+        self.assertIn("只用于", self.cli("judge", "run", "--channel", "hf-blog", "--include-listings", code=1))
+        args = ("judge", "run", "--channel", "news", "--include-listings", "--limit", "1")
+        self.cli(*args)
+        with database(self.root) as db, db:
+            db.execute("UPDATE news_articles SET body='Additional material' WHERE key='n'")
+            db.execute("""INSERT INTO news_articles(key,site,url,first_seen,read_at,via,level,title)
+                          VALUES ('later','fortune','https://fortune.com/new',?,?,?,'只有标题','Fresh story')""",
+                       (SEEN, SEEN, news_text.LISTED))
+        self.cli(*args)
+        self.cli(*args)
+        self.assertEqual(self.sent, [["Chip rules"], ["Fresh story"], ["Chip rules"]])
+
+    def test_a_news_limit_is_inside_the_total_and_does_not_crowd_out_older_other_channels(self):
+        with database(self.root) as db, db:
+            db.execute("INSERT INTO news_articles(key,site,url,first_seen,read_at,via,level,title,body) "
+                       "VALUES ('m','bbc','https://news.example/m',?,?,'feed','全文','More news','Full report')",
+                       (SEEN, SEEN))
+        self.add("hf-blog", "Older one", ago=2)
+        self.assertIn("正整数", self.cli("judge", "run", "--news-limit", "0", code=1))
+        usage = self.root / "usage.jsonl"
+        with patch.dict(os.environ, MY_AI_NEWS_USAGE=str(usage)):
+            text = self.cli("judge", "run", "--client", "codex", "--limit", "2", "--news-limit", "1")
+        rows = [json.loads(line) for line in usage.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(sum(r.get("held_by_limit", 0) for r in rows), 2)
+        self.assertEqual(sum(r.get("calls", 0) for r in rows), 2)
+        self.assertIn("还有 2 条没判断", text)
+        self.assertEqual([len(batch) for batch in self.sent], [1, 1])
+        self.assertEqual(self.sent[1], ["Model X is out"])
+        self.assertIn(self.sent[0][0], {"Chip rules", "More news"})
+        self.cli("judge", "run", "--client", "codex", "--news-limit", "1")
+        self.assertEqual(set(self.stored()), {"Chip rules", "More news", "Model X is out", "Older one"})
 
     def test_the_reader_shows_the_title_until_the_material_changes_and_briefs_skip_it(self):
         self.cli("briefs", "init")

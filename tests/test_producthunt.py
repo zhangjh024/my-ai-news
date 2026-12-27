@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from my_ai_news import producthunt
+from my_ai_news import judge, producthunt, web
 from my_ai_news.__main__ import main
 from my_ai_news.http import CollectionError
 from my_ai_news.shortlist import select
@@ -95,6 +95,45 @@ class GatherTests(TestCase):
                 redirect_stdout(out), redirect_stderr(err):
             return main(), out.getvalue(), err.getvalue()
 
+    def test_a_product_page_rename_keeps_one_launch_and_its_previous_judgment_key(self):
+        day = datetime.now(timezone.utc).date() - timedelta(days=2)
+        seen = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(timespec="seconds")
+
+        def read(date, *rows):
+            self.file.write_text(json.dumps(board(*rows, day=date, observed=seen)), encoding="utf-8")
+            code, out, err = self.call("--channel", "producthunt", "--producthunt-file", str(self.file))
+            self.assertEqual(code, 0, err)
+            return out
+
+        def material():
+            with read_database(self.data) as db:
+                item, = judge.materials(db, [], "2000-01-01", "2999-01-01", ["producthunt"])
+                return item
+
+        top = launch(1, 80)
+        moved = launch(1, 89, url=launch(8, 0)["url"])
+        read(day, top)
+        first = material()
+        self.assertIn("本入口首次入库 0", read(day, moved))
+        second = material()
+        self.assertEqual((first.id, first.digest), (second.id, second.digest))
+        self.assertEqual(second.heat["votes"], 89)
+        lib = web.Library(self.data)
+        for url in (top["url"], moved["url"]):
+            self.assertEqual(lib.feed({"q": url})["items"][0]["id"], first.id)
+        self.assertIn("本入口首次入库 1", read(day - timedelta(days=1), moved))
+        self.assertIn("本入口首次入库 1", read(day, dict(moved, tagline="A different launch")))
+        self.client.return_value.get.assert_not_called()
+
+    def test_a_tied_rank_or_an_existing_product_link_must_not_replace_a_second_product(self):
+        day = datetime.now(timezone.utc).date() - timedelta(days=2)
+        seen = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(timespec="seconds")
+        args = ("--channel", "producthunt", "--producthunt-file", str(self.file))
+        one, two, three = [launch(1, 80, url=launch(n, 0)["url"]) for n in (1, 2, 3)]
+        for rows, added in (((one,), 1), ((one, two), 1), ((three,), 1)):
+            self.file.write_text(json.dumps(board(*rows, day=day, observed=seen)), encoding="utf-8")
+            self.assertIn(f"本入口首次入库 {added}", self.call(*args)[1])
+
     def test_import_keep_ai_launches_and_refresh_the_same_day(self):
         day = datetime.now(timezone.utc).date() - timedelta(days=2)
         seen = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(timespec="seconds")
@@ -119,3 +158,9 @@ class GatherTests(TestCase):
         found = {i["title"]: i for i in result["items"]}
         self.assertEqual((found["Agent Tool 1"]["level"], found["Gym Log"]["level"]), ("keep", "skip"))
         self.assertEqual((found["Agent Tool 1"]["date_basis"], found["Agent Tool 1"]["day"]), ("上榜", day.isoformat()))
+        entries = {e.info["title"]: e for e in web.Library(self.data).entries.values()}
+        for title, rank in (("Agent Tool 1", 1), ("Gym Log", 2)):
+            entry = entries[title]
+            self.assertEqual(entry.detail["fields"]["leaderboard"], producthunt.source(day))
+            self.assertEqual(entry.detail["heat"]["rank"], rank)
+            self.assertNotIn("leaderboard", entry.info)

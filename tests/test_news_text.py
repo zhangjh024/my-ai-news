@@ -170,6 +170,16 @@ class TestListings(TestCase):
         self.assertEqual([(r.url, r.title) for r in rows],
                          [("https://www.site.example/2026/12/14/one", "A long enough headline for one")])
 
+    def test_a_link_to_an_image_cannot_outvote_a_shorter_headline_on_the_same_page(self):
+        key = "/2026/12/22/a-very-long-slug-for-a-story-about-a-model-release/"
+        picture = f'<a href="{key}" aria-label="Go to {key}"><img></a>'
+        title = f'<a href="{key}?ref=x" aria-label="Go to {key}">Lab releases a model</a>'
+        for body in (picture + title, title + picture, picture):
+            with self.subTest(body=body):
+                rows = article.read_listing(body.encode(), "https://site.example/ai", r"^/2026/", ("site.example",))
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0].title, "Go to " + key if body == picture else "Lab releases a model")
+
     def test_techmeme_cluster(self):
         data = b"""<html><body><div class="clus"><div class="itc1"><div class="ii">
             <cite>Jo Reporter / <a href="https://www.bloomberg.com">Bloomberg</a>:</cite>
@@ -377,6 +387,27 @@ class TestCollect(TestCase):
         self.assertIn("没有重合", self.listings()[1]["note"])
         self.assertEqual(json.loads(self.listings()[1]["keys"]), [])
         self.assertEqual(len(json.loads(self.listings()[2]["keys"])), 2)
+
+    def test_a_corrected_headline_repairs_only_waiting_navigation_labels_without_rereading_pages(self):
+        site = news_text.Site("open", "Open News", ("www.open.example",), "page",
+                              listing="https://www.open.example/section", listing_kind="page", links=r"^/2026/")
+        path = "/2026/12/14/a-very-long-permalink-about-an-ai-model/"
+        key = "https://www.open.example" + path.rstrip("/")
+        with database(self.root) as db, db:
+            news_text.prepare(db)
+            db.execute("INSERT INTO news_articles (key,site,url,first_seen,read_at,via,level,title,tries) "
+                       "VALUES (?,'open',?,?,?,'栏目页','只有标题',?,1)",
+                       (key, key, self.now.isoformat(), self.now.isoformat(), "Go to " + path))
+            db.execute("INSERT INTO news_listings (site,observed,status,listed,fresh,saved,fetched,waiting,keys,note) "
+                       "VALUES ('open',?,'pages-blocked',1,1,1,0,1,'[]','')", (self.now.isoformat(),))
+        for title in ("New AI model arrives", "New AI model arrives, updated"):
+            FakeClient.pages[site.listing] = f'<a href="{path}">{title}</a>'.encode()
+            self.collect([site])
+            saved = self.rows()[key]
+            self.assertEqual((saved["title"], saved["tries"], saved["read_at"], saved["via"]),
+                             ("New AI model arrives", 1, self.now.isoformat(), "栏目页"))
+            self.assertEqual(self.listings()[-1]["fresh"], 0)
+        self.assertEqual(FakeClient.calls, [site.listing] * 2)
 
     def test_a_page_that_keeps_failing_is_left_as_listed_after_three_tries(self):
         url = "https://www.open.example/2026/12/14/model"

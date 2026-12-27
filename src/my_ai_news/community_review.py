@@ -2,7 +2,6 @@
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
-import fcntl
 from hashlib import sha256
 import json
 import re
@@ -180,6 +179,35 @@ def _check(m, row):
     return checked.pop("title_zh"), checked
 
 
+def _codex_schema(answer):
+    """Enforce the existing per-label field requirements while decoding. Keep the evidence first."""
+    fields = answer["properties"]["items"]["items"]["properties"]
+    cases = []
+    for labels in (["V", "L"], [key for key in judge.LABELS if key not in ("V", "L")]):
+        props = dict(fields, label=dict(type="string", enum=labels))
+        # Do not cap a decoder mid-title. Enforce the 100-character limit on the final choice.
+        props["title_zh"] = dict(type="string", pattern="^[^\\r\\n]*[\u4e00-\u9fff][^\\r\\n]*$")
+        if "V" in labels:
+            props["role"] = dict(type="string", enum=list(judge.ROLES))
+            props["what"] = dict(type="string", minLength=1, maxLength=200)
+        cases.append(_object(**props))
+    return _object(items=_array({"anyOf": cases}))
+
+
+def _preferred_title(text):
+    """The title instructions rank five alternatives but require only the first in title_zh."""
+    parts = re.split(r"(?:[ \t]+/[ \t]+|\r?\n)(?=\d+[.、][ \t]+)", text.strip())
+    if len(parts) != 5:
+        return text
+    choices = []
+    for i, part in enumerate(parts, 1):
+        match = re.fullmatch(rf"{i}[.、][ \t]+(.+)", part)
+        if not match or not re.search(r"[\u4e00-\u9fff]", match[1]) or len(match[1]) > 100:
+            return text
+        choices.append(match[1].strip())
+    return choices[0]
+
+
 def _reader(client, kind):
     """What reads one batch, and how many batches may be out at once."""
     answer = schema() if kind == "review" else _object(items=_array(judge_run.ROW))
@@ -201,6 +229,8 @@ def _reader(client, kind):
 
         return read, 4
     model, effort = CLIENTS[client]
+    if client == "codex":
+        answer = _codex_schema(answer)
     call = brief_clients.claude if client == "claude" else brief_clients.codex
 
     def read(task):
@@ -209,11 +239,11 @@ def _reader(client, kind):
                           model, effort, output_schema=answer, timeout=600)
         except http.CollectionError as exc:
             raise InvalidOutput("result", str(exc)) from exc
-        # A changed order is harmless. A mixed-up id is caught because each row must quote its own item.
-        if isinstance(rows := result.get("items"), list) and all(isinstance(row, dict) for row in rows):
-            places = {item["id"]: n for n, item in enumerate(task["items"])}
-            rows.sort(key=lambda row: places.get(row.get("id"), len(places)))
-        return result, f"{model} {effort}", {}
+        if client == "codex" and isinstance(result, dict) and isinstance(result.get("items"), list):
+            for row in result["items"]:
+                if isinstance(row, dict) and isinstance(row.get("title_zh"), str):
+                    row["title_zh"] = _preferred_title(row["title_zh"])
+        return brief_clients.in_order(task, result), f"{model} {effort}", {}
 
     return read, WORKERS
 
@@ -298,9 +328,9 @@ def standing(known, m, version, tries=None, flagged=False, wanted=False):
     return Standing(UNREAD[problem not in ("", body.BROWSER, AGAIN)], first, first, problem, detail)
 
 
-def _snapshot(directory, window, channels, also=()):
+def _snapshot(directory, window, channels, also=(), body_since=None):
     with state.read_database(directory) as raw:
-        return list(judge.materials(raw, [], *window, channels, also=also))
+        return list(judge.materials(raw, [], *window, channels, also=also, body_since=body_since))
 
 
 def _tries(directory, at=None):
@@ -322,7 +352,7 @@ def sampled(directory):
 
 def _plan(db, rows, version, flagged, tries, audit=0, keep=False):
     """Every post with where it stands. audit asks for that many spot checks in all, and keep records new picks."""
-    known = judge._known(db)
+    known = judge._known(db, feeds=sorted({m.feed for m in rows}))
     chosen = {tuple(row) for row in _kept(db, "community_audit", "feed,uid")}
     posts = [(m, standing(known, m, version, tries, flagged, (m.feed, m.uid) in chosen)) for m in rows]
     posts = [(m, replace(s, sampled=True) if (m.feed, m.uid) in chosen else s) for m, s in posts]
@@ -381,14 +411,24 @@ def _prescreen(db, version, posts):
     return len(ruled)
 
 
+def _ready(db, pending, kind):
+    window = brief_clients.review_window()
+    if not window or not pending or not db.execute("PRAGMA table_info(community_failures)").fetchone():
+        return pending
+    failed = set(map(tuple, db.execute("SELECT feed,uid,material FROM community_failures WHERE at>=? AND kind=?",
+                                       (window, kind))))
+    return brief_clients.after_failures(pending, failed, lambda m: (m.feed, m.uid, m.digest))
+
+
 def _screen(db, version, posts, client, limit):
     pending, failed = [m.initial or m for m, s in posts if s.stage == WAITING[0]], _failed(db)
+    pending = _ready(db, pending, "初筛")
     # Newest first, so an interrupted run has covered the latest days. A post that failed its checks before
     # goes last, or a few of them would use up every limited run.
     pending.sort(key=lambda m: m.id)
     pending.sort(key=lambda m: m.day, reverse=True)
     pending.sort(key=lambda m: failed[m.feed, m.uid, m.digest])
-    total, pending = len(pending), pending[:limit]
+    total, pending = len(pending), brief_clients.limited(pending, limit)
     if not pending:
         return "初筛：没有待判断的帖子，未调用模型。"
     read, workers = _reader(client, "screen")
@@ -408,11 +448,16 @@ def _screen(db, version, posts, client, limit):
                              f"{model} · {SCREENED}", stamp, None, _first(record, row))
         return len(task["items"])
 
-    tasks = _batches(map(_seen, pending), prompt("screen"), BATCH, BATCH_BYTES)
+    rules = prompt("screen")
+
+    def batches(rows):
+        return _batches(rows, rules, BATCH, BATCH_BYTES)
+
+    tasks = batches(map(_seen, pending))
     later = f"，还有 {total - len(pending)} 条留到下次" if total > len(pending) else ""
     return (f"初筛：本次 {len(pending)} 条{later}。"
             + brief_clients.run_batches(tasks, read, workers, write, check, "社区初筛", defer_invalid=True,
-                                        on_invalid=_note(db, items, "初筛")))
+                                        on_invalid=_note(db, items, "初筛"), rebatch=batches))
 
 
 def _collect(directory, missing, limit, retry, at):
@@ -478,7 +523,7 @@ def _analyze(directory, snapshot, db, version, todo, client, flagged, whole=Fals
         with db:
             db.execute("BEGIN IMMEDIATE")
             db.execute(ANALYSIS)
-            known = judge._known(db)
+            known = judge._known(db, feeds=sorted({originals[item["id"]].feed for item in task["items"]}))
             for item, row in zip(task["items"], output["items"], strict=True):
                 m = fresh.get(row["id"])
                 if not m or not m.initial or m.digest != originals[row["id"]].digest:
@@ -497,10 +542,15 @@ def _analyze(directory, snapshot, db, version, todo, client, flagged, whole=Fals
         return applied
 
     name = "全文复读" if whole else "读正文"
-    tasks = _batches(_tasks(todo, whole), prompt("review"), REVIEW_BATCH, REVIEW_BYTES, alone=whole)
+    rules = prompt("review")
+
+    def batches(rows):
+        return _batches(rows, rules, REVIEW_BATCH, REVIEW_BYTES, alone=whole)
+
+    tasks = batches(_tasks(todo, whole))
     return (f"{name}：本次 {len(todo)} 条。"
             + brief_clients.run_batches(tasks, read, workers, save, validate, "社区" + name, defer_invalid=True,
-                                        on_invalid=_note(db, originals, name)))
+                                        on_invalid=_note(db, originals, name), rebatch=batches))
 
 
 def _report(posts, older=None, failed=None):
@@ -544,11 +594,14 @@ def _report(posts, older=None, failed=None):
     return "\n".join(lines)
 
 
-def _older(directory, db, start, channels, version):
+def _older(directory, db, start, channels, version, posts):
     """What a default run leaves alone. Nothing old is read again unless the user widens the range."""
     before = (date.fromisoformat(start) - timedelta(days=1)).isoformat()
-    known = judge._known(db)
-    stages = Counter(standing(known, m, version).stage for m in _snapshot(directory, ("0001-01-01", before), channels))
+    earlier = _snapshot(directory, ("0001-01-01", before), channels)
+    known = judge._known(db, feeds=sorted({m.feed for m in earlier}))
+    included = {m.id for m, _ in posts if m.day < start}
+    stages = Counter(standing(known, m, version).stage for m in earlier
+                     if not included or m.id not in included)
     found = {"没初筛": stages[WAITING[0]] + stages[WAITING[1]], "有正文没读": stages["待复核"]}
     return {name: n for name, n in found.items() if n}
 
@@ -576,23 +629,22 @@ def execute(directory, *, since=None, channels=None, status=False, offline=False
     also = ()
     if late_since:
         with state.read_database(directory) as raw:
-            also = judge.late(raw, late_since, window[0])
+            also = judge.late(raw, late_since, window[0], channels)
 
     def snapshot():
-        return _snapshot(directory, window, channels, also)
+        return _snapshot(directory, window, channels, also, late_since)
+
+    def report(db, posts):
+        return _report(posts, _older(directory, db, window[0], channels, version, posts), _failed(db))
 
     if status:
         with judge.screened(directory, create=False) as db:
             posts = _plan(db, snapshot(), version, include_flagged, _tries(directory), audit)
             return (f"标准版本 {version}，范围 {window[0]} 至 {window[1]} UTC。\n\n"
-                    + _report(posts, _older(directory, db, window[0], channels, version), _failed(db))
+                    + report(db, posts)
                     + "\n未联网或调用模型。\n"
                     + "提示词校验值（本机客户端用）：" + "，".join(f"{k} {v}" for k, v in digests().items()))
-    with (directory / ".community-review.lock").open("a") as lock, judge.screened(directory) as db:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise ValueError("社区复核正在运行") from exc
+    with judge.review_lock(directory, "community-review", channels, "社区复核正在运行"), judge.screened(directory) as db:
 
         def plan():
             return _plan(db, snapshot(), version, include_flagged, _tries(directory), audit, keep=True)
@@ -615,40 +667,53 @@ def execute(directory, *, since=None, channels=None, status=False, offline=False
                 unfinished.append(exc)
                 down.append(exc)
 
+        # Reuse the plan between read-only steps. Refresh after writes and client calls, even
+        # if an edit made a reply stale. _analyze also rechecks the material before every save.
+        posts = plan()
         if not collect_only:
-            if ruled := _prescreen(db, version, plan()):
+            if ruled := _prescreen(db, version, posts):
                 output.append(f"规则预筛 {ruled} 条。")
+                posts = plan()
             if stage != "review":
-                step(lambda: _screen(db, version, plan(), client, limit))
-        # A body may be brought in for any post whose first pass left something unread,
-        # whatever options this run or the one that exported the list was given.
-        known = judge._known(db)
-        # A post waiting for the page it links to takes it on top of its own words, any other on its first pass.
-        eligible = {m.id: m if s.stage in UNREAD else m.initial or m for m in snapshot()
-                    if (s := standing(known, m, version, None, True, True)).first is not None}
-        for path in bodies:
-            added, none = body.import_file(directory, path, eligible)
-            output.append(f"浏览器正文新增 {added} 条" + (f"，报告没有正文 {none} 条" if none else ""))
+                step(lambda: _screen(db, version, posts, client, limit))
+                if any(s.stage == WAITING[0] for _, s in posts):
+                    posts = plan()
+        if bodies:
+            # An import can answer any earlier request, including one made with different flags.
+            known = judge._known(db, feeds=sorted({m.feed for m, _ in posts}))
+            eligible = {m.id: m if s.stage in UNREAD else m.initial or m for m, _ in posts
+                        if (s := standing(known, m, version, None, True, True)).first is not None}
+            for path in bodies:
+                added, none = body.import_file(directory, path, eligible)
+                output.append(f"浏览器正文新增 {added} 条" + (f"，报告没有正文 {none} 条" if none else ""))
+            posts = plan()
         if stage != "screen" and not offline:
-            output.append(_collect(directory, [p for p in plan() if p[1].stage in UNREAD], limit, retry, at))
+            missing = [p for p in posts if p[1].stage in UNREAD]
+            output.append(_collect(directory, missing, limit, retry, at))
+            if missing:
+                posts = plan()
         if tasks:
             records = [dict(id=m.id, base_digest=m.digest, channel=m.channel, title=m.title, url=m.url,
                             discussion=m.discussion, reason=s.problem or "程序可读，尚未读取")
-                       for m, s in plan() if s.stage in UNREAD and s.problem not in (*body.FINAL, AGAIN)]
+                       for m, s in posts if s.stage in UNREAD and s.problem not in (*body.FINAL, AGAIN)]
             with tasks.open("x", encoding="utf-8") as file:
                 json.dump(records, file, ensure_ascii=False, indent=2)
             output.append(f"已导出 {len(records)} 条待补材料清单")
         if not collect_only and stage != "screen" and not down:
             failed = _failed(db)
-            todo = [m for m, s in plan() if (s.stage == "待复核" and not s.reread) or s.stage == WAITING[1]
+            todo = [m for m, s in posts if (s.stage == "待复核" and not s.reread) or s.stage == WAITING[1]
                     and not judge._rule(m.initial)]
             todo.sort(key=lambda m: failed[m.feed, m.uid, m.digest])
-            if todo := todo[:limit]:
+            if todo := brief_clients.limited(_ready(db, todo, "读正文"), limit):
                 step(lambda: _analyze(directory, snapshot, db, version, todo, client, include_flagged))
-            if again := [m for m, s in plan() if s.reread][:limit]:
+                posts = plan()
+            again = [m for m, s in posts if s.reread]
+            if not down and (again := brief_clients.limited(_ready(db, again, "全文复读"), limit)):
                 step(lambda: _analyze(directory, snapshot, db, version, again, client, include_flagged, whole=True))
-        text = "\n".join(output + ["", _report(plan(), _older(directory, db, window[0], channels, version),
-                                                _failed(db))])
-        if unfinished:
+                posts = plan()
+        text = "\n".join(output + ["", report(db, posts)])
+        if down:
             raise ValueError(text)
+        if unfinished:
+            raise brief_clients.InvalidItems(text)
         return text

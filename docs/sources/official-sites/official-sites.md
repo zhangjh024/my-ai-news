@@ -68,3 +68,15 @@
 | SpaceXSI News（主发布渠道） | https://spacexsi.com/news | 直接请求 | xAI 现在叫 SpaceX Super Intelligence，旧地址 x.ai/news 跳到这里。Grok 模型发布和公司新闻，分类：Product、Company、API |
 | Grok News（主发布渠道） | https://grok.com/news | 直接请求 | Grok 各产品的发布：Grok、Grok Bot、Grok Build、Voice、Image & Video、API，可按产品筛选。有一部分是公司内部用 Grok Bot 的案例 |
 | Cursor Blog | https://cursor.com/blog | 直接请求 | 价值主要在研究和工程文章。去掉 Customers 分类（客户案例）。Cursor 被 SpaceX 收购，11-30 改名 Grok Build，之后的发布多发在 Grok News |
+
+## vLLM
+
+| 名称 | 地址 | 获取方式 | 备注 |
+|---|---|---|---|
+| vLLM Blog | https://vllm.ai/blog | 直接请求；RSS：https://vllm.ai/blog/rss.xml | 推理框架的模型适配、部署和性能实测。收整个博客栏目 |
+
+## Pydantic
+
+| 名称 | 地址 | 获取方式 | 备注 |
+|---|---|---|---|
+| Pydantic Blog | https://pydantic.dev/articles | 直接请求；RSS：https://pydantic.dev/feed.xml | 智能体框架、模型网关、评测和 MCP。收带 Pydantic AI、Pydantic AI Gateway、Pydantic Evals、MCP 任一标签的文章 |

@@ -1,6 +1,6 @@
 # 社区帖的初筛、补正文和定案
 
-社区帖由 `./news community-review` 单独处理，从采集入库后的初筛一直到最终结果。通用的 `./news judge run` 不处理社区。支持 hn、reddit、v2ex、forum、linuxdo、producthunt、jike。不在日常采集时自动运行，需要时手动执行。
+社区帖由 `./news community-review` 处理，支持 hn、reddit、v2ex、forum、linuxdo、producthunt、jike。通用的 `./news judge run` 不处理社区。[日常运行](../../daily-run.md)会在每个已启用的渠道采集后分别安排初筛，入选就能看，补正文和复核在后台接着做。也可以手动运行。
 
 ```sh
 ./news community-review --status
@@ -16,7 +16,7 @@
 | `codex` | Codex CLI 订阅，Luna，推理强度 high |
 | `local` | 装在仓库外的本机程序，约定为 Luna high，见[本机程序](#本机程序) |
 
-默认处理含今天在内的最近七个 UTC 日。更早的帖子不指定就不处理，`--since YYYY-MM-DD` 改起始日。`--channel` 缩小渠道范围，可重复。`--limit` 限制每个阶段的条数。所有步骤沿用相同的 `--data-dir`。
+默认处理含今天在内的最近七个 UTC 日。`--since YYYY-MM-DD` 改起始日。日常流程加 `--late-since 时间`，另处理后来才收录或才补到有效正文的旧帖，不重复计算在范围外。`--channel` 缩小渠道范围，可重复。`--limit` 限制每个阶段的条数。所有步骤沿用相同的 `--data-dir`。
 
 ## 流程
 
@@ -170,4 +170,4 @@ work="$(mktemp -d)"
 ## 换别的 agent
 
 - 订阅方式依赖 Claude Code 或 Codex 的命令行程序和订阅登录。换别的 agent 时，写一个本机程序包住它的命令行，按上面的输入输出格式对接。
-- Linux.do、Product Hunt 和 Reddit 旧帖的正文要靠能操作本机 Chrome 的 agent 读取，交接只用上面的任务文件和结果文件。
+- Linux.do、Product Hunt 和 Reddit 旧帖的正文要用获准的本机 Chrome，按上面的任务文件和结果文件交接。Linux.do 楼主帖可用[只读脚本](../../../scripts/chrome-boards/linuxdo-post.js)提取，先核对帖子地址、标题和素材版本。无法确认的内容保留待核实。配置可选的本机助手前先看[连接授权](../../daily-run.md#到期时交给谁做)。

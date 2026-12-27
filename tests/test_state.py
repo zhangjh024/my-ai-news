@@ -1,14 +1,16 @@
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 import json
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
+from threading import Event
 from unittest import TestCase
 from unittest.mock import Mock
 
 from my_ai_news.catalog import Selectors, Source
 from my_ai_news.http import CollectionError, Restricted
-from my_ai_news.state import database, update
+from my_ai_news.state import database, evidence, update
 
 SOURCE = Source("a", "Lab", "News", "https://example.org", feed="https://example.org/feed", rule="feed")
 OTHER = Source("b", "Lab", "Blog", "https://example.org", feed="https://example.org/feed2", rule="feed")
@@ -428,3 +430,38 @@ class TestState(TestCase):
         with database(self.path):
             with self.assertRaises(OSError), database(self.path):
                 pass
+
+    def test_body_during_fetch_leaves_the_collector_and_checkpoint_alone(self):
+        with self.assertRaises(sqlite3.OperationalError), evidence(self.path):
+            pass
+        self.assertFalse((self.path / "news.sqlite3").exists())
+        with database(self.path) as db:
+            with db:
+                db.execute("INSERT INTO runs(source,observed,status) VALUES ('a',?,'running')", (NOW,))
+            with evidence(self.path, "CREATE TABLE proof (material TEXT)") as other:
+                self.assertTrue(other.in_transaction)
+                other.execute("INSERT INTO proof VALUES ('digest')")
+            self.assertEqual(db.execute("SELECT * FROM proof").fetchone()[0], "digest")
+            self.assertEqual(db.execute("SELECT status FROM runs").fetchone()[0], "running")
+            with self.assertRaises(OSError), database(self.path):
+                pass
+
+    def test_saving_evidence_waits_for_a_real_transaction_and_rolls_back_bad_foreign_keys(self):
+        started = Event()
+
+        def write():
+            started.set()
+            with evidence(self.path, "CREATE TABLE proof (run INTEGER REFERENCES runs(id))") as other:
+                other.execute("INSERT INTO proof VALUES (1)")
+
+        with ThreadPoolExecutor(1) as pool, database(self.path) as db:
+            with db:
+                db.execute("INSERT INTO runs(source,observed,status) VALUES ('a',?,'ok')", (NOW,))
+                job = pool.submit(write)
+                self.assertTrue(started.wait(2))
+                self.assertFalse(job.done())
+            job.result(timeout=3)
+            with self.assertRaises(sqlite3.IntegrityError), evidence(self.path) as other:
+                other.executemany("INSERT INTO proof VALUES (?)", [(1,), (2,)])
+            self.assertEqual(db.execute("SELECT count(*) FROM proof").fetchone()[0], 1)
+            self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())

@@ -1,5 +1,7 @@
 """Durable per-source checkpoints and a change log independent of report delivery."""
 
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
@@ -11,6 +13,7 @@ import re
 import sqlite3
 import sys
 import time
+from urllib.parse import urlsplit
 
 from lxml import etree
 
@@ -196,6 +199,24 @@ def read_database(directory: Path):
 
 
 @contextmanager
+def evidence(directory: Path, schema=""):
+    """Write only previously fetched, material-keyed evidence in one short SQLite transaction.
+
+    Collectors keep their process lock over network I/O. Adding a body needs no checkpoint,
+    migration or report changes. Open an existing archive only and wait for the actual writer.
+    Never fetch a page or call a model while inside this block.
+    """
+    path = (directory / "news.sqlite3").absolute().as_uri()
+    with closing(sqlite3.connect(path + "?mode=rw", uri=True, timeout=600)) as db:
+        _configure(db)
+        db.execute("PRAGMA foreign_keys=ON")
+        with db:
+            # executescript commits prior work, so the transaction must begin inside the script.
+            db.executescript("BEGIN IMMEDIATE;\n" + schema)
+            yield db
+
+
+@contextmanager
 def database(directory: Path, *, supplement=False, wait=0):
     """Hold a process lock across fetching, checkpointing and report creation.
 
@@ -368,7 +389,10 @@ def _save(db: sqlite3.Connection, run: int, config: Source, now: str,
             tags = tuple(json.loads(old["item"])["tags"])
             if {t.casefold() for t in item.tags} <= {t.casefold() for t in tags}:
                 item = replace(item, tags=tags)
-        payload = json.dumps(asdict(item), ensure_ascii=False)
+        record = asdict(item)
+        if not item.feed_blocks:
+            del record["feed_blocks"]
+        payload = json.dumps(record, ensure_ascii=False)
         seen = now
         if (started and not old and item.key in relaxed and re.match(r"\d{4}-\d{2}-\d{2}", item.published)
                 and item.published[:10] < started[:10]):
@@ -512,16 +536,19 @@ def _spacexsi_pairs(posts, news):
             yield post, article
 
 
+def _partners(source):
+    if source.id in ("deepmind-news", "google-innovation", "google-ai"):
+        return "deepmind-news", ("google-innovation", "google-ai"), "DeepMind 与 Google 博客", google_article_matches
+    if source.id in ("cursor-blog", "spacexsi-news"):
+        return "cursor-blog", ("spacexsi-news",), "Cursor 博客与 SpaceXSI 新闻", spacexsi_article_matches
+    return None
+
+
 def _article_checks(db, source, client, snapshot):
     """Only compare the original URLs already selected by both collectors."""
-    if source.id in ("deepmind-news", "google-innovation", "google-ai"):
-        origin, targets = "deepmind-news", ("google-innovation", "google-ai")
-        label, matches = "DeepMind 与 Google 博客", google_article_matches
-    elif source.id in ("cursor-blog", "spacexsi-news"):
-        origin, targets = "cursor-blog", ("spacexsi-news",)
-        label, matches = "Cursor 博客与 SpaceXSI 新闻", spacexsi_article_matches
-    else:
+    if not (pair := _partners(source)):
         return snapshot, "", {}
+    origin, targets, label, matches = pair
 
     def existing(ids):
         return [Item.from_record(json.loads(row[0])) for sid in ids for row in db.execute(
@@ -575,7 +602,7 @@ def _article_checks(db, source, client, snapshot):
     return snapshot, stopped.host if stopped is not None else "", checks
 
 
-def update(db: sqlite3.Connection, source: Source, client: Client, now: str) -> Result:
+def _start(db, source, now):
     last = db.execute("""
         SELECT id, observed, anchors, filtered, filters FROM runs
         WHERE source=? AND status IN ('baseline', 'ok', 'partial') ORDER BY id DESC LIMIT 1
@@ -584,8 +611,46 @@ def update(db: sqlite3.Connection, source: Source, client: Client, now: str) -> 
     with db:
         run = db.execute("INSERT INTO runs(source, observed, status) VALUES (?, ?, 'running')",
                          (source.id, now)).lastrowid
+    return run, last, previous
+
+
+def update(db: sqlite3.Connection, source: Source, client: Client, now: str) -> Result:
+    run, last, previous = _start(db, source, now)
+    return _finish(db, source, client, now, run, last, lambda: collect(source, client, previous))
+
+
+def read_ahead(db, sources, client, clock):
+    """Fetch listings from independent hosts. Only the owner uses SQLite, in catalogue order."""
+    pending = deque()
+
+    def finish():
+        _, source, now, run, last, future = pending.popleft()
+        return source, _finish(db, source, client, now, run, last, future.result)
+
+    workers = 3
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for source in sources:
+            # Cross-site verification can visit a second host depending on what has just been
+            # saved. Finish it before requesting anything else, as in the single-site command.
+            if _partners(source):
+                while pending:
+                    yield finish()
+                yield source, update(db, source, client, clock())
+                continue
+            hosts = {urlsplit(u).hostname for u in (source.url, source.feed, source.listing_url, source.lead_feed) if u}
+            while len(pending) >= workers or any(hosts & row[0] for row in pending):
+                yield finish()
+            now = clock()
+            run, last, previous = _start(db, source, now)
+            future = pool.submit(collect, source, client, previous)
+            pending.append((hosts, source, now, run, last, future))
+        while pending:
+            yield finish()
+
+
+def _finish(db, source, client, now, run, last, read):
     try:
-        snapshot = collect(source, client, previous)
+        snapshot = read()
         relaxed = frozenset()
         if last and last["filtered"] and last["filters"] != source.filters:
             # The former rules dropped these from a list we already read. They are not news now.

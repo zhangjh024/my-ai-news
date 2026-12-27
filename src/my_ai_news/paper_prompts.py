@@ -138,7 +138,7 @@ def validate_analysis(item, row):
         field = f"findings[{i}]"
         _length(fact["finding"], field + ".finding", 80)
         quote = _original_quote(item["abstract"], fact["quote"], field + ".quote")
-        check_numbers(fact["finding"], quote, field + ".finding")
+        check_numbers(fact["finding"], quote, field + ".finding", abstract=item["abstract"])
         findings.append(dict(fact, quote=quote))
     for i, app in enumerate(row["applications"], 1):
         _length(app["insight"], f"applications[{i}].insight", 80)

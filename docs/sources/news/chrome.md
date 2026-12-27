@@ -14,7 +14,7 @@
 ```
 
 - 按 [各站收录范围和翻页规则](how-to-collect-news.md#用用户自己的-chrome) 执行。媒体编号是 `bloomberg reuters wsj ft nyt wapo`。单站或补指定日期可用 `./news news-chrome plan --site wsj --since 2026-12-20 --until 2026-12-23`。日期含首尾，路透用 UTC，FT 用伦敦时间，其他四家用纽约时间。首次默认昨天到今天，之后重查最后完成的那天，防止漏掉晚发稿。
-- [配置](../../../config/news-chrome.toml)给出栏目与逐日档案。`search` 是 Google News 查漏起点，按各站规则追加主题和相关机构。回媒体原站确认原址和日期，搜索摘要、索引时间和网址日期只能作线索。
+- [配置](../../../config/news-chrome.toml)给出栏目与逐日档案。`search` 是 Google News 查漏起点，按各站规则追加主题和相关机构。[彭博新闻地图](how-to-collect-news.md#bloomberg-采集流程)用于列表后的补漏，不单列断点。回媒体原站确认原址和日期，搜索摘要、索引时间和网址日期只能作线索。
 - 需要一起更新常规订阅时，可先运行 `./news news-text --site bloomberg --site reuters --site wsj --site ft --site nyt --site wapo --site techmeme`。Techmeme 按原有规则覆盖整个新闻清单。只做六家补采可跳过这条命令。`gather --channel news` 不执行浏览器补采。
 
 ## 2. 在本机浏览器读取列表

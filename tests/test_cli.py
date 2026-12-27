@@ -512,6 +512,9 @@ class TestCLI(TestCase):
         self.assertIn("第一份快照", first)
         self.assertIn("| 501 |  |", first)
         self.assertEqual(self.call("github-search")[1], first)
+        for flags in (("--pages", "2", "--on", str(DAY)), ("--on", str(DAY), "--pages", "2")):
+            with self.subTest(flags=flags):
+                self.assertEqual(self.call("github-search", *flags)[:2], (2, ""))
         clock.now.return_value += timedelta(days=1)
         code, second, _ = self.call("github-search")
         self.assertEqual(code, 0)

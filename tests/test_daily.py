@@ -1,6 +1,6 @@
 """The daily routine with every command replaced by a stand-in that writes what the real one would."""
 
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import closing, redirect_stderr, redirect_stdout
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from io import StringIO
@@ -9,13 +9,15 @@ import os
 from pathlib import Path
 import plistlib
 import signal
+import sqlite3
 import sys
 from tempfile import TemporaryDirectory
+from threading import Event
 import time
 from unittest import TestCase
 from unittest.mock import patch
 
-from my_ai_news import daily, daily_collect, daily_process, daily_report, gather, judge, news_text
+from my_ai_news import brief_clients, daily, daily_collect, daily_process, daily_queue, daily_report, gather, judge, news_text
 from my_ai_news.__main__ import main
 from my_ai_news.daily import Ran
 from my_ai_news.gather import Batch, Signal, _record
@@ -712,6 +714,43 @@ class Collecting(RoutineCase):
 
 
 class Readback(RoutineCase):
+    def test_reading_the_news_listings_leaves_a_separate_live_page_queue(self):
+        setup = only("news")
+
+        def news(argv, env):
+            with database(self.directory) as db, db:
+                news_text.prepare(db)
+                for site in LISTS["news"][:-1]:
+                    db.execute("INSERT INTO news_listings (site, observed, status, listed, fresh, saved, fetched, "
+                               "waiting, overlap, keys, note) VALUES (?,?,'ok',3,3,3,1,?,1,'[]','')",
+                               (site, daily.stamp(NOW), 2 if site == "cnbc" else 0))
+                for key, ago, tries, note in (("old", 8, 0, ""), ("soon", 7, 0, ""), ("retry", 1, 1, ""),
+                                               ("done", 1, 0, "已记录"), ("failed", 1, news_text.TRIES, "")):
+                    seen = daily.stamp(NOW - timedelta(days=ago))
+                    db.execute("INSERT INTO news_articles(key,site,url,first_seen,read_at,via,level,title,tries,note) "
+                               "VALUES (?,'cnbc','https://example.org',?,?,?,'标题','不应显示标题',?,?)",
+                               (key, seen, seen, news_text.LISTED, tries, note))
+
+        self.commands.on("news-text")(news)
+        code, out = self.run_once(setup)
+        self.assertEqual(code, 0)
+        self.assertIn("读全 3/3 家", out)
+        self.assertIn("还有 2 篇等文章页", out)
+        self.assertEqual(self.state("news")["outcome"], "ok")
+        before = {p: p.read_bytes() for p in self.directory.glob("*.sqlite3")}
+        data = json.loads(daily_report.status(self.directory, setup, NOW, as_json=True))
+        self.assertEqual(data["news_page_queue"], dict(waiting=2, untried=1, by_site={"cnbc": 2},
+                                                       first_deadline=daily.stamp(NOW), first_count=1))
+        for text in (daily_report.status(self.directory, setup, NOW), daily_report.report(self.directory, setup, NOW)):
+            self.assertIn("2 篇等文章页，其中 1 篇尚未尝试", text)
+            self.assertIn("最早 1 篇等到 12-23 07:05", text)
+            self.assertNotIn("不应显示标题", text)
+        later = NOW + timedelta(seconds=1)
+        self.assertIn("1 篇等文章页，其中 0 篇尚未尝试", daily_report.status(self.directory, setup, later))
+        self.assertIsNone(json.loads(daily_report.status(self.directory, setup, NOW + timedelta(days=8),
+                                                         as_json=True))["news_page_queue"])
+        self.assertEqual({p: p.read_bytes() for p in self.directory.glob("*.sqlite3")}, before)
+
     def test_official_sources_and_news_sites_are_read_from_their_own_logs(self):
         setup = only("official", "news", "techmeme", retries=1)
 
@@ -801,6 +840,22 @@ class Readback(RoutineCase):
         data = json.loads(daily_report.status(self.directory, setup, NOW, as_json=True))
         self.assertEqual(set(data["gaps"]), {"列表断档", "归档滞后", "没读成功的日期"})
 
+    def test_missed_slots_even_when_the_next_listing_still_overlaps(self):
+        setup = only("techmeme", "linuxdo")
+        start = daily.slot(NOW, timedelta(minutes=30))
+        for offset in (8, 18, 89, 95):
+            self.run_once(setup, at=start + timedelta(minutes=offset), force=True)
+        now = start + timedelta(hours=3)
+        missed = daily_report.holes(self.directory, setup, now)["采集时段缺口"]
+        self.assertEqual(len(missed), 1)
+        self.assertIn("techmeme", missed[0])
+        self.assertIn("1 个时段没有日常采集记录", missed[0])
+        self.assertIn(daily_report.local(start + timedelta(minutes=30)), missed[0])
+        self.assertIn(missed[0], self.status(setup, now))
+        self.assertIn(missed[0], daily_report.report(self.directory, setup, now))
+        self.assertNotIn("采集时段缺口", daily_report.holes(self.directory, only(), now))
+        self.assertNotIn("采集时段缺口", daily_report.holes(self.directory, setup, start + timedelta(minutes=22)))
+
     def test_a_missing_edition_and_a_feed_gone_quiet_can_be_looked_up(self):
         setup = only("papers")
         self.commands.clock = NOW - timedelta(days=30)
@@ -824,6 +879,20 @@ class Readback(RoutineCase):
         self.assertIn("连续无新数据（1）", text)
         self.assertIn("wechat/沉寂的号 · 照常读到", text)
         self.assertNotIn("活跃的号", text)
+
+    def test_a_search_snapshot_with_missing_results_is_not_a_missing_day(self):
+        self.commands.read("github-search", 1)
+        with database(self.directory) as db, db:
+            for back, total in ((0, 3), (1, 1), (10, 2)):
+                day = (NOW.date() - timedelta(days=back)).isoformat()
+                db.execute("""INSERT INTO github_search
+                    (day,position,page,observed,total,pages,repo_id,repo,stars,source)
+                    VALUES (?,1,1,?,?,1,1,'o/r',201,'api')""", (day, daily.stamp(NOW), total))
+        gaps = daily_report.holes(self.directory, only("github-search"), NOW)
+        self.assertNotIn("榜单缺日", gaps)
+        self.assertEqual(len(gaps["搜索快照不完整"]), 1)
+        self.assertIn("2026-12-23 · 1 / 3", gaps["搜索快照不完整"][0])
+        self.assertNotIn("搜索快照不完整", daily_report.holes(self.directory, only("models"), NOW))
 
     def test_a_day_without_a_board_snapshot_is_listed_because_it_cannot_be_read_again(self):
         setup = only("trending", "github-search")
@@ -856,6 +925,55 @@ class Browser(RoutineCase):
         self.commands.clock = at
         self.commands.read("linuxdo", 1, 2)
 
+    def test_manual_visit_during_scheduled_check_cannot_overwrite_a_block(self):
+        setup = only("linuxdo", translate=False)
+        setup = replace(setup, ai=dict.fromkeys(setup.ai, ""))
+        wanted = daily_collect.wanted
+        visits = []
+
+        def check(*args):
+            # The scheduled call already read the to-do. Try a manual call before it writes.
+            if not visits:
+                visits.append("manual")
+                self.run_once(setup, tasks=("linuxdo",))
+            return wanted(*args)
+
+        def hand(ctx, helper, key, title, detail):
+            visits.append(key)
+            if visits.count(key) == 1:
+                daily.note_todo(self.directory, key, block=True, page="https://linux.do/top",
+                                note="等待人工验证", now=NOW)
+                return Ran(1)
+            return Ran(0)
+
+        with patch.object(daily_collect, "wanted", check), patch.object(daily_collect, "agent", return_value="/reader"), \
+                patch.object(daily_collect, "hand_over", hand):
+            self.run_once(setup, only=None, scheduled=True)
+        self.assertEqual(visits, ["manual", "linuxdo"])
+        self.assertEqual(self.book("SELECT state, note FROM todos WHERE key='linuxdo'"), [("blocked", "等待人工验证")])
+
+    def test_manual_and_scheduled_collection_share_the_lock_for_each_kind_of_work(self):
+        setup = only("linuxdo", "models")
+        self.commands.on("--channel", "models")(lambda argv, env: self.commands.read("models"))
+        with daily.only_one(self.directory, "browser"):
+            self.run_once(setup, tasks=("linuxdo", "models"), force=True)
+            self.assertEqual(self.book("SELECT task FROM attempts"), [("models",)])
+            self.assertEqual(self.book("SELECT key FROM todos"), [])
+        with daily.only_one(self.directory, "collect"):
+            self.run_once(setup, force=True)
+            self.assertEqual(self.book("SELECT key FROM todos"), [("linuxdo",)])
+            self.assertEqual(len(self.commands.started("models")), 1)
+
+    def test_a_busy_browser_does_not_spend_the_followup_handoff(self):
+        ctx = daily.Context(self.directory, only(), NOW, run=self.commands, clock=lambda: NOW)
+        with daily.book(self.directory) as db, patch.object(daily_collect, "hand_over") as hand:
+            args = (ctx, db, "news-review", lambda _: (1, {"count": 1}), "/reader", NOW)
+            with daily.only_one(self.directory, "browser"):
+                self.assertIsNone(daily_process._offer(*args))
+                hand.assert_not_called()
+            self.assertEqual(daily_process._offer(*args), 1)
+            hand.assert_called_once()
+
     def test_a_browser_task_becomes_one_todo_and_closes_when_the_reading_is_in(self):
         setup = only("linuxdo", "v2ex")
         code, out = self.run_once(setup)
@@ -878,6 +996,35 @@ class Browser(RoutineCase):
         # A reading from before the slot does not count for the next one.
         code, out = self.run_once(setup, at=NOW + timedelta(hours=12))
         self.assertEqual(self.book("SELECT state FROM todos"), [("open",)])
+
+    def test_partial_browser_arrivals_move_on_without_closing_the_other_sections(self):
+        setup = only("news-chrome")
+        detail = dict(new=0, sections=["wapo/ai", "wsj/tech"], blocked=["wsj/tech：等人"])
+        with patch.object(daily_collect, "wanted") as inspect:
+            for minute, new in enumerate((0, 2, 2, 3)):
+                inspect.return_value = False, dict(detail, new=new)
+                self.run_once(setup, at=NOW + timedelta(minutes=minute))
+            self.assertEqual(self.book("SELECT key, state FROM todos"), [("news-chrome", "open")])
+            self.assertEqual(self.book("SELECT key, generation FROM inbox"), [("news", 2)])
+            inspect.return_value = True, dict(new=4)
+            self.run_once(setup, at=NOW + timedelta(minutes=5))
+        self.assertEqual(self.book("SELECT state FROM todos"), [("done",)])
+        self.assertEqual(self.book("SELECT new FROM attempts ORDER BY id"), [(0,), (2,), (1,), (1,)])
+
+    def test_an_extra_lead_can_change_a_browser_story_without_another_new_url(self):
+        from my_ai_news import news_chrome
+
+        setup = only("news-chrome")
+        item = news_chrome.Candidate("wapo", "https://www.washingtonpost.com/business/2026/12/23/example/",
+                                     "市场消息", daily.stamp(NOW), "2026-12-23", "listing",
+                                     sources=[["ai", "https://www.washingtonpost.com/technology/innovations/"]])
+        for i, lead in enumerate(("", "芯片公司公布收益和支出", "芯片公司公布收益和支出")):
+            at = NOW + timedelta(minutes=i)
+            with database(self.directory) as raw:
+                news_chrome.ingest(raw, [replace(item, lead=lead, seen=daily.stamp(at))])
+            self.run_once(setup, at=at)
+        self.assertEqual(self.book("SELECT outcome,new FROM attempts"), [("todo", 1), ("todo", 0)])
+        self.assertEqual(self.book("SELECT key,generation FROM inbox"), [("news", 2)])
 
     def test_a_site_waiting_for_a_person_is_left_alone_until_someone_says_so(self):
         setup = only("linuxdo")
@@ -915,6 +1062,22 @@ class Browser(RoutineCase):
         # Written down once in each slot it stays that way, then once when it is done.
         self.assertEqual(self.book("SELECT outcome FROM attempts WHERE task='linuxdo' ORDER BY id"),
                          [("blocked",), ("blocked",), ("ok",)])
+
+    def test_an_allowlist_limits_both_collection_and_follow_up_browser_handoffs(self):
+        personal = self.directory / "browser.toml"
+        personal.write_text('[browser]\nclient="codex"\ntasks=["linuxdo","producthunt"]')
+        cfg = daily.load([daily.CONFIG, personal])
+        with patch.object(daily_collect.shutil, "which", return_value="/bin/codex"):
+            self.assertEqual(daily_collect.agent(cfg, "linuxdo"), daily_collect.BUILT_IN)
+            for key in ("news-chrome", "news-review", "community-bodies"):
+                self.assertIsNone(daily_collect.agent(cfg, key))
+            self.assertIsNone(daily_collect.agent(replace(cfg, browser_tasks=()), "linuxdo"))
+            plan = daily_report.plan(self.directory, cfg, NOW, only="collect", force=True)
+            self.assertIn("交给 Codex", plan)
+            self.assertIn("程序只记待办", plan)
+        personal.write_text('[browser]\ntasks=["techmeme"]')
+        with self.assertRaisesRegex(ValueError, "浏览器任务编号"):
+            daily.load([daily.CONFIG, personal])
 
     def test_codex_keeps_news_tabs_after_collection_and_review(self):
         ctx = daily.Context(self.directory, config(browser_client="codex"), NOW)
@@ -1102,8 +1265,427 @@ class Browser(RoutineCase):
         self.assertIn("现在没有在等人工验证", call("todo", "--resume", "producthunt")[1])
 
 
-class Reviewing(RoutineCase):
+class Incremental(RoutineCase):
     part = None
+
+    def setUp(self):
+        super().setUp()
+        with database(self.directory) as db:
+            gather.prepare(db)
+        # Start between two scheduled sweeps. No safety pass may hide a missing collection signal.
+        with daily.book(self.directory) as db, db:
+            db.execute("INSERT INTO meta VALUES ('sweep', ?)", (daily.stamp(NOW),))
+            db.execute("INSERT INTO meta VALUES ('events', ?)", (daily.stamp(NOW),))
+
+    def test_a_committed_account_batch_can_start_before_the_list_finishes_and_shares_its_limit(self):
+        early = Event()
+        setup = only("x", limits={"general": 45})
+
+        @self.commands.on("gather", "--channel", "x")
+        def capture(argv, env):
+            self.commands.read("x/openai", *range(23))
+            self.assertTrue(early.wait(4))
+            self.commands.read("x/claudeai", *range(23, 27))
+
+        @self.commands.on("judge", "run", "--channel", "x")
+        def screen(argv, env):
+            if env.get("MY_AI_NEWS_FULL_BATCHES"):
+                Path(env["MY_AI_NEWS_USAGE"]).write_text('{"calls":1,"streamed":20}\n')
+                early.set()
+
+        self.assertEqual(self.run_once(setup, scheduled=True)[0], 0)
+        passes = self.commands.started("judge")
+        self.assertEqual([int(a[a.index("--limit") + 1]) for a in passes], [25, 25])
+        self.assertEqual(self.book("SELECT json_extract(detail, '$.streamed') FROM attempts "
+                                   "WHERE task='ai:x' ORDER BY id"), [(20,), (None,)])
+        self.assertFalse(self.book("SELECT * FROM inbox"))
+
+    def test_automatic_news_includes_listings_while_the_other_channels_use_their_own_materials(self):
+        ctx = daily.Context(self.directory, only("techmeme", "models"), NOW)
+        self.assertIn("--include-listings", daily_queue.command(ctx, "news", daily.stamp(NOW))[2])
+        self.assertNotIn("--include-listings", daily_queue.command(ctx, "models", daily.stamp(NOW))[2])
+
+    def test_scheduled_official_checks_distinguish_first_review_from_revision_and_release(self):
+        modes = []
+
+        @self.commands.on("--channel", "official")
+        def official(argv, env):
+            modes.append(env.get("MY_AI_NEWS_OFFICIAL_PARALLEL"))
+            with database(self.directory) as db, db:
+                run = db.execute("INSERT INTO runs (source, observed, status) VALUES ('a', ?, 'ok')",
+                                 (daily.stamp(NOW),)).lastrowid
+                db.execute("INSERT INTO changes VALUES (?, 'a', 'k', 'review', 'l', '{}', NULL)", (run,))
+                db.execute("INSERT INTO changes VALUES (?, 'a', 'j', 'review', 'm', '{}', '{}')", (run,))
+
+        setup = only("official")
+        self.assertEqual(self.run_once(setup, scheduled=True)[0], 0)
+        self.assertEqual(self.book("SELECT new, json_extract(detail, '$.discovered') FROM attempts "
+                                   "WHERE task='official'"), [(0, 1)])
+        self.assertIn("1 条首次发现、待核对", self.state("official")["note"])
+        self.assertIn("官网：有首次发现的待核对条目", daily_report.last(self.directory, 1))
+        self.assertIn("有首次发现的待核对条目", daily_report.status(self.directory, setup, NOW))
+        self.assertTrue(self.commands.started("official-review", "screen"))
+        self.run_once(setup, at=NOW + timedelta(days=1), only="collect")
+        self.assertEqual(modes, ["1", None])
+
+    def test_read_ahead_ignores_old_slots_short_tails_outside_search_and_insufficient_allowances(self):
+        flow = daily_queue._Accounts()
+        self.commands.read("x/openai", *range(30))
+        self.commands.read("x/claudeai", *range(19))
+        self.commands.read("x/outside-list", *range(40))
+        ctx = daily.Context(self.directory, only("x"), NOW)
+        with daily.book(self.directory) as db, patch.object(daily_queue, "monotonic", side_effect=range(0, 60, 4)):
+            flow.observe(["x-discover"], 0)
+            flow.offer(ctx, db, [])
+            flow.observe(["x"], 1)
+            flow.offer(ctx, db, [])
+            self.commands.read("x/claudeai", *range(20))
+            flow.offer(replace(ctx, config=only("x", limits={"general": 39})), db, [])
+            self.assertFalse(self.book("SELECT * FROM inbox"))
+            flow.offer(ctx, db, [])
+            self.assertEqual(self.book("SELECT key,generation FROM inbox"), [("x", 1)])
+            flow.observe([], 0)  # Finished before a free reader could start. Do the ordinary pass.
+            work, early = flow.allocate(ctx, "x")
+            self.assertFalse(early)
+            self.assertEqual(work.config, ctx.config)
+
+    def test_returned_browser_bodies_arrive_between_sweeps_without_reopening_a_site(self):
+        ctx = daily.Context(self.directory, only("producthunt", "reddit", "hn"), NOW)
+        with daily.book(self.directory) as db:
+            daily_queue.periodic(ctx, db)
+            with database(self.directory) as raw, raw:
+                raw.execute("CREATE TABLE community_body_attempts (id INTEGER PRIMARY KEY, feed, method, outcome)")
+                raw.executemany("INSERT INTO community_body_attempts(feed,method,outcome) VALUES (?,?,?)", [
+                    ("producthunt", "浏览器", "成功"), ("producthunt", "浏览器", "成功"),
+                    ("reddit/ClaudeAI", "浏览器", "成功"), ("hn", "自动", "成功"),
+                    ("hn", "浏览器", "访问受限"), ("v2ex", "浏览器", "成功")])
+            daily_queue.periodic(ctx, db)
+            daily_queue.periodic(ctx, db)
+        self.assertEqual(self.book("SELECT key, generation FROM inbox ORDER BY key"),
+                         [("producthunt-review", 1), ("reddit-review", 1)])
+
+    def test_each_collector_has_a_reader_and_the_newest_data_does_not_wait_for_the_slowest(self):
+        self.assertEqual(daily_queue.CHANNEL.keys(), daily.KINDS.keys())
+        started, other = Event(), Event()
+        self.commands.on("gather", "--channel", "models")(lambda a, e: self.commands.read("models", 1))
+
+        @self.commands.on("gather", "--channel", "hf-blog")
+        def slow(argv, env):
+            self.assertTrue(started.wait(3))
+            self.commands.read("hf-blog", 2)
+
+        @self.commands.on("judge", "run", "--channel", "models")
+        def first(argv, env):
+            started.set()
+            self.assertTrue(other.wait(3))
+            self.assertEqual(env["MY_AI_NEWS_BATCH_WORKERS"], "2")
+            Path(env["MY_AI_NEWS_USAGE"]).write_text('{"calls": 1, "input_tokens": 10, "cached_input_tokens": 8}\n')
+
+        self.commands.on("judge", "run", "--channel", "hf-blog")(lambda a, e: other.set())
+        self.assertEqual(self.run_once(only("models", "hf-blog"))[0], 0)
+        self.assertEqual(len(self.commands.started("judge")), 2)
+        self.assertFalse(self.commands.started("events"))
+        self.assertEqual(self.book("SELECT * FROM inbox"), [])
+        detail = json.loads(self.book("SELECT detail FROM attempts WHERE task='ai:models'")[0][0])
+        self.assertEqual((detail["calls"], detail["input_tokens"], detail["cached_input_tokens"]), (1, 10, 8))
+
+    def test_an_arrival_mid_batch_survives_and_a_restart_finishes_an_abandoned_claim(self):
+        with daily.book(self.directory) as db, db:
+            daily_queue.enqueue(db, "github", daily.stamp(NOW))
+            db.execute("UPDATE inbox SET started=queued")
+
+        @self.commands.on("github-review")
+        def arrived(argv, env):
+            if len(self.commands.started("github-review")) == 1:
+                with daily.book(self.directory) as db, db:
+                    for _ in range(3):
+                        daily_queue.enqueue(db, "github", daily.stamp(NOW))
+        self.run_once(only())
+        self.assertEqual(["--readme" in call for call in self.commands.calls], [False, False, True])
+        self.assertFalse(self.book("SELECT * FROM inbox"))
+
+    def test_new_collection_timing_uses_the_first_written_batch_and_excludes_catch_up(self):
+        with daily.book(self.directory) as db, db:
+            daily_queue.enqueue(db, "models", daily.stamp(NOW - timedelta(seconds=9)), priority=0)
+            daily_queue.enqueue(db, "hf-blog", daily.stamp(NOW - timedelta(hours=2)), priority=2)
+
+        @self.commands.on("judge")
+        def judged(argv, env):
+            Path(env["MY_AI_NEWS_USAGE"]).write_text("".join(
+                json.dumps(dict(calls=1, applied=1, written_at=int(NOW.timestamp()) + seconds)) + "\n"
+                for seconds in (19, 48)))
+
+        self.run_once(only())
+        data = daily_report.report(self.directory, only(), NOW)
+        self.assertIn("热门模型初筛 | 1 | 9 秒 | 9 秒 | 1 | 28 秒", data)
+        self.assertNotIn("7200 秒", data)
+
+    def test_overlap_counts_first_writes_before_the_matching_collection_ends_only_once(self):
+        def attempt(seconds, tick=2, **detail):
+            return dict(began=daily.stamp(NOW + timedelta(seconds=seconds)), tick=tick, detail=json.dumps(detail))
+
+        combined = attempt(0, finished=daily.stamp(NOW + timedelta(seconds=120)))
+        attempts = [attempt(10, trigger="early", streamed=8, first_batch_seconds=35),
+                    attempt(70, trigger="early", streamed=7, first_batch_seconds=10),
+                    attempt(90, trigger="early", streamed=8, first_batch_seconds=45),
+                    attempt(25, trigger="sweep", first_batch_seconds=5),
+                    attempt(20, tick=3, trigger="early", streamed=8, first_batch_seconds=5)]
+        rows = daily_report._overlap({"wechat": [combined], "wechat-frequent": [combined], "ai:wechat": attempts})
+        self.assertIn("公众号 | 3 | 23 | 2 | 75 秒", rows)
+        self.assertEqual(daily_report._overlap({"wechat": [combined]}), [])
+
+    def test_entry_latency_only_counts_the_first_judgment_even_after_reviews_and_rereads(self):
+        self.commands.clock = NOW - timedelta(seconds=120)
+        self.commands.read("github-search", 1, 2, 3, 4, 5)
+        self.commands.clock = NOW
+        self.commands.read("github-search", 1)
+        since = daily.stamp(NOW - timedelta(minutes=10))
+        self.assertIn("github-search | 5 | 0 | 0 | — | —", "\n".join(daily_report._selection(self.directory, since)))
+        with closing(sqlite3.connect(self.directory / "screened.sqlite3")) as db, db:
+            db.execute("CREATE TABLE judgments (id INTEGER PRIMARY KEY, feed, uid, judged_at, label)")
+            for uid, label, waited in [(1, "V", 2), (2, "O", 5), (3, "V", 20), (4, "?", 8),
+                                        (1, "O", 90), (4, "V", 95), (7, "V", 100)]:
+                db.execute("INSERT INTO judgments(feed,uid,judged_at,label) VALUES ('github-search',?,?,?)",
+                           (str(uid), daily.stamp(NOW - timedelta(seconds=120 - waited)), label))
+        rows = daily_report._selection(self.directory, since)
+        self.assertIn("github-search | 5 | 4 | 2 | 11 秒 | 20 秒", rows)
+        self.assertFalse(daily_report._selection(self.directory, daily.stamp(NOW - timedelta(seconds=10))))
+
+    def test_selection_joins_each_library_by_its_own_key_and_counts_a_company_link_once(self):
+        self.commands.clock = NOW
+        self.commands.read("papers", 1)
+        at = daily.stamp(NOW)
+        later = daily.stamp(NOW + timedelta(seconds=30))
+        with database(self.directory) as raw, raw:
+            raw.executemany("INSERT INTO entries VALUES (?,1,'https://example.org/a','','{}',?,?)",
+                            [(site, at, at) for site in ("one", "two")])
+            raw.executescript(news_text.SCHEMA)
+            raw.execute("""INSERT INTO news_articles(key,site,url,first_seen,read_at,via,level,title,body)
+                           VALUES ('a','bbc','https://example.org/b',?,?,'feed','标题','新闻','')""", (at, at))
+        with closing(sqlite3.connect(self.directory / "screened.sqlite3")) as db:
+            db.executescript(f"""
+                CREATE TABLE judgments AS SELECT 1 id, 'news/bbc' feed, 'a' uid, '{later}' judged_at, 'V' label;
+                CREATE TABLE official_screenings AS SELECT 1 id, 'https://example.org/a' link,
+                    '{later}' created_at, '普通收录' decision;
+                CREATE TABLE paper_screenings AS SELECT 1 id, '1' paper_id, '{later}' created_at, '重点关注' decision;
+            """)
+        rows = daily_report._selection(self.directory, at)
+        for key in ("official", "papers", "news"):
+            self.assertIn(key + " | 1 | 1 | 1 | 30 秒 | 30 秒", rows)
+
+    def test_processing_never_runs_during_explicit_collect_and_restarts_in_the_right_lane(self):
+        setup = only("trending")
+        self.commands.on("gather")(lambda a, e: self.commands.read("trending", 3))
+        self.run_once(setup, only="collect")
+        self.assertEqual(self.book("SELECT key FROM inbox"), [("github",)])
+        self.assertFalse(self.commands.started("github-review"))
+        self.run_once(setup)
+        self.assertEqual(len(self.commands.started("github-review")), 2)
+        self.assertEqual(len(self.commands.started("--readme")), 1)
+        self.run_once(setup)
+        self.assertEqual(len(self.commands.calls), 3)
+
+    def test_waking_before_the_daily_search_does_not_send_two_rolling_searches(self):
+        before = NOW.replace(hour=8)
+        setup = only("x-discover")
+        self.run_once(setup, at=before, only="collect")
+        self.assertEqual(self.commands.calls, [])
+        self.assertIn("等今天的搜索时段", self.status(setup, at=before))
+        root = self.directory / "x-discover"
+        root.mkdir()
+        (root / "daily-20261222.job").touch()
+        self.run_once(setup, at=before, only="collect")
+        self.assertTrue(self.commands.started("--verify", "daily-20261222"))
+        self.assertFalse(self.commands.started("--once"))
+        self.run_once(setup, at=NOW, only="collect")
+        self.assertEqual(self.commands.started("--once"), [["x-discover", "--once", "daily-20261223"]])
+
+    def test_six_hour_slots_are_independent_of_collections_retries_and_sweeps(self):
+        with daily.book(self.directory) as db, db:
+            db.execute("DELETE FROM meta")
+        for minutes in (0, 25, 340, 355, 360, 715, 720, 760):
+            self.run_once(only(), at=NOW + timedelta(minutes=minutes))
+        self.assertEqual(len(self.commands.started("events", "run")), 3)
+        self.assertTrue(all("--late-since" in call and "--offline" not in call
+                            for call in self.commands.started("events")))
+        info = json.loads(daily_report.status(self.directory, only(), NOW + timedelta(minutes=760), as_json=True))
+        self.assertEqual(info["incremental"]["next_event"], "2026-12-24T06:00:00+00:00")
+
+    def test_short_commands_first_in_the_same_frequency_without_splitting_shared_reads(self):
+        setup = only("models", "official", "wechat", "wechat-frequent", "trending", "forum-grok", "hf-blog")
+        seconds = {"models": 90, "official": 150, "wechat": 220, "github": 4, "forum": 9, "hf-blog": 2}
+        order = []
+
+        @self.commands.on("gather")
+        def gather_once(argv, env):
+            channel = argv[argv.index("--channel") + 1]
+            order.append(channel)
+            return Ran(0, seconds=seconds[channel])
+
+        self.run_once(setup, only="collect")
+        self.assertEqual(order, ["models", "official", "wechat", "github", "forum", "hf-blog"])
+        order.clear()
+        tomorrow = NOW + timedelta(days=1)
+        _, plan = self.run_once(setup, at=tomorrow, scheduled=True, dry_run=True)
+        self.assertFalse(order)
+        names = ["models", "trending", "forum-grok", "official", "wechat", "hf-blog"]
+        places = [plan.index("- " + setup.tasks[name].title + "（") for name in names]
+        self.assertEqual(places, sorted(places))
+        self.run_once(setup, at=tomorrow, scheduled=True)
+        self.assertEqual(order, ["models", "github", "forum", "official", "wechat", "hf-blog"])
+
+    def test_a_slow_collection_returns_to_the_frequent_listing_at_the_next_boundary(self):
+        @self.commands.on("gather")
+        def gather_once(argv, env):
+            name = argv[argv.index("--channel") + 1]
+            self.commands.read(name, 3)
+            return Ran(0, seconds=1800 if name == "models" else 1)
+        self.run_once(only("v2ex", "models", "hf-blog"), scheduled=True)
+        self.assertEqual([a[a.index("--channel")+1] for a in self.commands.started("gather")],
+                         ["v2ex", "models", "v2ex", "hf-blog"])
+
+    def test_while_reviewing_long_jobs_launchd_can_still_collect_on_time(self):
+        self.commands.on("gather")(lambda a, e: self.commands.read("v2ex", 3))
+
+        @self.commands.on("community-review", "--stage", "review")
+        def delayed(argv, env):
+            return Ran(0, seconds=1800 if len(self.commands.started("--stage", "review")) == 1 else 1)
+        self.run_once(only("v2ex"), scheduled=True)
+        self.assertEqual(len(self.commands.started("gather")), 2)
+        self.assertEqual(len(self.commands.started("community-review", "--stage", "screen")), 2)
+        self.assertEqual(len(self.commands.started("community-review", "--stage", "review")), 2)
+
+    def test_client_backoff_and_recovery_do_not_repeat_successful_channels(self):
+        with daily.book(self.directory) as db, db:
+            for key in ("news", "papers"):
+                daily_queue.enqueue(db, key, daily.stamp(NOW))
+        self.commands.on("judge")(lambda a, e: Ran(1, err="Claude Code 未完成"))
+        self.run_once(only())
+        self.run_once(only(), at=NOW + timedelta(minutes=59))
+        self.assertEqual(len(self.commands.started("judge")), 1)
+        self.assertEqual(self.book("SELECT key, attempts FROM inbox"), [("news", 1)])
+        self.commands.on("judge")(lambda a, e: Ran(0))
+        self.run_once(only(), at=NOW + timedelta(hours=1))
+        self.assertEqual(len(self.commands.started("judge")), 2)
+        self.assertEqual(len(self.commands.started("paper-review")), 2)
+        self.assertFalse(self.book("SELECT * FROM inbox"))
+
+    def test_new_collections_outrank_the_safety_sweep_without_multiplying_concurrency(self):
+        ctx = daily.Context(self.directory, only(), NOW)
+        with daily.book(self.directory) as db, db:
+            for key in ("x", "hn", "github", "official", "models"):
+                daily_queue.enqueue(db, key, daily.stamp(NOW - timedelta(minutes=2)), priority=2)
+            for key in ("models", "jike"):
+                daily_queue.enqueue(db, key, daily.stamp(NOW), priority=0)
+            claimed = [(row["key"], cap) for row, late, cap in daily_queue._ready(ctx, db, [])]
+        self.assertEqual(claimed, [("models", 2), ("jike", 1), ("x", 1)])
+
+    def test_an_idle_queue_can_lend_a_third_call_but_keeps_room_for_a_new_channel(self):
+        ctx = daily.Context(self.directory, only(), NOW)
+        with daily.book(self.directory) as db, db:
+            daily_queue.enqueue(db, "x", daily.stamp(NOW), priority=0)
+            first, = daily_queue._ready(ctx, db, [])
+            self.assertEqual(first[2], 3)
+            for key in ("news", "models"):
+                daily_queue.enqueue(db, key, daily.stamp(NOW), priority=0)
+            daily_queue.enqueue(db, "events", daily.stamp(NOW))
+            running = [(r["key"], n) for r, _, n in daily_queue._ready(ctx, db, ["x"], assigned=3)]
+            self.assertEqual(running, [("news", 1), ("events", 1)])
+            self.assertEqual(list(daily_queue._ready(ctx, db, ["x", "news", "events"], assigned=4)), [])
+            next_job, = daily_queue._ready(ctx, db, ["x", "events"], assigned=3)
+            self.assertEqual((next_job[0]["key"], next_job[2]), ("models", 1))
+
+    def test_an_active_collector_can_hand_off_its_first_batch_during_a_sweep(self):
+        ctx = daily.Context(self.directory, only(), NOW)
+        with daily.book(self.directory) as db, db:
+            for key in ("news", "wechat", "github"):
+                daily_queue.enqueue(db, key, daily.stamp(NOW), priority=2)
+            running = [r["key"] for r, _, _ in daily_queue._ready(ctx, db, ["collect"])]
+            self.assertEqual(running, ["news", "wechat"])
+            daily_queue.enqueue(db, "jike", daily.stamp(NOW), priority=0)
+            self.assertEqual([r["key"] for r, _, _ in daily_queue._ready(ctx, db, ["collect", *running])], ["jike"])
+
+    def test_a_local_programs_pause_does_not_hold_the_other_local_programs(self):
+        config = only()
+        config = replace(config, ai={**config.ai, "community": "local", "news": "local"})
+        ctx = daily.Context(self.directory, config, NOW)
+        with daily.book(self.directory) as db, db:
+            for key in ("news", "jike", "hn"):
+                daily_queue.enqueue(db, key, daily.stamp(NOW))
+            db.execute("INSERT INTO meta VALUES ('pause:local:community', ?)", (daily.stamp(NOW + timedelta(hours=1)),))
+            self.assertEqual([r["key"] for r, _, _ in daily_queue._ready(ctx, db, [])], ["news"])
+
+    def test_when_two_model_calls_overlap_the_fast_batch_is_visible_first(self):
+        delivered = Event()
+        order = []
+
+        def read(task):
+            if task["items"][0]["id"] == "a":
+                self.assertTrue(delivered.wait(2))
+            return task, "reader", {}
+
+        def save(task, *_):
+            order.append(task["items"][0]["id"])
+            delivered.set()
+            return 1
+
+        with patch.dict(os.environ, MY_AI_NEWS_BATCH_WORKERS="2"):
+            tasks = (dict(items=[dict(id=key)]) for key in "ab")
+            brief_clients.run_batches(tasks, read, 6, save, lambda *args: None, "试跑")
+        self.assertEqual(order, ["b", "a"])
+
+    def test_the_limit_is_not_repeated_until_the_following_pulse(self):
+        with daily.book(self.directory) as db, db:
+            daily_queue.enqueue(db, "wechat", daily.stamp(NOW))
+        with patch.object(daily_process, "run_stage", return_value=(
+                daily.Outcome("ok", 2, extra={"held_by_limit": 3}), Ran(0))) as stage:
+            self.run_once(only())
+            self.run_once(only(), at=NOW + timedelta(minutes=5))
+            self.assertEqual(stage.call_count, 1)
+            self.run_once(only(), at=NOW + timedelta(minutes=30))
+            self.assertEqual(stage.call_count, 2)
+
+    def test_arrival_during_capped_screen_keeps_its_priority_but_waits_for_next_pulse(self):
+        with daily.book(self.directory) as db, db:
+            daily_queue.enqueue(db, "wechat", daily.stamp(NOW), priority=2)
+
+        def screen(*args, **kwargs):
+            if stage.call_count == 1:
+                with daily.book(self.directory) as db, db:
+                    daily_queue.enqueue(db, "wechat", daily.stamp(NOW), priority=0)
+                return daily.Outcome("ok", 2, extra={"held_by_limit": 3}), Ran(0)
+            return daily.Outcome("ok", 1), Ran(0)
+
+        with patch.object(daily_process, "run_stage", side_effect=screen) as stage:
+            self.run_once(only())
+            self.assertEqual(stage.call_count, 1)
+            pulse = daily.slot(NOW, daily_queue.PULSE) + daily_queue.PULSE
+            self.assertEqual(self.book("SELECT generation, priority, due FROM inbox WHERE key='wechat'"),
+                             [(2, 0, daily.stamp(pulse))])
+            self.run_once(only(), at=pulse)
+            self.assertEqual(stage.call_count, 2)
+            self.assertEqual(self.book("SELECT key FROM inbox WHERE key='wechat'"), [])
+
+    def test_shared_reader_lock_is_per_channel_but_blocks_an_overlapping_manual_pass(self):
+        with judge.review_lock(self.directory, "judge", ["x"], "busy"):
+            with judge.review_lock(self.directory, "judge", ["news"], "busy"):
+                for channels in (["x"], ["news"], ["x", "models"], None):
+                    with self.assertRaisesRegex(ValueError, "busy"):
+                        with judge.review_lock(self.directory, "judge", channels, "busy"):
+                            self.fail("overlapping review")
+
+    def test_codex_usage_only_keeps_integer_counters_and_never_saves_session_text(self):
+        path = self.directory / "usage.jsonl"
+        with patch.dict(os.environ, MY_AI_NEWS_USAGE=str(path)):
+            brief_clients._codex_usage('garbage\n{"type":"item.completed","text":"private"}\n'
+                                       '{"type":"turn.completed","usage":{"input_tokens":20,"output_tokens":4,'
+                                       '"cached_input_tokens":10,"private":"secret"}}\n'
+                                       '{"type":"turn.completed","usage":{"input_tokens":-1,"output_tokens":true}}')
+        self.assertEqual(json.loads(path.read_text()), dict(input_tokens=20, output_tokens=4, cached_input_tokens=10))
+
+
+class Reviewing(RoutineCase):
+    part = "process"  # The explicit, backwards-compatible manual pass.
 
     def setUp(self):
         super().setUp()
@@ -1163,6 +1745,14 @@ class Reviewing(RoutineCase):
         self.commands.calls.clear()
         self.run_once(self.setup, at=NOW + timedelta(days=20))
         self.assertIn(daily.stamp(NOW + timedelta(days=6)), self.commands.started("wechat-review")[0])
+
+    def test_event_usage_includes_failed_attempts_without_also_charging_successful_tasks(self):
+        self.stage("events", "run", calls=3)
+        with patch.object(daily_process, "_event_calls", side_effect=[(7, 7, 80.0), (8, 1, 10.0)]):
+            code, out = self.run_once(self.setup)
+        self.assertEqual(code, 0)
+        self.assertIn("事件合并：有新增。调用模型 3 次，等了 90 秒", out)
+        self.assertIn("写入 0 条，调用模型 3 次", out)
 
     def test_before_the_hour_nothing_is_reviewed_unless_asked(self):
         early = NOW.replace(hour=11, minute=40)  # 06:40 on the wall: the morning hour has not come.
@@ -1230,6 +1820,18 @@ class Reviewing(RoutineCase):
                                                           ["--channel", "x", "--channel", "hf-blog"]])
         self.assertEqual(code, 0)
 
+    def test_news_limit_survives_sharing_a_client_without_growing_the_general_budget(self):
+        setup = replace(self.setup, limits={"news": 3, "general": 20},
+                        ai={**self.setup.ai, "news": "local", "general": "codex"})
+        self.run_once(setup, client="codex")
+        self.assertEqual(len(self.commands.started("judge")), 1)
+        self.assertEqual(self.commands.started("judge")[0][-4:], ["--limit", "20", "--news-limit", "3"])
+        self.assertIn("最多 20 条，其中新闻最多 3 条",
+                      daily_report.plan(self.directory, setup, NOW + timedelta(hours=12), client="codex"))
+        self.commands.calls.clear()
+        self.run_once(setup, at=NOW + timedelta(hours=12))
+        self.assertEqual([c[-2:] for c in self.commands.started("judge")], [["--limit", "3"], ["--limit", "20"]])
+
     def test_looking_first_names_each_step_of_a_pass_with_the_client_it_would_use(self):
         setup = replace(self.setup, limits=dict(wechat=160, papers=5),
                         ai=dict(official="claude", github="codex", papers="codex", wechat="claude", community="claude",
@@ -1238,7 +1840,7 @@ class Reviewing(RoutineCase):
         def steps(text):
             return [line[4:] for line in text.splitlines() if line.startswith("  - ")]
 
-        text = daily_report.plan(self.directory, setup, NOW)
+        text = daily_report.plan(self.directory, setup, NOW, only="process")
         self.assertIn("- 集中处理：12-23 07:00 这一轮到期。依次做这几步", text)
         self.assertEqual(steps(text), [
             "官网初筛：claude", "GitHub 初筛和 README 复核：codex", "GitHub README 复核：codex",
@@ -1246,9 +1848,9 @@ class Reviewing(RoutineCase):
             "社区帖初筛、补正文和读正文：claude", "通用筛选：claude", "事件合并：codex", "阅读页译文：没装翻译模型，跳过"])
         # A step left without a client is said to stay off. A client named for the call does not bring it back.
         held = replace(setup, ai={**setup.ai, "events": "", "news": "local"})
-        self.assertEqual(steps(daily_report.plan(self.directory, held, NOW))[-4:-1],
+        self.assertEqual(steps(daily_report.plan(self.directory, held, NOW, only="process"))[-4:-1],
                          ["新闻初筛：local", "通用筛选：claude", "事件合并：没有指定客户端，不运行"])
-        named = steps(daily_report.plan(self.directory, held, NOW, client="codex"))
+        named = steps(daily_report.plan(self.directory, held, NOW, only="process", client="codex"))
         self.assertEqual(named[-3:-1], ["通用筛选：codex", "事件合并：没有指定客户端，不运行"])
         self.assertIn("公众号全文处理：codex，最多 160 条", named)
         # What the options of the call leave out is not listed as if it would run.
@@ -1264,12 +1866,55 @@ class Reviewing(RoutineCase):
                           "community-review", "judge", "judge"])
         # A pass that is done is not listed again, unless one is asked for outright.
         later = NOW + timedelta(minutes=5)
-        text = daily_report.plan(self.directory, held, later)
+        text = daily_report.plan(self.directory, held, later, only="process")
         self.assertIn("- 集中处理：12-23 07:00 这一轮已经做完", text)
         self.assertEqual(steps(text), [])
         text = daily_report.plan(self.directory, held, later, only="process", force=True)
         self.assertIn("- 集中处理：12-23 07:00 这一轮不管到没到期都做。依次做这几步", text)
         self.assertEqual(steps(text)[-2], "事件合并：没有指定客户端，不运行")
+
+    def test_unreadable_readmes_are_partial_even_when_no_model_was_called(self):
+        def report(argv, env):
+            Path(env["MY_AI_NEWS_USAGE"]).write_text('{"readme_failures":1}\n{"readme_failures":2}\n')
+        self.commands.on("github-review", "--readme")(report)
+        code, out = self.run_once(self.setup)
+        self.assertEqual(code, 0)
+        self.assertIn("GitHub README 复核：部分完成。README 补采报错 3 次，保留初筛判断", out)
+        self.assertTrue(self.commands.started("events"))
+        self.assertEqual(self.state("process")["done"], daily.stamp(NOW))
+
+    def test_held_readmes_are_distinct_from_new_errors(self):
+        def report(argv, env):
+            Path(env["MY_AI_NEWS_USAGE"]).write_text('{"readme_waiting":4}\n')
+        self.commands.on("github-review", "--readme")(report)
+        _, out = self.run_once(self.setup)
+        self.assertIn("GitHub README 复核：部分完成。4 组暂无可读 README，暂不重复请求", out)
+        self.assertNotIn("README 补采报错", out)
+
+    def test_independent_local_programs_do_not_share_a_timeout(self):
+        local = {key: "local" for key in ("wechat", "community", "news", "events")}
+        setup = replace(self.setup, ai={**self.setup.ai, **local})
+        self.stage("wechat-review", result=Ran(1, timed_out=True))
+        code, out = self.run_once(setup)
+        self.assertEqual(code, 1)
+        self.assertIn("没做完的步骤：公众号全文处理。", out)
+        self.assertEqual([call[0] for call in self.commands.started("local")],
+                         ["wechat-review", "community-review", "judge", "events"])
+
+    def test_malformed_new_list_preserves_old_file_and_does_not_stop_the_merge(self):
+        listing = self.directory / "daily-community-bodies.json"
+        prior = '[{"id":"previous"}]'
+        for day, broken in enumerate(({}, None, [None], [{"id": "a"}], [{"id": 1, "reason": "unknown"}])):
+            with self.subTest(broken=broken):
+                listing.write_text(prior, encoding="utf-8")
+                self.commands.calls.clear()
+                self.commands.on("community-review", "--collect-only")(
+                    lambda argv, env: Path(argv[argv.index("--tasks") + 1]).write_text(json.dumps(broken)))
+                code, out = self.run_once(self.setup, at=NOW + timedelta(days=day))
+                self.assertEqual(code, 0)
+                self.assertIn("待办 community-bodies：这次没能列出", out)
+                self.assertEqual(listing.read_text(encoding="utf-8"), prior)
+                self.assertTrue(self.commands.started("events"))
 
     def test_reading_that_needs_a_browser_is_listed_before_events_are_merged(self):
         def bodies(argv, env):
@@ -1377,6 +2022,38 @@ class Reviewing(RoutineCase):
         self.assertEqual(listing.read_text(encoding="utf-8"), '[{"id": "a"}]')
         self.assertFalse((self.directory / ".daily-community-bodies.new.json").exists())
 
+    def test_work_held_by_limit_is_visible_but_does_not_trigger_retries_or_add_calls(self):
+        def limited(argv, env):
+            Path(env["MY_AI_NEWS_USAGE"]).write_text(
+                '{"held_by_limit":21}\n{"calls":1,"seconds":5}\n{"held_by_limit":4}\n', encoding="utf-8")
+            return Ran(0, out="范围外还有 200 条没初筛")
+
+        self.commands.on("community-review", "--client")(limited)
+        code, text = self.run_once(self.setup)
+        self.assertEqual(code, 0)
+        self.assertIn("受条数上限影响，25 项留到下次", text)
+        self.assertIn("调用模型 1 次", text)
+        self.assertIn("25 项留到下次", daily_report.last(self.directory))
+        self.assertIn("有材料因条数上限留到下次的步骤记录：社区帖初筛、补正文和读正文 1 次",
+                      daily_report.report(self.directory, self.setup, NOW))
+        self.assertEqual(self.state("process")["outcome"], "empty")
+
+    def test_daily_uses_the_review_result_even_if_an_article_title_looks_like_a_client_error(self):
+        def result(failure, text):
+            def run(argv, env):
+                with open(env["MY_AI_NEWS_USAGE"], "a", encoding="utf-8") as file:
+                    file.write('{"calls":1}\nnull\n' + json.dumps(dict(review_failure=failure)) + "\n")
+                return Ran(1, err=text)
+            return run
+
+        self.commands.on("official-review")(result("partial", "一篇文章的标题是 Codex 未完成"))
+        self.commands.on("events", "run")(result("error", "无法读取任务。没有归入的条目下次运行会再处理。"))
+        code, out = self.run_once(self.setup)
+        self.assertEqual(code, 1)
+        self.assertIn("官网初筛：部分完成", out)
+        self.assertIn("公众号全文处理：确认无新增", out)
+        self.assertIn("没做完的步骤：事件合并。", out)
+
     def test_a_stage_that_stopped_early_is_not_one_that_went_through_with_rows_left(self):
         # One batch came back unusable, and the batches after it were never sent.
         self.stage("judge", "run", calls=1, wrote=4, result=Ran(
@@ -1396,6 +2073,23 @@ class Reviewing(RoutineCase):
         self.assertEqual((state["outcome"], daily.moment(state["wait_until"]) - NOW), ("down", timedelta(hours=1)))
         self.assertEqual(code, 1)
 
+    def test_only_new_material_wakes_a_scoped_external_reader_twice_in_one_sweep(self):
+        config = replace(self.setup, browser_tasks=("community-bodies",))
+        ctx = daily.Context(self.directory, config, NOW, run=self.commands)
+        detail = {"requests": ["a.real"]}
+
+        def count(_):
+            return len(detail["requests"]), detail
+
+        with daily.book(self.directory) as db, patch.object(daily_collect, "hand_over") as hand:
+            for requests in (["a.real"], ["a.real"], ["a.real", "b.real"], ["b.real"], ["b.edited"]):
+                detail["requests"] = requests
+                daily_process._offer(ctx, db, "community-bodies", count, "/private/reader", NOW)
+            self.assertEqual(hand.call_count, 3)
+            detail["requests"] = ["b.edited", "c.real"]
+            daily_process._offer(ctx, db, "community-bodies", count, daily_collect.BUILT_IN, NOW)
+            self.assertEqual(hand.call_count, 3)
+
     def test_a_blocked_list_of_posts_does_not_point_at_a_file_that_is_gone(self):
         def bodies(rows):
             return lambda argv, env: Path(argv[argv.index("--tasks") + 1]).write_text(json.dumps(rows), encoding="utf-8")
@@ -1411,13 +2105,15 @@ class Reviewing(RoutineCase):
         (state, detail), = self.book("SELECT state, detail FROM todos WHERE key='community-bodies'")
         self.assertEqual((state, json.loads(detail)), ("blocked", {"count": 0}))
         self.assertFalse((self.directory / "daily-community-bodies.json").exists())
-        self.assertIn("下一轮集中处理时接着做", daily.note_todo(self.directory, "community-bodies", now=NOW + timedelta(hours=13)))
+        self.assertIn("放回处理队列", daily.note_todo(self.directory, "community-bodies", now=NOW + timedelta(hours=13)))
+        self.assertEqual(self.book("SELECT key FROM inbox"), [("community-bodies",)])
 
     def test_the_last_round_tells_a_collecting_task_from_the_stage_of_the_same_name(self):
         setup = only("official", "news")
         self.stage("official-review", calls=1, wrote=1)
+        self.run_once(setup, only="collect")
         self.run_once(setup)
-        text = daily_report.last(self.directory)
+        text = daily_report.last(self.directory, 2)
         for wanted in ("- 官网：确认无新增", "- 新闻媒体常规入口：确认无新增", "- 官网初筛：有新增", "- 集中处理：确认无新增"):
             self.assertIn(wanted, text)
 
@@ -1434,18 +2130,59 @@ class Reviewing(RoutineCase):
         # The day before, one of the two days was read for the first time. Only today's second reading is a recheck.
         self.commands.clock = NOW - timedelta(days=1)
         self.commands.read("hn", 9, day="2026-12-17")
-        self.run_once(setup, only=None)
+        self.run_once(setup, only="collect")
+        self.run_once(setup, only="process")
         text = daily_report.report(self.directory, setup, NOW + timedelta(minutes=1))
-        for wanted in ("运行 1 轮", "V2EX | 1 | 1 | 1 | 0 | 0 | 0% | 2 |", "X 固定账号 | 1 | 0 | 0 | 0 | 1 | 100% | 0 |",
+        for wanted in ("运行 2 轮", "V2EX | 1 | 1 | 1 | 0 | 0 | 0% | 2 |", "X 固定账号 | 1 | 0 | 0 | 0 | 1 | 100% | 0 |",
                        "X 固定账号共发出 150 次 FxTwitter 请求", "v2ex | 1 | 50% | 50% | 0",
-                       "hn | 6 | 1 | 1", "公众号全文处理 | 1 | 1 | 0 | 30 | 4 次 | 120 秒",
-                       "订阅客户端不报告 token"):
+                       "hn | 6 | 1 | 1", "公众号全文处理 | 1 | 1 | 0 | 0 | 30 | 4 次 | 120 秒",
+                       "本期没有记录 token 用量"):
             self.assertIn(wanted, text)
         self.assertNotIn("hn | 1 | 1 | 1", text)
         self.assertIn("这段时间没有运行记录", daily_report.report(self.directory, setup, NOW + timedelta(days=30)))
 
 
 class Usage(TestCase):
+    def test_distinguishes_zero_missing_and_invalid_counters(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "usage.jsonl"
+            rows = [dict(calls=True, input_tokens=-5, output_tokens=0, seconds=float("nan")),
+                    dict(calls=2, input_tokens=0.5, output_tokens=None, seconds=3.5),
+                    dict(calls=-1, input_tokens=False, seconds=float("inf"))]
+            path.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+            counters, _ = daily_process._used(path)
+            self.assertEqual(dict(counters), dict(calls=2, seconds=3.5, output_tokens=0))
+            self.assertFalse(path.exists())
+
+    def test_only_reports_the_known_part_of_mixed_usage(self):
+        rows = [dict(calls=4), dict(calls=1, input_tokens=1005, output_tokens=0),
+                dict(calls=2, input_tokens=6, output_tokens=None), dict(calls=0)]
+        text = daily_report._tokens(rows)
+        self.assertIn("输入 1,011 token（2/3", text)
+        self.assertIn("输出 0 token（1/3", text)
+        self.assertIn("没有记录到模型调用", daily_report._tokens([dict(calls=0)]))
+
+    def test_completed_reviews_are_counted_before_a_later_request_can_hang(self):
+        from my_ai_news import brief_clients
+
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "usage.jsonl"
+            before = []
+
+            def read(task):
+                if task["items"][0]["id"] == "b":
+                    before.extend(json.loads(line) for line in path.read_text().splitlines() if line)
+                return task, "test", dict(input_tokens=3, output_tokens=0)
+
+            tasks = (dict(items=[dict(id=i)]) for i in "abc")
+            with patch.dict(os.environ, MY_AI_NEWS_USAGE=str(path)):
+                path.touch()
+                brief_clients.run_batches(tasks, read, 1, lambda *a: 1, lambda *a: None, "试跑")
+            self.assertEqual([(r["calls"], r["applied"], r["input_tokens"]) for r in before], [(1, 1, 3)])
+            totals, _ = daily_process._used(path)
+            self.assertEqual((totals["calls"], totals["input_tokens"], totals["output_tokens"]), (3, 9, 0))
+            self.assertIn("output_tokens", totals)
+
     def test_reviewers_note_what_they_cost_only_for_whoever_asked(self):
         from my_ai_news import brief_clients
 
@@ -1463,13 +2200,19 @@ class Usage(TestCase):
                 raise ValueError("Codex 未完成，退出码 1")
 
             with patch.dict(os.environ, {"MY_AI_NEWS_USAGE": str(path)}):
-                go()
+                with patch.object(brief_clients, "time") as clock:
+                    clock.monotonic.side_effect = [100, 101.04, 101.08, 101.08]
+                    summary = go()
+                self.assertIn("已报告输入 14 token", summary)
+                self.assertNotIn("输出 0", summary)
                 with self.assertRaises(ValueError):  # A failed run still says what it spent.
                     brief_clients.run_batches(iter([dict(items=[dict(id="x")])]), down, 1, lambda *a: 0,
                                               lambda *a: None, "失败的")
             rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
-            self.assertEqual([(row["label"], row["calls"], row["applied"]) for row in rows], [("试跑", 2, 3), ("失败的", 1, 0)])
-            self.assertEqual(rows[0]["input_tokens"], 14)
+            self.assertEqual([(row["label"], row["calls"], row["applied"]) for row in rows],
+                             [("试跑", 1, 2), ("试跑", 1, 1), ("失败的", 1, 0)])
+            self.assertEqual([row.get("input_tokens") for row in rows], [7, 7, None])
+            self.assertAlmostEqual(sum(row["seconds"] for row in rows[:2]), 1.1)
             path.unlink()
             with patch.dict(os.environ):
                 os.environ.pop("MY_AI_NEWS_USAGE", None)
@@ -1493,7 +2236,7 @@ class CommandLine(RoutineCase):
         self.assertIn("），要在浏览器里做，", out)  # Who does it depends on what this machine has.
         self.assertIn("X 名单外发现（每 24 小时）", out)
         # A pass writes to the libraries and spends a subscription: its steps are named before it is run.
-        self.assertIn("这一轮到期。依次做这几步，冒号后面是这一步用的客户端", out)
+        self.assertIn("各渠道采完即筛", out)
         self.assertIn("\n  - 事件合并：", out)
         out = self.call("run", "--dry-run", "--only", "collect")[1]
         self.assertIn("- 集中处理：这次不做，只做采集", out)
@@ -1507,15 +2250,15 @@ class CommandLine(RoutineCase):
         self.assertEqual(list(self.directory.iterdir()), [])
         code, out = self.call("schedule")
         self.assertIn("这里只生成定时任务的写法，不安装", out)
-        self.assertIn("local.my-ai-news.collect", out)
+        self.assertIn("local.my-ai-news.tasks", out)
         folder = self.directory / "timers"
         self.call("schedule", "--output", str(folder))
-        collect = plistlib.loads((folder / "local.my-ai-news.collect.plist").read_bytes())
-        review = plistlib.loads((folder / "local.my-ai-news.process.plist").read_bytes())
+        self.assertEqual([p.name for p in folder.iterdir()], ["local.my-ai-news.tasks.plist"])
+        collect = plistlib.loads((folder / "local.my-ai-news.tasks.plist").read_bytes())
         self.assertEqual(collect["ProgramArguments"][1:8],
-                         ["-m", "my_ai_news", "daily", "run", "--only", "collect", "--within"])
+                         ["-m", "my_ai_news", "daily", "run", "--scheduled", "--within", "25m"])
         self.assertEqual([entry["Minute"] for entry in collect["StartCalendarInterval"]], [0, 30])
-        self.assertEqual(review["ProgramArguments"][5:7], ["--only", "process"])
+        self.assertNotIn("--only", collect["ProgramArguments"])
         self.assertTrue(collect["EnvironmentVariables"]["PYTHONPATH"].endswith("/src"))
         # A timer for a few tasks only: what cannot be read again later, while the rest is still run by hand.
         code, out = self.call("schedule", "--task", "trending", "--task", "models", "--task", "trending",
@@ -1536,6 +2279,18 @@ class CommandLine(RoutineCase):
                 daily_report.schedule(self.directory, None, ["trending", "models"])
             self.assertIn("local.my-ai-news.tasks", daily_report.schedule(self.directory, None, ["trending"]))
         self.assertEqual(self.call("run", "--task", "nothing")[0], 1)
+
+    def test_a_helper_that_never_reads_its_input_still_times_out(self):
+        # More than fits in an OS pipe. Keep the fixture finite even if the timeout regresses.
+        task = "待复核的文章\n" * 100_000
+        ran = daily._spawn([sys.executable, "-c", "import time; time.sleep(1.5)"],
+                           0.4, dict(os.environ), None, given=task)
+        self.assertTrue(ran.timed_out)
+        self.assertNotEqual(ran.code, 0)
+
+        echo = "import sys; print(len(sys.stdin.read()))"
+        done = daily._spawn([sys.executable, "-c", echo], 10, dict(os.environ), None, given=task)
+        self.assertEqual((done.timed_out, done.code, done.out.strip()), (False, 0, str(len(task))))
 
     def test_a_real_command_is_ended_with_everything_it_started(self):
         seen = []

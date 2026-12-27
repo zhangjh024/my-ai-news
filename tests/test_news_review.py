@@ -5,6 +5,7 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from io import StringIO
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -134,6 +135,32 @@ class NewsScreening(TestCase):
         self.assertEqual(after["matched"], 3)
         self.assertIn("核实后的介绍", [it["preview"] for it in after["items"]])
 
+    def test_find_the_news_citing_a_url_after_its_original_without_using_other_links(self):
+        related = "https://example.org/recommendation"
+        self.add("Survey", URL, links=[related, LINK])
+        self.add("Study", LINK)
+        self.replies["Survey"] = lambda d: answer(d, role="转述", source_indices=[2])
+        self.cli("news-review", "--client", "local")
+        reader = web.Library(self.directory)
+        query = LINK + "&utm_source=tracker"
+        for tab in ("raw", "screened", "events"):
+            direct, cited = reader.feed(dict(tab=tab, q=query))["items"]
+            if tab == "events":
+                source, = reader.event(direct["id"], dict(q=query))["members"]
+                self.assertEqual(source["link_match"], dict(kind="url", url=LINK))
+                member, = reader.event(cited["id"], dict(q=query))["members"]
+                self.assertEqual(member["link_match"], dict(kind="citation", url=LINK))
+            else:
+                self.assertEqual(direct["title"], "Study")
+                self.assertNotIn("cited_url", reader.item(direct["id"], query))
+                self.assertEqual(reader.item(cited["id"], query)["cited_url"], LINK)
+                self.assertNotIn("cited_url", reader.item(cited["id"]))
+            for other in (related, "example.com", LINK + "#new", LINK + " Survey"):
+                self.assertEqual(reader.feed(dict(q=other, tab=tab))["matched"], 0)
+        self.add("Survey", URL, links=[related])
+        reader = web.Library(self.directory)
+        self.assertEqual(reader.feed(dict(tab="raw", q=query))["matched"], 1)
+
     def test_retry_invalid_only_and_invalidate_changed_links(self):
         self.add("Fresh", URL+"fresh")
         self.replies["Survey"] = lambda d: answer(d, role="讨论", source_indices=[2])
@@ -143,6 +170,9 @@ class NewsScreening(TestCase):
         with judge.screened(self.directory, create=False) as db:
             self.assertEqual([r[0] for r in db.execute("SELECT attempt FROM news_validation_errors")], [1, 2])
         self.replies["Survey"] = lambda d: answer(d, role="讨论", source_indices=[1])
+        with patch.dict(os.environ, MY_AI_NEWS_REVIEW_WINDOW=NOW):
+            self.cli("judge", "run", "--channel", "news", "--client", "local")
+            self.assertEqual(self.local.call_count, 2)
         self.cli("news-review", "--client", "local")
         self.add("Survey", URL, links=["https://example.org/new"])
         self.assertIn("待筛 1", self.cli("news-review", "--status"))
