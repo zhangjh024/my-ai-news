@@ -80,6 +80,25 @@ def fingerprint(text):
     return sha256(text.encode("utf-8")).hexdigest()
 
 
+def preview(excerpt, level, dek="", *, feed="", title=None):
+    """The saved lead used in both the reader and the digest for a cached brief."""
+    if feed.startswith("wechat/") and "\n" in excerpt:
+        first, rest = excerpt.split("\n", 1)
+        if first.startswith(feed.partition("/")[2] + " ") and re.search(r"\d{4}-\d\d-\d\d", first):
+            excerpt = rest
+    if excerpt == title:
+        return ""
+    text = " ".join((dek or excerpt).split())
+    limit = 420 if dek or level == "导语" else 200
+    if len(text) <= limit:
+        return text
+    ends = list(re.finditer(r"[。！？]|[.!?](?=\s)", text[:limit]))
+    if ends and ends[-1].end() >= 60:
+        return text[:ends[-1].end()]
+    last_space = text.rfind(" ", limit * 2 // 3, limit)
+    return text[:last_space if last_space > 0 else limit].rstrip() + "…"
+
+
 def brief_digest(detail):
     """A repeated title, a different prompt date or a changed lead needs its own brief."""
     fields = ("id", "origin", "url", "published", "level", "title", "preview", "body")

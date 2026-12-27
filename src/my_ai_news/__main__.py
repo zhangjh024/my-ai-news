@@ -409,7 +409,7 @@ def main() -> int:
     review.add_argument("--since", type=date.fromisoformat, metavar="YYYY-MM-DD",
                         help="依次处理这天起的每个 UTC 观察日，不和 --on 一起用")
     review.add_argument("--status", action="store_true", help="只看已有结果和待处理数量，不调用模型")
-    review.add_argument("--limit", type=int, help="限制本次交给模型的项目数，不限制规则预筛")
+    review.add_argument("--limit", type=int, help="每个 UTC 观察日交给模型的项目数上限，不限制规则预筛")
     review.add_argument("--recheck", metavar="OWNER/REPO", action="append", help="只复核指定仓库已有的模型判断，可重复")
     review.add_argument("--data-dir", type=Path, help="与 gather 使用同一目录")
     papers_ai = commands.add_parser("paper-review", help="用完整原始摘要初筛 HF 每日论文，只解读重点论文")
@@ -418,7 +418,7 @@ def main() -> int:
                            help="依次处理这天起上榜的每一期，不和 --on 一起用")
     papers_ai.add_argument("--stage", choices=("screen", "analysis", "both"), default="both", help="初筛、解读或依次处理")
     papers_ai.add_argument("--client", choices=("codex", "claude"), help="默认 Codex Astra medium")
-    papers_ai.add_argument("--limit", type=int, help="每阶段最多处理的论文数")
+    papers_ai.add_argument("--limit", type=int, help="每一期、每阶段最多处理的论文数")
     papers_ai.add_argument("--data-dir", type=Path, help="与 gather 使用同一目录")
     action = papers_ai.add_mutually_exclusive_group()
     action.add_argument("--status", action="store_true", help="只读进度，不调用模型")
@@ -432,6 +432,8 @@ def main() -> int:
     official_ai.add_argument("--client", choices=("codex", "claude"),
                              help="默认 Claude Sonnet 5.6 high，Codex 用 Astra medium")
     official_ai.add_argument("--limit", type=int, help="最多处理的文章数，先处理最新的")
+    official_ai.add_argument("--stage", choices=("both", "screen", "review"), default="both",
+                             help="只初筛、只补原文复核，或依次做完（默认）")
     official_ai.add_argument("--data-dir", type=Path, help="与 gather 使用同一目录")
     action = official_ai.add_mutually_exclusive_group()
     action.add_argument("--status", action="store_true", help="只看各档数量，不调用模型")
@@ -533,6 +535,9 @@ def main() -> int:
     ran.add_argument("--client", choices=news_clients,
                      help="默认 Claude Sonnet 5.6 high，Codex 新闻用 Luna high，其他用 Astra medium。local 仅用于新闻")
     ran.add_argument("--limit", type=int, metavar="N", help="本次最多判断 N 条，先处理最新的")
+    ran.add_argument("--news-limit", type=int, metavar="N", help="本次判断的条目中，新闻最多 N 条")
+    ran.add_argument("--include-listings", action="store_true",
+                     help="配合 --channel news，文章页排队时先筛已有标题和导语")
     ran.add_argument("--late-since", type=_instant, metavar="TIME", help=LATE)
     given = actions.add_parser("export", help="把还没有判断的条目连同素材写成文件，命中规则预筛的直接记进筛选库")
     given.add_argument("--output", type=Path, required=True, metavar="FILE",
@@ -713,7 +718,8 @@ def main() -> int:
             from .official_review import execute
             from .state import DEFAULT_DIR
             print(execute(args.data_dir or DEFAULT_DIR, since=args.since, client=args.client, limit=args.limit,
-                          recheck=args.recheck, status=args.status, listing=args.listing, failures=args.failures))
+                          recheck=args.recheck, status=args.status, listing=args.listing, failures=args.failures,
+                          stage=args.stage))
             return 0
         if args.command == "wechat-review":
             from .state import DEFAULT_DIR
@@ -870,6 +876,9 @@ def main() -> int:
         print("缺少 lxml，请在虚拟环境中安装 requirements.txt", file=sys.stderr)
         return 1
     except (CollectionError, OSError, ValueError, sqlite3.Error) as exc:
+        if os.environ.get("MY_AI_NEWS_USAGE"):
+            from .brief_clients import log_failure
+            log_failure(exc)
         print(exc, file=sys.stderr)
         return 1
     return 0

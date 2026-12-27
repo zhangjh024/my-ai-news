@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import fcntl
 from io import StringIO
 import json
+import os
 from pathlib import Path
 import re
 from subprocess import CompletedProcess
@@ -175,6 +176,74 @@ class WechatReview(TestCase):
             self.cli(*options, code=1)
         self.assertEqual(self.claude.call_count, 2)
 
+    def test_a_bad_quote_does_not_stop_the_daily_client_even_when_the_limit_leaves_more_articles(self):
+        self.add("Codex 未完成")
+        self.add("第二篇", ago=2)
+        self.answers["Codex 未完成"] = lambda item: answer(item, quote="引文不在原文里")
+        usage = self.root / "usage.jsonl"
+        with patch.dict(os.environ, MY_AI_NEWS_USAGE=str(usage)):
+            text = self.cli("--client", "codex", "--limit", "1", code=1)
+        self.assertIn("还有 1 篇没处理", text)
+        self.assertIn("没通过校验：Codex 未完成", text)
+        records = [json.loads(line) for line in usage.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(records[-1]["review_failure"], "partial")
+        self.assertEqual(sum(r.get("calls", 0) for r in records), 2)
+        self.assertEqual(sum(r.get("held_by_limit", 0) for r in records), 1)
+
+        # One slot should now go to the untried article, even though it's older.
+        self.cli("--client", "codex", "--limit", "1")
+        self.assertEqual(self.sent[-1], ["第二篇"])
+        self.answers.clear()
+        self.cli("--client", "codex", "--limit", "1")
+        self.assertEqual(self.sent[-1], ["Codex 未完成"])
+        self.assertEqual(len(self.stored()), 2)
+
+    def test_limited_review_rotates_only_past_repeated_failures_of_the_same_material(self):
+        self.add("甲")
+        self.add("乙", ago=2)
+        self.answers["甲"] = lambda item: answer(item, quote="不存在的原文")
+        self.cli("--client", "codex", "--limit", "1", code=1)
+        self.add("甲", text=body("甲") + "已更新。")
+        self.answers.clear()
+        self.codex.side_effect = ValueError("Codex 未完成，退出码 1")
+        error = self.cli("--client", "codex", "--limit", "1", code=1)
+        self.assertIn("Codex 未完成", error.splitlines()[-1])
+        self.codex.side_effect = self.reply
+        self.cli("--client", "codex", "--limit", "1")
+        self.assertEqual(self.sent[-1], ["甲"])
+
+    def test_limited_review_progresses_after_one_article_exceeded_the_size_limit(self):
+        self.add("超长", size=20000)
+        self.add("短文", ago=2)
+        with patch.object(wechat_review.agent_files, "MAX_BYTES", 30_000):
+            self.cli("--client", "codex", "--limit", "1", code=1)
+            self.assertEqual(self.sent, [])
+            self.cli("--client", "codex", "--limit", "1")
+            self.assertEqual(self.sent, [["短文"]])
+        self.cli("--client", "codex")
+        self.assertEqual(self.sent[-1], ["超长"])
+
+    def test_cached_brief_uses_the_readers_exact_body_even_if_another_feed_is_damaged(self):
+        original = body("旧文", 1400) + " \n"
+        key = self.add("旧文", text=original)
+        self.brief(key)
+        path = self.root / reader_zh.BRIEFS
+        before = path.read_bytes()
+        with database(self.root) as db, db:
+            db.execute("INSERT INTO channel_entries VALUES ('hn','unrelated','{',1,1)")
+        job, = wechat_review._plan(self.root).jobs
+        self.assertEqual(job.mode, "只补判断")
+        self.assertEqual(job.item()["title_zh"], "原有标题")
+        self.assertEqual(job.item()["text"], original.strip())
+        for changed in (original.strip(), original[:-5] + "末尾已改。"):
+            with self.subTest(end=changed[-12:]):
+                with database(self.root) as db, db:
+                    db.execute("UPDATE channel_bodies SET body=?", (changed,))
+                job, = wechat_review._plan(self.root).jobs
+                self.assertEqual(job.mode, "全部")
+                self.assertNotIn("title_zh", job.item())
+        self.assertEqual(path.read_bytes(), before)
+
     def test_an_article_that_already_has_a_title_only_gets_its_judgment(self):
         old = self.add("旧文", ago=3)
         self.add("新文", ago=1)
@@ -224,6 +293,23 @@ class WechatReview(TestCase):
         self.assertEqual(rows["改过的旧文"]["title_zh"], "中文标题 改过的旧文")
         self.assertEqual((rows["范围外的旧文"]["title_zh"], rows["范围外的旧文"]["mode"]), ("原有标题", "只补判断"))
         self.assertEqual((self.root / reader_zh.BRIEFS).read_bytes(), cache)
+
+    def test_in_flight_collection_leaves_a_short_tail_for_later_even_with_a_byte_boundary(self):
+        for n in range(9):
+            self.add(f"例子{n}")
+        usage = self.root / "log"
+        with patch.dict(os.environ, MY_AI_NEWS_FULL_BATCHES="1", MY_AI_NEWS_USAGE=str(usage)):
+            self.cli("--client", "codex")
+            self.assertEqual(list(map(len, self.sent)), [8])
+            self.assertIn("未调用模型", self.cli("--client", "codex"))
+            self.add("另一篇")
+            with patch.object(wechat_review, "BATCH_BYTES", 1):
+                self.cli("--client", "codex")
+            self.assertEqual(list(map(len, self.sent)), [8, 1])
+        self.assertEqual(sum(json.loads(s).get("streamed", 0) for s in usage.read_text().splitlines()), 9)
+        self.cli("--client", "codex")
+        self.assertEqual(len(self.stored()), 10)
+        self.assertEqual(list(map(len, self.sent)), [8, 1, 1])
 
     def test_batches_are_bounded_and_a_long_article_goes_alone_and_whole(self):
         for n in range(11):
@@ -309,6 +395,9 @@ class WechatReview(TestCase):
         self.assertIn("失败记录 5 次", self.cli("--status"))
         # Only what failed is asked again, with whichever client is named next.
         self.answers.clear()
+        with patch.dict(os.environ, MY_AI_NEWS_REVIEW_WINDOW="2000-01-01"):
+            self.assertIn("未调用模型", self.cli("--client", "codex"))
+            self.assertEqual(len(self.stored()), 2)
         self.cli("--client", "codex")
         self.assertEqual(sorted(self.sent[-1]), ["丁", "乙"])
         self.assertEqual(len(self.stored()), 4)
@@ -349,6 +438,22 @@ class WechatReview(TestCase):
             self.assertEqual(caught.exception.field, field, change)
         self.assertEqual(set(good), set(wechat_review.ROW["properties"]))
 
+    def test_only_an_exact_overlong_citation_can_use_the_publishers_main_title(self):
+        title = "An Open Library: " + "A long subtitle " * 5 + "for small models"
+        short = "B: " + "x" * 77
+        other = "Something else: " + "y" * 90
+        self.add("甲", text=body("甲") + f"\n论文标题：{title}\n书名：{short}\n正文：{other}")
+        job, = wechat_review._plan(self.root).jobs
+        original = answer(job.item(), subjects=["测试号", title, short])
+        checked, _ = wechat_review._check(job, original)
+        self.assertEqual(checked["subjects"], ["测试号", "An Open Library", short])
+        self.assertEqual(original["subjects"][1], title)
+        for suspect in (title[:-2], title + "!", other, "", 5, None):
+            with self.subTest(suspect=suspect), self.assertRaises(brief_clients.InvalidOutput):
+                wechat_review._check(job, dict(original, subjects=[suspect]))
+        with self.assertRaises(brief_clients.InvalidOutput):
+            wechat_review._check(job, dict(original, quote="原文没有这句"))
+
     def test_an_article_without_text_is_recorded_by_rule_until_its_text_arrives(self):
         self.add("只有图", text="作者 2026-12-17 16:30 广东\n阅读原文")
         self.add("没存正文", text="")
@@ -366,6 +471,19 @@ class WechatReview(TestCase):
         self.cli("--client", "claude")
         self.assertEqual(self.sent[-1], ["只有图"])
         self.assertEqual(self.claude.call_count, 2)
+
+    def test_a_non_text_id_in_an_import_does_not_lose_the_valid_articles(self):
+        self.add("甲", ago=1)
+        self.add("乙", ago=2)
+        self.cli("--export")
+        task = json.loads((self.root / wechat_review.TASK).read_text(encoding="utf-8"))
+        first, second = [answer(item) for item in task["items"]]
+        path = self.root / "mixed.json"
+        path.write_text(json.dumps(dict(items=[dict(second, id={}), first])), encoding="utf-8")
+        text = self.cli("--import", str(path), "--model", "测试模型", code=1)
+        self.assertIn("已写入 1 篇", text)
+        self.assertEqual(set(self.stored()), {"甲"})
+        self.assertIn("待处理 1", self.cli("--status"))
 
     def test_another_agent_can_do_the_same_work_from_a_file(self):
         keys = [self.add(title, ago=n + 1) for n, title in enumerate(("甲", "乙", "丙"))]

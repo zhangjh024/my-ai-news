@@ -12,7 +12,7 @@ from urllib.parse import quote, urlsplit
 from . import brief_clients, catalog, judge, official_body, state
 from .brief_clients import InvalidOutput
 from .catalog import Source
-from .community_body import outline
+from .community_body import WHOLE, outline
 from .events import _utc_day
 from .http import CollectionError
 from .paper_prompts import TEXT, _array, _object, _require, _shape
@@ -153,11 +153,7 @@ def _reader(client):
             result = call(prompt, model, effort, output_schema=_object(items=_array(ROW)), timeout=600)
         except CollectionError as exc:
             raise InvalidOutput("result", str(exc)) from exc
-        # A changed order is harmless. A mixed-up id is caught because each row must quote its own article.
-        if isinstance(rows := result.get("items"), list) and all(isinstance(row, dict) for row in rows):
-            places = {item["id"]: n for n, item in enumerate(task["items"])}
-            rows.sort(key=lambda row: places.get(row.get("id"), len(places)))
-        return result, f"{model} {effort}", {}
+        return brief_clients.in_order(task, result), f"{model} {effort}", {}
 
     return read
 
@@ -245,13 +241,35 @@ def _run(db, rows, client, limit, recheck):
         pending = [a for a in rows.values() if (a.link, a.material) not in known]
     if not pending:
         return ""
-    pending = sorted(pending, key=lambda a: a.day, reverse=True)[:limit]
+    pending = brief_clients.limited(sorted(pending, key=lambda a: a.day, reverse=True), limit)
     return _judge(db, {a.input["id"]: (a, a.input) for a in pending}, client, LISTED, BATCH, "官网初筛")
 
 
 def _with_page(lead, body):
     """What stands in for the lead once the page was read. A lead that only the listing has still goes first."""
-    text, _ = outline(body)
+    if len(body) > WHOLE and "\t" in body:
+        # Reserve space for the original prose. Never split a row from its headings.
+        parts = body.split("\n\n")
+        body = "\n\n".join(p for p in parts if "\t" not in p)
+        text, cut = outline(body)
+        room = WHOLE - len(text)
+        kept = [text] if cut else []
+        previous = ""
+        for part in parts:
+            if "\t" not in part:
+                if not cut:
+                    kept.append(part)
+                previous = part
+                continue
+            # A table moved to the end of an outline needs its introductory line.
+            if cut and previous and "\t" in part.split("\n", 1)[0]:
+                part = previous + "\n" + part
+            if len(part) + 2 <= room:
+                kept.append(part)
+                room -= len(part) + 2
+        text = "\n\n".join(kept)
+    else:
+        text, _ = outline(body)
     return text if " ".join(lead.split()) in " ".join(body.split()) else f"{lead}\n\n{text}"
 
 
@@ -259,7 +277,8 @@ def _reread(directory, db, rows, client, limit, said):
     """Judge the undecided once more with the page itself, as the prompt promises. Each material gets one such look."""
     known = results(db)
     waiting = [a for a in sorted(rows.values(), key=lambda a: a.day, reverse=True)
-               if (row := known.get((a.link, a.material))) and row["decision"] == "待核对" and row["basis"] != PAGE][:limit]
+               if (row := known.get((a.link, a.material))) and row["decision"] == "待核对" and row["basis"] != PAGE]
+    waiting = brief_clients.limited(waiting, limit)
     if not waiting:
         return
     hosts = {urlsplit(source.url).hostname for source in catalog.load() if source.rule}
@@ -358,8 +377,10 @@ def _listing(db, rows, since, pages):
     return "\n".join(lines)
 
 
-def execute(directory, *, since=None, client=None, limit=None, recheck=None,
+def execute(directory, *, since=None, client=None, limit=None, recheck=None, stage="both",
             status=False, listing=False, failures=False):
+    if stage not in ("screen", "review", "both") or stage != "both" and (status or listing or failures or recheck):
+        raise ValueError("--stage 只用于正常初筛或复核，不与查看进度、列清单或重判合用")
     if limit is not None and limit < 1:
         raise ValueError("--limit 必须为正整数")
     today = datetime.now(timezone.utc).date()
@@ -385,8 +406,13 @@ def execute(directory, *, since=None, client=None, limit=None, recheck=None,
                 db.execute(f"ALTER TABLE official_screenings ADD COLUMN basis TEXT NOT NULL DEFAULT '{LISTED}'")
             before = db.execute("SELECT coalesce(max(id),0) FROM official_validation_failures").fetchone()[0]
             said, stuck, client = [], False, client or "claude"
-            for step in (lambda: said.append(_run(db, rows, client, limit, recheck)),
-                         lambda: _reread(directory, db, {recheck: rows[recheck]} if recheck else rows, client, limit, said)):
+            steps = []
+            if stage != "review":
+                steps.append(lambda: said.append(_run(db, rows, client, limit, recheck)))
+            if stage != "screen":
+                steps.append(lambda: _reread(directory, db, {recheck: rows[recheck]} if recheck else rows,
+                                             client, limit, said))
+            for step in steps:
                 try:
                     step()
                 except brief_clients.InvalidItems as exc:
@@ -399,5 +425,5 @@ def execute(directory, *, since=None, client=None, limit=None, recheck=None,
                 problems.insert(0, f"本次校验失败 {len(problems)} 次，含补跑后通过的")
             report = "\n".join(filter(None, [*said, *problems, _report(db, rows, start, pages)]))
             if stuck:
-                raise ValueError(report)
+                raise brief_clients.InvalidItems(report)
             return report

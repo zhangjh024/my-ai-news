@@ -335,6 +335,18 @@ class LateItems(TestCase):
     def story(self, n, day):
         return Signal(str(n), f"Story {n}", f"https://example.org/{n}", f"{day}T10:00:00+00:00")
 
+    def test_late_bodies_and_first_sightings_obey_the_same_channel_filter(self):
+        since, start = "2026-12-21T00:00:00+00:00", "2026-12-17"
+        with database(self.directory) as db, db:
+            all_ids = judge.late(db, since, start)
+            news = {judge.item_id("news/n", "https://n.example/" + slug) for slug in ("late", "page")}
+            self.assertEqual(judge.late(db, since, start, skip=judge.DEDICATED), news)
+            self.assertEqual(judge.late(db, since, start, skip={"news"}), all_ids - news)
+            self.assertEqual(judge.late(db, since, start, {"jike"}), {judge.item_id("jike/a", "5")})
+            db.execute("UPDATE channel_entries SET item='invalid' WHERE feed='hn'")
+            self.assertEqual(judge.late(db, since, start, {"news"}), news)
+            self.assertEqual(judge.late(db, since, start, {"wechat"}), set())
+
     def test_only_what_came_in_since_and_lies_before_the_range(self):
         with read_database(self.directory) as db:
             found = judge.late(db, "2026-12-21T00:00:00+00:00", "2026-12-17")

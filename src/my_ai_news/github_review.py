@@ -50,7 +50,8 @@ def _reader(directory, client, *, readme=False):
     def read(task):
         return call(task, model, effort, output_schema=schema(readme=readme)), f"{model} {effort}", {}
 
-    return read, 1
+    # Only a scheduled first pass with spare capacity can overlap short descriptions.
+    return read, 1 if readme else (brief_clients.batch_slots() or 1)
 
 
 def _snapshot(directory, day):
@@ -72,8 +73,8 @@ def _snapshot(directory, day):
 
 
 def _plan(rows, db, version, recheck=None):
-    known = judge._known(db)
-    done, rules, groups = Counter(), [], defaultdict(list)
+    known = judge._known(db, feeds=FEEDS)
+    done, unknown, rules, groups = Counter(), Counter(), [], defaultdict(list)
     for m in rows:
         row, stale = judge.current(known, m, version)
         if recheck is not None:
@@ -84,6 +85,8 @@ def _plan(rows, db, version, recheck=None):
             recheck[m.id] = (row["id"], row["judged_at"])
         elif judge._settled(row, stale):
             done[row["label"]] += 1
+            if row["label"] == "?":
+                unknown[row["source"]] += 1
             continue
         elif rule := judge._rule(m):
             rules.append((m, rule))
@@ -92,7 +95,16 @@ def _plan(rows, db, version, recheck=None):
         # Only a stable repo ID and identical text can share a reading.
         key = m.uid if m.uid.startswith("id:") else m.id
         groups[key, m.digest].append(m)
-    return done, rules, list(groups.values())
+    return done, unknown, rules, list(groups.values())
+
+
+def _input(group, earlier, readme):
+    m = group[0]
+    item = dict(id=m.id, repo=m.title, material=m.text, level=m.level,
+                sources=[r.feed for r in group], previously_seen=m.uid in earlier)
+    if readme:
+        item.update(level="README", description=m.initial.text)
+    return item, len(json.dumps(item, ensure_ascii=False).encode()) if readme else 0
 
 
 def _tasks(groups, earlier, *, readme=False):
@@ -101,14 +113,7 @@ def _tasks(groups, earlier, *, readme=False):
         raise ValueError("没有 GitHub 筛选提示词")
     items, size = [], 0
     for group in groups:
-        m = group[0]
-        item = dict(id=m.id, repo=m.title, material=m.text, level=m.level,
-                    sources=[r.feed for r in group], previously_seen=m.uid in earlier)
-        if readme:
-            item.update(level="README", description=m.initial.text)
-        length = len(json.dumps(item, ensure_ascii=False).encode()) if readme else 0
-        if readme and length + len(instructions.encode()) + 128 > agent_files.MAX_BYTES:
-            raise ValueError(f"{m.title} README 超过单次任务上限，正文已保留，未截断送审")
+        item, length = _input(group, earlier, readme)
         if items and (len(items) >= (README_BATCH_SIZE if readme else BATCH_SIZE) or size + length > README_BATCH_BYTES):
             yield dict(instructions=instructions, items=items)
             items, size = [], 0
@@ -171,7 +176,7 @@ def _run(directory, db, day, version, earlier, groups, client, recheck, *, readm
             reviewer = model + " · GitHub README v1" + (" 复核" if force else "")
         with db:
             db.execute("BEGIN IMMEDIATE")
-            known = judge._known(db)
+            known = judge._known(db, feeds=FEEDS)
             db.execute(ANALYSIS)
             for row in result["items"]:
                 group = index[row["id"]]
@@ -234,6 +239,8 @@ def execute(directory, *, on=None, since=None, status=False, client=None, limit=
         return f"{since} 起没有 GitHub 观察日，未调用模型。"
     if status:
         return "\n\n".join(_execute(directory, day, True, client, limit, readme=readme) for day in days)
+    if since and brief_clients.batch_slots():
+        days.reverse()  # Keep old missing READMEs behind the current day's work too.
     # Don't hold the collector or a SQLite write transaction while calling the reader.
     with (directory / ".github-review.lock").open("a") as lock:
         try:
@@ -256,7 +263,7 @@ def execute(directory, *, on=None, since=None, status=False, client=None, limit=
                 # The reader itself gave out, and would do so for every later day. What was stored stays.
                 raise ValueError("\n\n".join([*reports, str(exc)])) from exc
         if left:
-            raise ValueError("\n\n".join(reports))
+            raise brief_clients.InvalidItems("\n\n".join(reports))
         return "\n\n".join(reports)
 
 
@@ -274,7 +281,7 @@ def _execute(directory, day, status, client, limit, targets=None, *, readme=Fals
         if readme:
             return _review_readmes(directory, db, day, version, earlier, rows, status, client, limit, bool(targets),
                                    fetcher)
-        done, rules, groups = _plan(rows, db, version, recheck)
+        done, unknown, rules, groups = _plan(rows, db, version, recheck)
         summary = f"GitHub {day} UTC 观察日，"
         if recheck:
             summary += f"指定复核 {len(groups)} 个项目，共 {len(rows)} 条已有模型判断。"
@@ -290,16 +297,17 @@ def _execute(directory, day, status, client, limit, targets=None, *, readme=Fals
                     judge.store_rule(db, m, version, stamp, rule)
             result = f"规则已写入 {len(rules)} 条。" if rules else ""
             if groups:
-                result += _run(directory, db, day, version, earlier, groups[:limit], client, recheck)
+                result += _run(directory, db, day, version, earlier, brief_clients.limited(groups, limit), client, recheck)
             else:
                 result += "未调用模型。"
             if groups:
                 _, _, latest = _snapshot(directory, day)
                 selected = {m.id for m in rows}
                 rows = [m for m in latest if m.id in selected]
-            done, _, _ = _plan(rows, db, version)
+            done, unknown, _, _ = _plan(rows, db, version)
         labels = "，".join(f"{name} {done[label]}" for label, name in judge.LABELS.items() if done[label])
-        return summary + "\n" + result + (f"\n当前生效 {labels}。" if labels else "")
+        return summary + "\n" + result + (f"\n当前生效 {labels}。" if labels else "") + (
+            "\n" + judge.github_unknowns(unknown) if unknown else "")
 
 
 def _readme_plan(rows, known, version, force=False):
@@ -326,19 +334,45 @@ def _readme_plan(rows, known, version, force=False):
 def _review_readmes(directory, db, day, version, earlier, rows, status, client, limit, force, fetcher=None):
     from . import github_readme
 
-    known = judge._known(db)
+    known = judge._known(db, feeds=FEEDS)
     before, pending, previous = _readme_plan(rows, known, version, force)
     needs = sum(not group[0].initial for group in pending)
     lines = [f"GitHub README {day} UTC 观察日，初筛入选 {sum(r['label']=='V' for r in before.values())} 条，"
              f"模型看不出 {sum(r['label']=='?' for r in before.values())} 条，"
              f"待补采 {needs} 组，已有正文待分析 {len(pending) - needs} 组。"]
+    if needs and not status and not force and (window := brief_clients.review_window()):
+        ready = github_readme.due(directory, pending, window)
+        if held := len(pending) - len(ready):
+            brief_clients._append_usage(dict(readme_waiting=held))
+            lines.append(f"{held} 组已核实页面没有可读 README，暂不重复请求。")
+        pending = ready
     if pending and not status:
-        selected = pending[:limit]
+        space = agent_files.MAX_BYTES - len(README_PROMPT.read_text(encoding="utf-8").strip().encode()) - 128
+        oversize = []
+
+        def fits(group):
+            if _input(group, earlier, True)[1] <= space:
+                return True
+            oversize.append(f"{group[0].title} README 超过单次任务上限，正文已保留，未截断送审")
+            return False
+
+        # A large cached README must not take the first slot on every limited run.
+        if limit and len(pending) > limit:
+            pending = github_readme.retry_order(directory, pending)
+        selected = []
+        for group in pending:
+            if not limit or not group[0].initial or fits(group):
+                selected.append(group)
+                if len(selected) == limit:
+                    break
+        brief_clients.log_limit(len(pending) - len(selected) - len(oversize))
         fetched, failures = github_readme.collect(directory, selected, client=fetcher)
+        if failures:
+            brief_clients._append_usage(dict(readme_failures=len(failures)))
         lines.append(f"补采成功 {fetched} 个仓库。")
         lines.extend(failures)
         _, _, rows = _snapshot(directory, day)
-        known = judge._known(db)
+        known = judge._known(db, feeds=FEEDS)
         current = {m.id: m for m in rows}
         ready = []
         for group in selected:
@@ -351,15 +385,20 @@ def _review_readmes(directory, db, day, version, earlier, rows, status, client, 
                 if (not stale and active and active["source"] == "model"
                         and previous[m.id] == (active["id"], active["judged_at"])):
                     valid.append(m)
-            if valid:
+            if valid and fits(valid):
                 ready.append(valid)
         if ready:
-            lines.append(_run(directory, db, day, version, earlier, ready, client, previous,
-                              readme=True, force=force))
-            known = judge._known(db)
+            try:
+                lines.append(_run(directory, db, day, version, earlier, ready, client, previous,
+                                  readme=True, force=force))
+            except brief_clients.InvalidItems as exc:
+                raise brief_clients.InvalidItems("\n".join([*lines, *oversize, str(exc)])) from exc
+            known = judge._known(db, feeds=FEEDS)
             _, _, rows = _snapshot(directory, day)
         else:
             lines.append("未调用模型。")
+        if oversize:
+            raise brief_clients.InvalidItems("\n".join([*lines, *oversize]))
     else:
         lines.append("未调用模型。")
     transitions = Counter()

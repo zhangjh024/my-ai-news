@@ -97,11 +97,22 @@ class Event:
         return min(stamps) if all(stamps) else None
 
 
-def observations(db, sources, snapshots=None):
+def channel_feeds(db, channels, skip=()):
+    """Resolve a channel filter once, before SQLite fetches any entry text. None means all feeds."""
+    if not channels and not skip:
+        return None
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='channel_entries'").fetchone():
+        return ()
+    return tuple(feed for feed, in db.execute("SELECT DISTINCT feed FROM channel_entries")
+                 if channel_for(feed) not in skip and (not channels or channel_for(feed) in channels))
+
+
+def observations(db, sources, snapshots=None, *, feeds=None):
     """Support the existing official archive before and after the first gather."""
     catalog = {s.id: s for s in sources if s.rule}
     verified = _verified_articles(db, catalog)
-    for row in db.execute("SELECT * FROM entries WHERE eligible_news(source,item) ORDER BY rowid"):
+    official = db.execute("SELECT * FROM entries WHERE eligible_news(source,item) ORDER BY rowid") if catalog else ()
+    for row in official:
         source = catalog.get(row["source"])
         if not source:
             continue
@@ -113,10 +124,10 @@ def observations(db, sources, snapshots=None):
         proof = verified.get(row["link"])
         yield Evidence("official/" + source.id, source.label, item, row["first_seen"], row["last_seen"],
                        proof["url"] if proof else "", proof["title"] if proof else "")
-    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='channel_entries'").fetchone():
+    if feeds == () or not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='channel_entries'").fetchone():
         return
     proofs = {}
-    if db.execute("PRAGMA table_info(paper_links)").fetchone():
+    if (feeds is None or "papers" in feeds) and db.execute("PRAGMA table_info(paper_links)").fetchone():
         for proof in db.execute("""
             SELECT p.*, r.observed FROM paper_links p JOIN channel_runs r ON p.run=r.id
             WHERE r.id IN (SELECT max(id) FROM channel_runs GROUP BY feed) AND r.status='ok'
@@ -126,11 +137,12 @@ def observations(db, sources, snapshots=None):
               "hn": "Hacker News", "v2ex": "V2EX", "linuxdo": "Linux.do", "forum/google": "Google AI 开发者论坛", "forum/grok": "Grok 社区论坛",
               "producthunt": "Product Hunt", "papers": "Hugging Face 每日论文",
               "hf-blog": "Hugging Face 博客", "models": "Hugging Face 热门模型", "news/the-verge": "The Verge"}
+    where, args = (" WHERE e.feed IN (SELECT value FROM json_each(?))", (json.dumps(feeds),)) if feeds is not None else ("", ())
     for row in db.execute("""
         SELECT e.feed, e.item, f.observed AS first_seen, l.observed, e.last_run
         FROM channel_entries e JOIN channel_runs f ON e.first_run=f.id
-        JOIN channel_runs l ON e.last_run=l.id ORDER BY e.rowid
-    """):
+        JOIN channel_runs l ON e.last_run=l.id
+    """ + where + " ORDER BY e.rowid", args):
         item = Signal(**json.loads(row["item"]))
         feed = row["feed"]
         # Rows saved by older runs stay out of results.
@@ -195,7 +207,7 @@ def _sole_page(ref):
 def _identity(ref, repo_ids, checked, published=frozenset()):
     item = ref.item
     if ref.feed == "models":
-        return ("model", item.metrics["group"])
+        return ("model", item.metrics.get("group") or item.uid)
     if ref.channel == "wechat":
         return ("wechat", item.uid)
     if ref.feed == "producthunt":
@@ -236,7 +248,7 @@ def _order(ref):
     # Prefer the original publisher over a discussion or a ranking. Keep every
     # headline, link and metric on the underlying observations.
     order = {"official": 0, "hf-blog": 1, "papers": 2, "github": 3, "wechat": 4, "news": 4}
-    derivative = ref.feed == "models" and ref.item.metrics["group"] != ref.item.uid
+    derivative = ref.feed == "models" and (ref.item.metrics.get("group") or ref.item.uid) != ref.item.uid
     # A post on X only points to the page it is grouped with, so it never speaks for the others.
     return (ref.channel == "x", bool(ref.item.metrics.get("review")), order.get(ref.channel, 5),
             ref.feed == "official/openai-community", derivative,

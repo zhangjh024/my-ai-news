@@ -259,29 +259,26 @@ def save(directory, bodies=(), tries=()):
 
     bodies hold (m, url, at, kind, text). tries hold (m, method, url, at, outcome, reason).
     """
-    # The pages are already read. Another channel's collection may be writing, so wait rather than lose them.
-    with state.database(directory, supplement=True, wait=600) as db:
-        db.executescript(SCHEMA)
-        with db:
-            before = db.total_changes
-            db.executemany("INSERT INTO community_bodies VALUES (?,?,?,?,?,?,?) "
-                           "ON CONFLICT(feed,uid,base_digest) DO UPDATE SET "
-                           "body=excluded.body,observed=excluded.observed "
-                           "WHERE excluded.kind='即刻原文' AND excluded.body<>community_bodies.body",
-                           [(m.feed, m.uid, m.digest, url, at, kind, _content(text))
-                            for m, url, at, kind, text in bodies])
-            added = db.total_changes - before
-            db.executemany("INSERT INTO community_body_attempts(feed,uid,base_digest,at,method,url,outcome,reason) "
-                           "VALUES (?,?,?,?,?,?,?,?)",
-                           [(m.feed, m.uid, m.digest, at, method, url, outcome, reason[:200])
-                            for m, method, url, at, outcome, reason in tries])
+    values = [(m.feed, m.uid, m.digest, url, at, kind, _content(text))
+              for m, url, at, kind, text in bodies]
+    with state.evidence(directory, SCHEMA) as db:
+        before = db.total_changes
+        db.executemany("INSERT INTO community_bodies VALUES (?,?,?,?,?,?,?) "
+                       "ON CONFLICT(feed,uid,base_digest) DO UPDATE SET "
+                       "body=excluded.body,observed=excluded.observed "
+                       "WHERE excluded.kind='即刻原文' AND excluded.body<>community_bodies.body", values)
+        added = db.total_changes - before
+        db.executemany("INSERT INTO community_body_attempts(feed,uid,base_digest,at,method,url,outcome,reason) "
+                       "VALUES (?,?,?,?,?,?,?,?)",
+                       [(m.feed, m.uid, m.digest, at, method, url, outcome, reason[:200])
+                        for m, method, url, at, outcome, reason in tries])
         return added
 
 
 def attempts(db):
     """Failed automatic tries in a row, then when and how the latest try ended.
 
-    Kept for each post with its material, and under ("url", address) for each page the program asked for:
+    Keep each post's history. Automatic tries and final results also apply to the URL itself:
     two posts can link to one page, and a post can change its title.
     """
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='community_body_attempts'").fetchone():
@@ -289,19 +286,24 @@ def attempts(db):
     found = {}
     for feed, uid, digest, at, method, url, outcome, reason in db.execute(
             "SELECT feed,uid,base_digest,at,method,url,outcome,reason FROM community_body_attempts ORDER BY id"):
-        for key in ((feed, uid, digest), *[("url", url)] * (method == "自动")):
+        keys = [(feed, uid, digest)]
+        # A browser can confirm that the same URL is gone or has no text.
+        # This stops automatic reads without spending an automatic attempt.
+        if method == "自动" or outcome in FINAL:
+            keys.append(("url", url))
+        for key in keys:
             failed = 0 if outcome == OK else found.get(key, (0,))[0] + (method == "自动")
             found[key] = (failed, at, outcome, reason)
     return found
 
 
 def cooling(db, at):
-    """Sites that refused the program a short while ago. All their pages wait, not just the one that was asked for."""
+    """A refusal in the browser or the collector puts the whole host on hold."""
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='community_body_attempts'").fetchone():
         return set()
     return {urlsplit(url).hostname for url, in db.execute(
-        "SELECT url FROM community_body_attempts WHERE method='自动' AND outcome=? AND at>?",
-        (BLOCKED, (at - WAIT).isoformat(timespec="seconds")))}
+        "SELECT url FROM community_body_attempts WHERE outcome=? AND julianday(at)>julianday(?)",
+        (BLOCKED, (at - WAIT).isoformat()))}
 
 
 def due(last, at, force=False):

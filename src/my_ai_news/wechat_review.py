@@ -17,7 +17,7 @@ import unicodedata
 
 from . import agent_files, brief_clients, catalog, judge, reader_zh, state
 from .brief_clients import InvalidOutput
-from .events import observations
+from .events import channel_feeds, observations
 from .http import CollectionError
 from .items import clean
 from .paper_prompts import TEXT, _array, _object
@@ -156,35 +156,25 @@ def _plan(directory, since=None, exported=(), late_since=None) -> Plan:
     except (OSError, ValueError) as exc:
         raise ValueError(f"读不了已有的中文提炼 {reader_zh.BRIEFS}，为免重写已有标题，这次没有处理。{exc}") from exc
     with state.read_database(directory) as raw:
-        every = {judge.item_id(ref.feed, ref.item.uid): ref for ref in observations(raw, [])
-                 if ref.channel == "wechat"}
+        feeds = channel_feeds(raw, {"wechat"})
+        every = {judge.item_id(ref.feed, ref.item.uid): ref for ref in observations(raw, [], feeds=feeds)}
         # The range decides, with or without a title. Only an article handed out in a task file
         # is still expected back after the range has moved on.
         also = every.keys() & set(exported)
         if late_since:
-            also |= every.keys() & judge.late(raw, late_since, plan.start)
-        rows = list(judge.materials(raw, [], plan.start, plan.end, {"wechat"}, also=also))
-    with judge.screened(directory, create=False) as db:
-        known = judge._known(db)
-    waiting, scope = [], set()
-    for m in rows:
-        row, stale = judge.current(known, m, plan.version)
-        if judge._settled(row, stale):
-            plan.labels[row["label"]] += 1
+            also |= every.keys() & judge.late(raw, late_since, plan.start, {"wechat"})
+        with judge.screened(directory, create=False) as db:
+            known = judge._known(db, feeds=feeds)
+        scope = set()
+        for m in judge.materials(raw, [], plan.start, plan.end, {"wechat"}, also=also):
             scope.add(m.id)
-        else:
-            waiting.append(m)
-    # The reader decides whether a saved title still describes the article, so ask it, but only when one is waiting.
-    details = _details(directory) if any(m.id in cache for m in waiting) else {}
-    for m in waiting:
-        brief = cache.get(m.id)
-        if brief and (m.id not in details or brief["digest"] != reader_zh.brief_digest(details[m.id])):
-            brief = None
-        scope.add(m.id)
-        if _bare(m):
-            plan.bare.append(m)
-        else:
-            plan.jobs.append(Job(m, brief))
+            row, stale = judge.current(known, m, plan.version)
+            if judge._settled(row, stale):
+                plan.labels[row["label"]] += 1
+            elif _bare(m):
+                plan.bare.append(m)
+            else:
+                plan.jobs.append(Job(m, _cached_brief(raw, m, cache)))
     plan.jobs.sort(key=lambda job: job.m.id)
     plan.jobs.sort(key=lambda job: job.m.day, reverse=True)
     plan.jobs.sort(key=lambda job: bool(job.brief))
@@ -195,9 +185,19 @@ def _plan(directory, since=None, exported=(), late_since=None) -> Plan:
     return plan
 
 
-def _details(directory):
-    from .web import Library
-    return {key: entry.detail for key, entry in Library(directory).entries.items()}
+def _cached_brief(raw, m, cache):
+    """Only articles with a saved brief need the untrimmed body that the reader hashed."""
+    brief = cache.get(m.id)
+    if not brief:
+        return None
+    row = raw.execute("SELECT body FROM channel_bodies WHERE feed=? AND uid=?", (m.feed, m.uid)).fetchone()
+    if not row:
+        return None
+    body = row["body"]
+    preview = reader_zh.preview(body, m.level, feed=m.feed, title=m.title)
+    detail = dict(id=m.id, origin=m.origin, url=m.url, published=m.published, level=m.level,
+                  title=m.title, preview=preview, body=body)
+    return brief if brief["digest"] == reader_zh.brief_digest(detail) else None
 
 
 def _tasks(jobs, rules, oversize):
@@ -218,6 +218,15 @@ def _tasks(jobs, rules, oversize):
         mode = job.mode
     if batch:
         yield dict(instructions=rules, schema=OUTPUT, items=batch)
+
+
+def _complete(jobs):
+    """Keep the exact byte and mode boundaries. Only the last batch could still grow."""
+    batches = list(_tasks(jobs, instructions(), []))
+    if batches and len(batches[-1]["items"]) < MAX_ARTICLES:
+        batches.pop()
+    tokens = {item["id"] for batch in batches for item in batch["items"]}
+    return brief_clients.streamed([j for j in jobs if j.token in tokens])
 
 
 def prompt(task) -> str:
@@ -244,15 +253,6 @@ def _reader(client, model, effort):
         return result, f"{model} {effort}", {}
 
     return read, WORKERS, f"{model} {effort}"
-
-
-def _in_order(task, result):
-    """A changed order is harmless. A mixed-up id is caught, because every row must quote its own article."""
-    rows = result.get("items") if isinstance(result, dict) else None
-    if isinstance(rows, list) and all(isinstance(row, dict) and isinstance(row.get("id"), str) for row in rows):
-        places = {item["id"]: n for n, item in enumerate(task["items"])}
-        rows.sort(key=lambda row: places.get(row["id"], len(places)))
-    return result
 
 
 def _key(text):
@@ -285,6 +285,21 @@ class _Source:
                 return text[places[at]:places[at + len(wanted) - 1] + 1]
         return None
 
+    def subject(self, name):
+        """Use a cited work's main title only if the publisher explicitly gives the entire title."""
+        literal = self.span(name)
+        if not literal or len(literal) <= judge.SUBJECT_LENGTH:
+            return literal or name
+        # Never cut an arbitrary string at character 80 or rescue an invented subtitle.
+        main, sep, subtitle = literal.partition(": ")
+        if (sep and 2 <= len(main) <= judge.SUBJECT_LENGTH and main == main.strip()
+                and subtitle.strip() and "\n" not in literal):
+            for line in self.parts[0][0].splitlines():
+                field = re.fullmatch(r"(?:论文标题|论文题目|书名)\s*[:：]\s*(.+)", line.strip())
+                if field and field[1] == literal:
+                    return main
+        return literal
+
 
 def _check(job, row):
     """The judgment as it will be stored, and the sentence it rests on."""
@@ -301,7 +316,7 @@ def _check(job, row):
     source = _Source(m)
     quote = clean(source.span(quote, 2) or quote)  # One line, like the quotes kept with each fact.
     if isinstance(value["subjects"], list):
-        value["subjects"] = [source.span(name) or name for name in value["subjects"]]
+        value["subjects"] = [source.subject(name) for name in value["subjects"]]
     if isinstance(value["facts"], list):
         value["facts"] = [dict(fact, quote=source.span(fact["quote"], 2) or fact["quote"])
                           if isinstance(fact, dict) and "quote" in fact else fact for fact in value["facts"]]
@@ -376,7 +391,7 @@ def _run(db, plan, jobs, client, model, effort):
         except (OSError, ValueError, CollectionError) as exc:
             broken.append((task, str(exc)))
             raise
-        return _in_order(task, result), used, tokens
+        return brief_clients.in_order(task, result), used, tokens
 
     def check(task, result):
         _check(by_token[task["items"][0]["id"]], result["items"][0])
@@ -400,10 +415,15 @@ def _run(db, plan, jobs, client, model, effort):
                     _fail(db, by_token[item["id"]].m, attempt, getattr(issue, "field", "result"),
                           getattr(issue, "reason", str(issue)), used or name)
 
+    rules = instructions()
+
+    def rebatch(rows):
+        return _tasks((by_token[row["id"]] for row in rows), rules, oversize)
+
     failed = None
     try:
-        summary = brief_clients.run_batches(_tasks(jobs, instructions(), oversize), guarded, workers, write, check,
-                                            "公众号全文处理", defer_invalid=True, on_invalid=record)
+        summary = brief_clients.run_batches(_tasks(jobs, rules, oversize), guarded, workers, write, check,
+                                            "公众号全文处理", defer_invalid=True, on_invalid=record, rebatch=rebatch)
     except brief_clients.InvalidItems as exc:
         failed = summary = str(exc)
     finally:
@@ -417,7 +437,7 @@ def _run(db, plan, jobs, client, model, effort):
     lines += [f"  没通过校验：{by_token[key].m.title}（{key[:12]}） {issue}" for key, issue in problems.items()]
     lines += [f"  太长没有送出：{job.m.title}（{job.m.id}）" for job in oversize]
     if failed or oversize:
-        raise ValueError("\n".join(lines))
+        raise brief_clients.InvalidItems("\n".join(lines))
     return "\n".join(lines)
 
 
@@ -464,8 +484,9 @@ def _import(directory, db, plan, path, model):
         raise ValueError("结果应为 items 数组，且不多于导出的篇数")
     wanted = {item["id"] for item in live["items"]}
     passed = {item["id"] for item in task["items"]} - wanted
-    output = _in_order(live, dict(items=[row for row in rows
-                                         if not (isinstance(row, dict) and row.get("id") in passed)]))
+    kept = [row for row in rows if not (isinstance(row, dict) and isinstance(row.get("id"), str)
+                                        and row["id"] in passed)]
+    output = brief_clients.in_order(live, dict(items=kept))
 
     def check(one, result):
         _check(by_token[one["items"][0]["id"]], result["items"][0])
@@ -568,14 +589,31 @@ def execute(directory, *, client=None, model=None, effort=None, since=None, limi
                 head += f"已按规则记录 {ruled} 篇。"
             if export:
                 return head + "\n" + _export(directory, db, plan, limit)
+            if window := brief_clients.review_window():
+                failed = set(map(tuple, db.execute(
+                    "SELECT feed,uid,material FROM wechat_failures WHERE attempt=2 AND created_at>=? AND prompt=?",
+                    (window, VERSION))))
+                plan.jobs[:] = brief_clients.after_failures(plan.jobs, failed, lambda j: (j.m.feed, j.m.uid, j.m.digest))
             if not plan.jobs:
                 return head + "未调用模型。"
-            jobs = plan.jobs[:limit]
+            # Keep the planned order for ties. A failed login says nothing about the article.
+            if limit and len(plan.jobs) > limit:
+                misses = Counter(tuple(row) for row in db.execute(
+                    "SELECT feed,uid,material FROM wechat_failures WHERE prompt=? AND (attempt=2 OR field='text')",
+                    (VERSION,)))
+                if misses:
+                    plan.jobs.sort(key=lambda job: misses[job.m.feed, job.m.uid, job.m.digest])
+            if brief_clients.collecting():
+                jobs = _complete(plan.jobs[:limit])
+                if not jobs:
+                    return head + "等采集完成后处理余下文章，未调用模型。"
+            else:
+                jobs = brief_clients.limited(plan.jobs, limit)
             print(f"{head}\n本次用 {client} 处理 {len(jobs)} 篇，每批最多 {MAX_ARTICLES} 篇。中途停下也会保留已处理的。",
                   file=sys.stderr, flush=True)
             later = len(plan.jobs) - len(jobs)
             note = f"\n还有 {later} 篇没处理，去掉 --limit 可以接着跑完。" if later else ""
             try:
                 return _run(db, plan, jobs, client, model, effort) + note
-            except ValueError as exc:
-                raise ValueError(str(exc) + note) from exc
+            except brief_clients.InvalidItems as exc:
+                raise brief_clients.InvalidItems(str(exc) + note) from exc

@@ -5,7 +5,7 @@ The same quantity written another way passes: "seven" as 7, 600K as 60 万, "38-
 another size (6 万 for 600K), and one in another known unit (15 秒 for 15%).
 """
 
-from decimal import Decimal, InvalidOperation
+from decimal import MAX_EMAX, MIN_EMIN, Decimal, DecimalException, Inexact, InvalidOperation, localcontext
 import re
 
 from .brief_clients import InvalidOutput
@@ -16,13 +16,20 @@ _VERSION = re.compile(r"""
         (?:gpt|chatgpt|claude|opus|sonnet|haiku|fable|mythos|gemini|llama|qwen|deepseek|gemma|mistral|phi|grok)
         [\s_‐‑–-]*(?:v|r)?\d+(?:\.\d+)*[a-z]?(?:-\d+(?:\.\d+)?[bmt])?
         | (?:[a-z][a-z0-9_-]*[-_])?v\d+(?:\.\d+)*
-        | (?-i:[A-Z])[a-z_]+[-_]?\d+(?:\.\d+)+[a-z]?
+        | (?-i:[A-Z])[a-z_]+[-_]?\d+(?:\.\d+)+[a-z]?(?P<size>-\d+(?:\.\d+)?(?-i:[BMT]))?
         | o[134]
     )(?![a-z0-9])
 """, re.IGNORECASE | re.ASCII | re.VERBOSE)
 # No sign is read. "Degrades by -11.7 points" is 下降 11.7 分 in Chinese, and which way a figure points is
 # said in words on both sides, which no comparison of numbers can check.
 _NUMBER = re.compile(r"(?:(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.\d+)?|\.\d+)(?:[eE][+\-]?\d+)?")
+# "A 2.3--24.1 times reduction" can be reported as a remaining fraction of the original.
+# Require the same factor or pair of factors, the direction, and an explicit comparison.
+_FACTOR = r"([0-9]+(?:\.[0-9]+)?)"
+_REDUCTION = re.compile(r"(?<![\w./+-])" + _FACTOR + r"(?:\s*(?:--?|–|—|to)\s*" + _FACTOR
+                        + r")?\s*(?:times|[x×]|-fold)\s+reduction\b", re.IGNORECASE)
+_REMAINS = re.compile(r"(?:降到|降至|减至|减少到|减少至|缩减到|缩减至)(?:原来|对照|基线|原先)的\s*1\s*/\s*" + _FACTOR
+                      + r"(?:\s*(?:至|到|~|～|–|—|-)\s*1\s*/\s*" + _FACTOR + r")?(?=\s*(?:$|[，。；,;)）]))")
 # name: (kind, how many of the kind's base one of it is, other spellings). Kind "" is a plain count, whose
 # unit only says how large the number is. Two figures of one kind agree when they come to the same amount.
 _UNITS = {
@@ -77,10 +84,17 @@ def _digits(match):
     return "2 times" if match["twice"] else "3 times"
 
 
-def _figures(text, field, quote=False):
+def _figures(text, field, quote=False, *, variants=()):
     """Resolve each number's explicit or shared unit. Read spelled-out numbers only in quotes,
     so a reading which names a "one-shot" method owes no figure for it."""
-    text = _VERSION.sub(" ", text).replace(r"\%", "%").replace(r"\times", "×")
+    def mask(match):
+        # A generic dotted name is weaker evidence than a known family. Keep the size as a
+        # number unless the abstract actually names that exact variant, including its suffix.
+        if match["size"] and not quote and match[0] not in variants:
+            return " " + match["size"]
+        return " "
+
+    text = _VERSION.sub(mask, text).replace(r"\%", "%").replace(r"\times", "×")
     if quote:
         text = _SPELLED.sub(_digits, text)
     rows = []
@@ -110,7 +124,18 @@ def _same(found, held):
     (a, m), (b, n) = found, held
     (kind, size), (other, scale) = (_UNITS[m][:2] if m else ("", 1)), (_UNITS[n][:2] if n else ("", 1))
     if kind == other:
-        return a * size == b * scale
+        if size == scale:
+            return a == b
+        # A scale factor has at most 13 significant digits. Default Decimal precision
+        # can round two distinct large measurements to the same value.
+        with localcontext() as ctx:
+            ctx.prec = max(len(a.as_tuple().digits), len(b.as_tuple().digits)) + 13
+            ctx.Emax, ctx.Emin = MAX_EMAX, MIN_EMIN
+            ctx.traps[Inexact] = True
+            try:
+                return a * size == b * scale
+            except DecimalException:
+                return False  # Another figure in this quote could still match exactly.
     if not m or not n:
         # One side names no unit this program knows: 每秒 30 帧 for 30 fps, 24.5% for a bare 24.5 that
         # stands beside other percentages. Only the number can be compared.
@@ -118,9 +143,27 @@ def _same(found, held):
     return {kind, other} == {"pp", "points"} and a == b  # Points of accuracy are percentage points.
 
 
-def check_numbers(finding, quote, field):
+def _equivalent_factors(finding, quote):
+    def factors(match):
+        return tuple(Decimal(n) for n in match.groups() if n)
+
+    reductions = {factors(m) for m in _REDUCTION.finditer(quote)}
+
+    def compare(match):
+        values = factors(match)
+        if values not in reductions or min(values) <= 1:
+            return match[0]
+        return " 到 ".join(n + "倍" for n in match.groups() if n)
+
+    return _REMAINS.sub(compare, finding)
+
+
+def check_numbers(finding, quote, field, *, abstract=""):
+    variants = {m[0] for m in _VERSION.finditer(abstract or quote) if m["size"]}
+    if "/" in finding:
+        finding = _equivalent_factors(finding, quote)
     evidence = {(number, unit) for number, _, units in _figures(quote, field, quote=True) for unit in units}
-    for number, own, units in _figures(finding, field):
+    for number, own, units in _figures(finding, field, variants=variants):
         if any(_same((number, unit), held) for unit in units for held in evidence):
             continue
         same = sorted({unit or "无已识别单位" for held, unit in evidence if held == number})

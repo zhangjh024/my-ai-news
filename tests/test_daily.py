@@ -1463,13 +1463,19 @@ class Usage(TestCase):
                 raise ValueError("Codex 未完成，退出码 1")
 
             with patch.dict(os.environ, {"MY_AI_NEWS_USAGE": str(path)}):
-                go()
+                with patch.object(brief_clients, "time") as clock:
+                    clock.monotonic.side_effect = [100, 101.04, 101.08, 101.08]
+                    summary = go()
+                self.assertIn("已报告输入 14 token", summary)
+                self.assertNotIn("输出 0", summary)
                 with self.assertRaises(ValueError):  # A failed run still says what it spent.
                     brief_clients.run_batches(iter([dict(items=[dict(id="x")])]), down, 1, lambda *a: 0,
                                               lambda *a: None, "失败的")
             rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
-            self.assertEqual([(row["label"], row["calls"], row["applied"]) for row in rows], [("试跑", 2, 3), ("失败的", 1, 0)])
-            self.assertEqual(rows[0]["input_tokens"], 14)
+            self.assertEqual([(row["label"], row["calls"], row["applied"]) for row in rows],
+                             [("试跑", 1, 2), ("试跑", 1, 1), ("失败的", 1, 0)])
+            self.assertEqual([row.get("input_tokens") for row in rows], [7, 7, None])
+            self.assertAlmostEqual(sum(row["seconds"] for row in rows[:2]), 1.1)
             path.unlink()
             with patch.dict(os.environ):
                 os.environ.pop("MY_AI_NEWS_USAGE", None)

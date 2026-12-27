@@ -2,7 +2,7 @@
 
 from collections import Counter
 from datetime import datetime, timezone
-import fcntl
+from itertools import islice
 import json
 import re
 import sys
@@ -52,18 +52,16 @@ def _reader(client):
             result = call(prompt, model, effort, output_schema=_object(items=_array(ROW)), timeout=600)
         except CollectionError as exc:
             raise InvalidOutput("result", str(exc)) from exc
-        # A changed order is harmless. A mixed-up id is caught because each row must quote its own item.
-        if isinstance(rows := result.get("items"), list) and all(isinstance(row, dict) for row in rows):
-            places = {item["id"]: n for n, item in enumerate(task["items"])}
-            rows.sort(key=lambda row: places.get(row.get("id"), len(places)))
-        return result, f"{model} {effort}", {}
+        return brief_clients.in_order(task, result), f"{model} {effort}", {}
 
     return read
 
 
 def _check(record, row):
-    if set(row) != set(ROW["properties"]):
+    if not isinstance(row, dict) or set(row) != set(ROW["properties"]):
         raise ValueError("字段和约定不符")
+    if not isinstance(row["title_zh"], str):
+        raise ValueError("title_zh 应为中文标题")
     return judge._check(row, {record["id"]: record})
 
 
@@ -77,7 +75,9 @@ def _run(db, pending, version, client, read, *, news=False):
     model_name = "本机 API" if client == "local" else " ".join(models[client])
     print(f"{name} 使用 {model_name} 判断 {len(records)} 条，分 {-(-len(records) // BATCH)} 批。"
           "中途停下也会保留已判断的。", file=sys.stderr, flush=True)
-    tasks = (dict(items=records[n:n + BATCH]) for n in range(0, len(records), BATCH))
+    def batches(rows):
+        return (dict(items=rows[n:n + BATCH]) for n in range(0, len(rows), BATCH))
+
     labels, problems, done = Counter(), {}, 0
 
     def checked_row(record, row):
@@ -117,8 +117,8 @@ def _run(db, pending, version, client, read, *, news=False):
 
     failed = None
     try:
-        summary = brief_clients.run_batches(tasks, read, WORKERS, write, check, name,
-                                            defer_invalid=True, on_invalid=note)
+        summary = brief_clients.run_batches(batches(records), read, WORKERS, write, check, name,
+                                            defer_invalid=True, on_invalid=note, rebatch=batches)
     except brief_clients.InvalidItems as exc:
         failed = summary = str(exc)
     names = {k: k for k in (*news_review.DECISIONS, "需补读")} if news else judge.LABELS
@@ -130,10 +130,15 @@ def _run(db, pending, version, client, read, *, news=False):
     return "\n".join(lines)
 
 
-def execute(directory, *, since=None, channels=None, client=None, limit=None, news_sites=None, late_since=None):
+def execute(directory, *, since=None, channels=None, client=None, limit=None, news_limit=None, news_sites=None,
+            late_since=None, include_listings=False):
     """late_since also takes what only came in since that moment, however old its own day is."""
     if limit is not None and limit < 1:
         raise ValueError("--limit 必须为正整数")
+    if news_limit is not None and news_limit < 1:
+        raise ValueError("--news-limit 必须为正整数")
+    if include_listings and (set(channels or ()) != {"news"} or news_sites is not None):
+        raise ValueError("--include-listings 只用于 --channel news")
     if own := dict.fromkeys(f"./news {judge.DEDICATED[c]}" for c in channels or () if c in judge.DEDICATED):
         raise ValueError("官网、GitHub、论文、公众号和社区有单独的命令，请用 " + "、".join(own))
     client = client or DEFAULT
@@ -142,18 +147,25 @@ def execute(directory, *, since=None, channels=None, client=None, limit=None, ne
     version = judge.standard()
     start, end = judge._window(datetime.now(timezone.utc), since)
     with state.read_database(directory) as raw:
-        also = judge.late(raw, late_since, start) if late_since else ()
+        scope = {"news"} if news_sites is not None else channels
+        also = judge.late(raw, late_since, start, scope, skip=judge.DEDICATED) if late_since else ()
         if news_sites is not None:
             rows = news_review.articles(raw, start, end, news_sites, also=also)
         else:
-            rows = list(judge.materials(raw, [], start, end, channels, skip=judge.DEDICATED, also=also, ready=True))
-    with (directory / ".judge.lock").open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise ValueError("已有通用筛选任务在运行") from exc
+            rows = list(judge.materials(raw, [], start, end, channels, skip=judge.DEDICATED, also=also,
+                                        ready=not include_listings))
+    with judge.review_lock(directory, "judge", scope, "已有通用筛选任务在运行"):
         with judge.screened(directory) as db:
-            pending, ruled, settled = judge.waiting(rows, judge._known(db), version, news_v2=True)
+            known = judge._known(db)
+            pending, ruled, settled = judge.waiting(rows, known, version, news_v2=True)
+            # Techmeme runs every half hour. A bad quote that already failed its targeted retry
+            # must not spend two more calls on every pulse. Edited material remains eligible.
+            window = brief_clients.review_window()
+            if window and channels == ["news"] and db.execute("PRAGMA table_info(news_validation_errors)").fetchone():
+                failed = set(map(tuple, db.execute(
+                    "SELECT item_id,material FROM news_validation_errors WHERE attempt=2 AND at>=? AND standard=?",
+                    (window, judge.NEWS_STANDARD))))
+                pending = brief_clients.after_failures(pending, failed, lambda m: (m.id, m.digest))
             stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
             with db:
                 for item, rule in ruled:
@@ -161,7 +173,19 @@ def execute(directory, *, since=None, channels=None, client=None, limit=None, ne
             # Newest first, so an interrupted run has covered the latest days. The id is a hash and mixes the channels.
             pending.sort(key=lambda m: m.id)
             pending.sort(key=lambda m: m.day, reverse=True)
-            total, pending = len(pending), [m.initial or m for m in pending[:limit]]
+            if include_listings:
+                # A first reading gets the available slots before rechecking a supplemented article.
+                pending.sort(key=lambda m: (m.feed, m.uid) in known)
+            total = len(pending)
+            if news_limit is not None:
+                # The news allowance is part of the shared budget, even after a client override.
+                allowed = set(islice((m.id for m in pending if m.channel == "news"), news_limit))
+                pending = [m for m in pending if m.channel != "news" or m.id in allowed]
+            pending = [m.initial or m for m in pending[:limit]]
+            if channels == ["x"] and brief_clients.collecting():
+                pending = brief_clients.streamed(pending[:len(pending) // BATCH * BATCH])
+            else:
+                brief_clients.log_limit(total - len(pending))
             scope = "新闻 V2" if channels == ["news"] else f"标准版本 {version}，新闻单独用 V2"
             head = (f"{scope}，范围 {start} 至 {end} UTC。"
                     f"已有判断 {settled} 条，规则预筛 {len(ruled)} 条，待判断 {total} 条。")
@@ -184,7 +208,7 @@ def execute(directory, *, since=None, channels=None, client=None, limit=None, ne
                     reports.append(str(exc))
                     left = True
             if total > len(pending):
-                reports.append(f"还有 {total - len(pending)} 条没判断，去掉 --limit 可以接着跑完。")
+                reports.append(f"还有 {total - len(pending)} 条没判断，下次运行接着处理。")
             if left:
-                raise ValueError("\n".join(reports))
+                raise brief_clients.InvalidItems("\n".join(reports))
             return "\n".join(reports)

@@ -1,6 +1,6 @@
 """Non-interactive readers. Only the parent process writes project data."""
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from itertools import islice
 import json
 import os
@@ -51,6 +51,23 @@ def codex_login(options):
         raise ValueError("未确认 Codex 使用 ChatGPT 订阅，请在终端运行 codex login")
 
 
+def _codex_usage(stream):
+    """Keep only the counters. The event stream itself can contain the entire prompt and answer."""
+    for line in (stream or "").splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict) or event.get("type") != "turn.completed":
+            continue
+        usage = event.get("usage")
+        if isinstance(usage, dict):
+            counts = {k: usage[k] for k in ("input_tokens", "cached_input_tokens", "output_tokens")
+                      if type(usage.get(k)) is int and usage[k] >= 0}
+            if counts:
+                _append_usage(counts)
+
+
 def codex(task, model, effort, *, output_schema=None, timeout=600):
     with TemporaryDirectory() as folder:
         options = _options(folder)
@@ -65,7 +82,11 @@ def codex(task, model, effort, *, output_schema=None, timeout=600):
                    "-c", 'web_search="disabled"', "--output-schema", str(spec), "-o", str(path)]
             for feature in ("shell_tool", "unified_exec", "shell_snapshot", "multi_agent", "apps", "plugins", "memories"):
                 cmd.extend(["--disable", feature])
+            if os.environ.get("MY_AI_NEWS_USAGE"):
+                cmd.append("--json")
             result = subprocess.run([*cmd, "-"], input=_stdin(task), timeout=timeout, **options)
+            if "--json" in cmd:
+                _codex_usage(result.stdout)
         except subprocess.TimeoutExpired as exc:
             raise ValueError("Codex 超时，未更新缓存") from exc
         if result.returncode:
@@ -167,6 +188,20 @@ def local(path, task, *, timeout=600):
     return output, model, usage
 
 
+def in_order(task, result):
+    """For reviews that accept reordered rows. Leave malformed IDs for _partition to reject individually."""
+    rows = result.get("items") if isinstance(result, dict) else None
+    if isinstance(rows, list):
+        places = {item["id"]: n for n, item in enumerate(task["items"])}
+
+        def position(row):
+            key = row.get("id") if isinstance(row, dict) else None
+            return places.get(key, len(places)) if isinstance(key, str) else len(places)
+
+        rows.sort(key=position)
+    return result
+
+
 def _partition(task, output, validate, label):
     """Keep only unambiguous valid rows. Never infer an ID from position or title."""
     if not isinstance(output, dict) or set(output) != {"items"} or not isinstance(output["items"], list):
@@ -199,47 +234,132 @@ def _partition(task, output, validate, label):
 
 
 class InvalidItems(ValueError):
-    """The client ran successfully, but some rows still failed validation after retry."""
+    """All batches were tried. Some rows failed validation or exceeded the input limit."""
 
 
 def _log_usage(label, calls, seconds, applied, usage):
     """Whoever started this command may ask what it cost. The file is named by them and only ever added to."""
+    if calls:
+        record = dict(usage, label=label, calls=calls, seconds=round(seconds, 1))
+        if applied is not None:
+            record["applied"] = applied
+            if applied and batch_slots():
+                record["written_at"] = int(time.time())
+        _append_usage(record)
+
+
+def log_failure(exc):
+    """Tell the daily runner whether any batches went untried. Keep the public CLI's exit status."""
+    _append_usage(dict(review_failure="partial" if isinstance(exc, InvalidItems) else "error",
+                       calls=0, seconds=0, applied=0))
+
+
+def log_limit(remaining):
+    """Work held by the configured cap at selection time. It's neither a failure nor a request."""
+    if remaining > 0:
+        _append_usage(dict(held_by_limit=remaining))
+
+
+def limited(items, limit):
+    selected = items[:limit]
+    log_limit(len(items) - len(selected))
+    return selected
+
+
+def review_window():
+    """Only the automatic queue postpones a second failed validation until the next sweep."""
+    return os.environ.get("MY_AI_NEWS_REVIEW_WINDOW", "")
+
+
+def collecting():
+    """A scheduled collector is still adding accounts. Leave a short last batch for the final pass."""
+    return os.environ.get("MY_AI_NEWS_FULL_BATCHES") == "1"
+
+
+def streamed(items):
+    """Charge an early pass against the same item allowance, including attempts that may fail."""
+    _append_usage({"streamed": len(items)})
+    return items
+
+
+def after_failures(items, failed, key):
+    """Set aside an unchanged input that already failed both tries, never consume a new item's place."""
+    if not failed:
+        return items
+    ready = [item for item in items if key(item) not in failed]
+    if len(ready) < len(items):
+        _append_usage(dict(held_by_validation=len(items) - len(ready)))
+    return ready
+
+
+def _append_usage(record):
     path = os.environ.get("MY_AI_NEWS_USAGE")
-    if not path or not calls:
+    if not path:
         return
     try:
         with open(path, "a", encoding="utf-8") as file:
-            file.write(json.dumps(dict(usage, label=label, calls=calls, seconds=round(seconds, 1), applied=applied),
-                                  ensure_ascii=False) + "\n")
+            file.write(json.dumps(record, ensure_ascii=False) + "\n")
     except OSError:
         pass  # Keeping count must never cost a result.
 
 
-def run_batches(tasks, read, workers, write, validate, label, *, defer_invalid=False, on_invalid=None):
+def batch_slots():
+    """How many calls the queue assigned to this stage, or zero for a manual run."""
+    cap = os.environ.get("MY_AI_NEWS_BATCH_WORKERS", "")
+    return int(cap) if cap in ("1", "2", "3") else 0
+
+
+def concurrency(workers):
+    """Concurrent channels share a subscription. Never exceed either limit."""
+    return min(batch_slots() or workers, workers)
+
+
+def _rounds(tasks, workers, automatic):
+    """In scheduled work send unread material before spending another call on individual failures."""
+    if automatic:
+        yield tasks
+    else:
+        stream = iter(tasks)
+        while wave := list(islice(stream, workers)):
+            yield wave
+
+
+def _dispatch(tasks, pool, read, workers, automatic, errors):
+    """Refill a free worker without waiting for another slow call. Drain in-flight work on failure."""
+    remaining = enumerate(tasks)
+    active = {}
+    while True:
+        if not errors:
+            for index, task in islice(remaining, workers - len(active)):
+                active[pool.submit(read, task)] = index, task
+        if not active:
+            return
+        done = wait(active, return_when=FIRST_COMPLETED).done if automatic else list(active)
+        for job in done:
+            index, task = active.pop(job)
+            yield index, task, job
+
+
+def run_batches(tasks, read, workers, write, validate, label, *, defer_invalid=False, on_invalid=None,
+                rebatch=None):
     """Read a fixed snapshot, then revalidate and commit on the main thread under the writer lock."""
     start = time.monotonic()
     usage = Counter()
-    count = Counter()
-    try:
-        return _run_batches(tasks, read, workers, write, validate, label, defer_invalid, on_invalid, start, usage, count)
-    finally:
-        _log_usage(label, count["calls"], time.monotonic() - start, count["applied"], usage)
-
-
-def _run_batches(tasks, read, workers, write, validate, label, defer_invalid, on_invalid, start, usage, count):
+    reported = 0.0
     calls = applied = selected = 0
     rejected = []
+    workers = concurrency(workers)
+    automatic = bool(batch_slots())
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        while wave := list(islice(tasks, workers)):
-            selected += sum(len(task["items"]) for task in wave)
+        for wave in _rounds(tasks, workers, automatic):
             for attempt in range(2):
-                jobs = [(task, pool.submit(read, task)) for task in wave]
-                wave = []
-                errors = []
-                for task, job in jobs:
+                errors, retry = [], {}
+                for index, task, job in _dispatch(wave, pool, read, workers, automatic, errors):
+                    if not attempt:
+                        selected += len(task["items"])
                     calls += 1
-                    count["calls"] += 1
                     model = None
+                    tokens, written = {}, 0
                     try:
                         output, model, tokens = job.result()
                         usage.update(tokens)
@@ -249,32 +369,47 @@ def _run_batches(tasks, read, workers, write, validate, label, defer_invalid, on
                         if accepted["items"]:
                             written = write(accepted, result, model)
                             applied += written
-                            count["applied"] += written
                         if missing:
                             if attempt and defer_invalid:
                                 rejected.extend(item["id"] for item in missing)
                             elif attempt:
                                 errors.append(f"补跑后仍有 {len(missing)} 条未通过校验")
                             else:
-                                wave.append(dict(task, items=missing))
+                                retry[index] = dict(task, items=missing)
                     except InvalidOutput as exc:
                         if on_invalid:
                             on_invalid(task, {item["id"]: exc for item in task["items"]}, model, attempt + 1)
                         errors.append(str(exc))
                     except (OSError, ValueError, CollectionError) as exc:
                         errors.append(str(exc))
+                    finally:
+                        # A later request may time out and take this process with it. Checkpoint each
+                        # result, sharing wall time across parallel jobs and rounding only the running total.
+                        elapsed = round(time.monotonic() - start, 1)
+                        if attempt and automatic:
+                            tokens = dict(tokens, retry_calls=1, retry_items=len(task["items"]))
+                        _log_usage(label, 1, elapsed - reported, written, tokens)
+                        reported = elapsed
                 if errors:
                     # Several batches that failed for one reason say it once.
                     told = [f"{text}（{n} 批）" if n > 1 else text for text, n in Counter(errors).items()]
                     raise ValueError("。".join(told) + f"。已写入 {applied} 条，未完成条目下次继续")
-                if not wave:
+                if not retry:
                     break
+                wave = [retry[k] for k in sorted(retry)]
+                if automatic and rebatch:
+                    # Only the channel knows which inputs it can combine, and its item/byte caps.
+                    wave = rebatch([row for task in wave for row in task["items"]])
     summary = f"{label}调用 {calls} 次，用时 {time.monotonic()-start:.1f} 秒"
-    if usage:
+    if "input_tokens" in usage and "output_tokens" in usage:
         total = usage["input_tokens"] + usage["output_tokens"]
         summary += f"，输入 {usage['input_tokens']:,}、输出 {usage['output_tokens']:,}，共 {total:,} token"
-        if "estimated_nano_usd" in usage:
-            summary += f"，费用估算 ${usage['estimated_nano_usd'] / 1e9:.6f}"
+    elif "input_tokens" in usage:
+        summary += f"，已报告输入 {usage['input_tokens']:,} token"
+    elif "output_tokens" in usage:
+        summary += f"，已报告输出 {usage['output_tokens']:,} token"
+    if "estimated_nano_usd" in usage:
+        summary += f"，费用估算 ${usage['estimated_nano_usd'] / 1e9:.6f}"
     if rejected:
         raise InvalidItems(f"{summary}。已写入 {applied} 条，补跑后仍有 {len(rejected)} 条未通过校验，"
                            f"下次继续处理 {'、'.join(rejected)}")
