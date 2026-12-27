@@ -21,7 +21,8 @@ PATHS = {
     "reuters": r"/.+-20\d\d-\d\d-\d\d/?",
     "wsj": r"/.+(?:-[a-z0-9]{8}|/[0-9a-f-]{36})/?",
     "ft": r"/content/[0-9a-f-]{25,}/?",
-    "nyt": r"/(?:(?:athletic/\d+/)?20\d\d/\d\d/\d\d/.+|video/.+\.html)",
+    "nyt": (r"/(?:(?:athletic/\d+/)?20\d\d/\d\d/\d\d/.+|video/.+\.html|"
+            r"interactive/20\d\d/\d\d/\d\d/(?:[a-z0-9_-]+/)+[a-z0-9_-]+\.html)"),
     "wapo": r"/.*20\d\d/\d\d/\d\d/.+",
 }
 # Higher quality date evidence wins. A date without a clock never acquires a made-up time.

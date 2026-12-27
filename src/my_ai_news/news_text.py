@@ -6,7 +6,7 @@ never copied into a report.
 """
 
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 import gzip
 import hashlib
@@ -24,6 +24,7 @@ from urllib.request import Request, urlopen
 from lxml import etree
 
 from . import article as reader
+from . import news_extract
 from .catalog import ROOT
 from .http import Client, CollectionError, Restricted
 
@@ -89,7 +90,7 @@ CREATE TABLE IF NOT EXISTS news_listings (
     note TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS news_listing_sites ON news_listings(site, id);
-"""
+""" + news_extract.SCHEMA
 LISTED = "栏目页"  # What a page site's article is saved from until its own page has been read.
 TRIES = 3  # Failed readings of one article page before it is left as the listing showed it.
 WAIT_DAYS = 7  # Nor is a page asked for once the listing named it this long ago.
@@ -140,6 +141,7 @@ class Record:
     links: tuple[str, ...] = ()
     note: str = ""
     page: bytes = b""
+    comparison: news_extract.Comparison | None = None
 
 
 @dataclass
@@ -155,6 +157,7 @@ class SiteResult:
     error: str = ""
     notes: list[str] = field(default_factory=list)
     candidates: list[Record] = field(default_factory=list)  # Every new article of a page site, as listed.
+    headlines: list[tuple[str, str, str]] = field(default_factory=list)  # (key, navigation label, real title)
     missed: list[str] = field(default_factory=list)  # Pages asked for that could not be read this time.
     keys: tuple[str, ...] = ()  # Every address the listing showed, whatever was kept of it.
     status: str = OK
@@ -254,7 +257,7 @@ def _from_listing(site: Site, key: str, item: reader.Listed, via: str) -> Record
 
 
 def _from_page(site: Site, key: str, item: reader.Listed, data: bytes) -> Record:
-    art = reader.read_page(data, key, site.extract, teaser=site.teaser, withheld=site.withheld)
+    art = reader.read_page(data, key, site.extract, teaser=site.teaser, withheld=site.withheld, news_tables=True)
     return Record(key=key, site=site.id, url=item.url, via="文章页", level=art.level,
                   title=art.title or item.title, method=art.method, paid=art.paid,
                   dek=art.dek or item.summary, published=art.published or item.published,
@@ -327,11 +330,20 @@ def read_site(site: Site, known: frozenset[str], limit: int, pause: float = 3.0,
     # Everything new is kept as the listing shows it before a single page is asked for. A later
     # listing may no longer name it. The pages follow a few at a time, the newest first.
     result.candidates = [_from_listing(site, key, item, LISTED) for key, item in fresh]
+    # Repair a queued image link only when its own listing now supplies a headline. Leave dates and tries alone.
+    latest = dict(rows)
+    pending = []
+    for key, old in held:
+        item = latest.get(key)
+        if item and reader.navigation_label(old.title, key) and not reader.navigation_label(item.title, key):
+            result.headlines.append((key, old.title, item.title))
+            old = replace(old, title=item.title)
+        pending.append((key, old))
     if not pages:
         result.notes.append("文章页前不久被挡，这次只存栏目页上的信息")
         return result
     rules: dict[str, robotparser.RobotFileParser | None] = {}
-    for key, item in [*fresh, *held][:limit]:
+    for key, item in [*fresh, *pending][:limit]:
         host = urlsplit(key).hostname
         if host not in rules:
             rules[host] = _robots(host)
@@ -378,6 +390,7 @@ def _save(db: sqlite3.Connection, record: Record, now: str) -> None:
           record.modified, record.section, json.dumps(record.keywords, ensure_ascii=False),
           json.dumps(record.authors, ensure_ascii=False), record.body, record.words, record.declared_words,
           json.dumps(record.links), record.note))
+    news_extract.save(db, record)
     if record.page:
         db.execute("INSERT OR IGNORE INTO news_pages VALUES (?, ?, ?, ?)",
                    (record.key, now, hashlib.sha256(record.page).hexdigest(), gzip.compress(record.page)))
@@ -441,12 +454,17 @@ def _unread(db, ids, now: datetime, columns="key"):
     """, (LISTED, TRIES, since, *ids)).fetchall()
 
 
-def unread(db: sqlite3.Connection, now: datetime | None = None, sites: list[Site] | None = None) -> set[str]:
-    """Articles whose page is still to be read. A judgment made from the listing alone would only be made again."""
+def page_queue(db: sqlite3.Connection, now: datetime | None = None, sites: list[Site] | None = None):
+    """The collector's current queue, shared with screening and the read-only daily report."""
     if "tries" not in {row[1] for row in db.execute("PRAGMA table_info(news_articles)")}:
-        return set()
+        return []
     ids = [site.id for site in sites or load() if site.text == "page"]
-    return {row[0] for row in _unread(db, ids, now or datetime.now(timezone.utc))}
+    return _unread(db, ids, now or datetime.now(timezone.utc), "key,site,first_seen,tries")
+
+
+def unread(db: sqlite3.Connection, now: datetime | None = None, sites: list[Site] | None = None) -> set[str]:
+    """A judgment made from the listing alone while a page is still queued would only be made again."""
+    return {row[0] for row in page_queue(db, now, sites)}
 
 
 def collect(db: sqlite3.Connection, sites: list[Site], *, all_sites: list[Site], limit: int,
@@ -477,11 +495,16 @@ def collect(db: sqlite3.Connection, sites: list[Site], *, all_sites: list[Site],
     with ThreadPoolExecutor(max_workers=8) as pool:
         results = list(pool.map(read, sites))
     lines, tail, saved, waiting = [], [], {}, {}
+    warning = news_extract.compare(record for result in results for record in result.records)
+    if warning:
+        tail.append(warning)
     with db:
         for result in results:
             site = result.site
             # A page read in this run replaces what its listing said. Whatever is not read stays as listed.
             saved[site.id] = {record.key: record for record in [*result.candidates, *result.records]}
+            db.executemany("UPDATE news_articles SET title=? WHERE key=? AND site=? AND title=? AND via=? AND note=''",
+                           [(new, key, site.id, old, LISTED) for key, old, new in result.headlines])
             for record in [*result.candidates, *result.records]:
                 _save(db, record, stamp)
             db.executemany("UPDATE news_articles SET tries=tries+1 WHERE key=?", [(key,) for key in result.missed])
@@ -551,9 +574,15 @@ def collect(db: sqlite3.Connection, sites: list[Site], *, all_sites: list[Site],
         lines.append(head + text)
         lines += [f"  失败：{f}" for f in result.failed[:3]]
     lines += tail
+    lines += _review_notice(db, sites)
     size, pages = db.execute("SELECT COALESCE(SUM(LENGTH(page)), 0), COUNT(*) FROM news_pages").fetchone()
     lines.append(f"原始网页共存 {pages} 份，压缩后 {size / 1048576:.1f} MB；超过 {keep_days} 天的删了 {removed} 份")
     return "\n".join(lines) + "\n"
+
+
+def _review_notice(db, sites):
+    count = len(news_extract.pending(db, sites))
+    return [f"新闻正文提取差异待核对 {count} 篇，运行 ./news news-text --differences 查看"] if count else []
 
 
 def replay(db: sqlite3.Connection, sites: list[Site]) -> str:
@@ -561,19 +590,22 @@ def replay(db: sqlite3.Connection, sites: list[Site]) -> str:
     db.executescript(SCHEMA)
     by_id = {s.id: s for s in sites}
     rows = db.execute("""
-        SELECT a.key, a.site, a.url, a.level, a.words, a.method, p.page FROM news_articles a
+        SELECT a.key, a.site, a.url, a.level, a.words, a.method, p.page, a.title, a.body FROM news_articles a
         JOIN news_pages p ON p.key = a.key
         WHERE p.fetched = (SELECT MAX(fetched) FROM news_pages WHERE key = a.key)
     """).fetchall()
-    changed, skipped = [], 0
-    with db:
-        for row in rows:
-            site = by_id.get(row[1])
-            if site is None or site.text != "page":
-                skipped += 1
-                continue
+    changed, work = [], []
+    for row in rows:
+        site = by_id.get(row[1])
+        if site is not None and site.text == "page":
             record = _from_page(site, row[0], reader.Listed(row[2], ""), gzip.decompress(row[6]))
-            if (record.level, record.words, record.method) != (row[3], row[4], row[5]):
+            work.append((row, record))
+    warning = news_extract.compare(record for _, record in work)
+    with db:
+        for row, record in work:
+            site = by_id[record.site]
+            if ((record.level, record.words, record.method) != (row[3], row[4], row[5])
+                    or (record.title or row[7]) != row[7] or record.body != row[8]):
                 changed.append(f"  {site.name}：{row[0]}  {row[3]} {row[4]} 词 → {record.level} {record.words} 词")
             db.execute("""
                 UPDATE news_articles SET level=?, method=?, paid=?, title=COALESCE(NULLIF(?, ''), title),
@@ -584,8 +616,9 @@ def replay(db: sqlite3.Connection, sites: list[Site]) -> str:
                   record.dek, record.published, record.modified, record.section,
                   json.dumps(record.keywords, ensure_ascii=False), json.dumps(record.authors, ensure_ascii=False),
                   record.body, record.words, record.declared_words, json.dumps(record.links), row[0]))
-    head = f"用存下的原始网页重新提取 {len(rows) - skipped} 篇，结果有变化的 {len(changed)} 篇"
-    return "\n".join([head, *changed]) + "\n"
+            news_extract.save(db, record)
+    head = f"用存下的原始网页重新提取 {len(work)} 篇，结果有变化的 {len(changed)} 篇"
+    return "\n".join(filter(None, [head, *changed, warning, *_review_notice(db, sites)])) + "\n"
 
 
 def summary(db: sqlite3.Connection, sites: list[Site]) -> str:
@@ -639,12 +672,25 @@ def main(args, parser) -> int:
     if args.since and not args.export:
         parser.error("--since 只和 --export 一起用")
     directory = args.data_dir or DEFAULT_DIR
-    if args.summary or args.export:
+    if args.summary or args.export or args.differences:
         with read_database(directory) as db:
+            if args.differences:
+                for item in news_extract.pending(db, chosen):
+                    print(json.dumps(item, ensure_ascii=False))
+                return 0
             if not db.execute("SELECT 1 FROM sqlite_master WHERE name='news_articles'").fetchone():
                 raise ValueError("这个目录还没有新闻试读记录")
             print(summary(db, chosen) if args.summary else export(db, args.since.isoformat() if args.since else ""),
                   end="")
+        return 0
+    if args.confirm_extraction:
+        if args.site:
+            parser.error("--confirm-extraction 按版本匹配，不与 --site 一起使用")
+        with database(directory, supplement=True) as db, db:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE name='news_extraction_reviews'").fetchone():
+                raise ValueError("没有待核对的正文差异")
+            news_extract.confirm(db, *args.confirm_extraction)
+        print("已记录复核依据，保留原程序提取的正文")
         return 0
     with database(directory) as db:
         if args.replay:

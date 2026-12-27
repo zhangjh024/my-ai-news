@@ -311,6 +311,9 @@ def main() -> int:
     text_mode = news_text.add_mutually_exclusive_group()
     text_mode.add_argument("--review", action="store_true", help="采集后用 V2 筛选最近 7 个 UTC 日的待筛新闻")
     text_mode.add_argument("--replay", action="store_true", help="不联网，用存下的原始网页按现有规则重新提取")
+    text_mode.add_argument("--differences", action="store_true", help="列出需要 AI 离线核对的两份新闻正文，每行一个 JSON")
+    text_mode.add_argument("--confirm-extraction", nargs=2, metavar=("版本", "核对依据"),
+                           help="核对两份正文后确认保留站点提取结果，不改变新闻判断")
     text_mode.add_argument("--summary", action="store_true", help="不联网，按网站看已存文章的完整度")
     text_mode.add_argument("--export", action="store_true", help="不联网，每行输出一篇已存文章的 JSON")
     chrome = commands.add_parser("news-chrome", help="六家新闻媒体的 Chrome 补采、去重入库和正文复核")

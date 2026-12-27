@@ -134,6 +134,22 @@ class Handoff(TestCase):
         self.file.write_text('{"site":"nyt","site":"ft"}')
         self.assertIn("重复", self.cli("import", "--all", self.file, error=True))
 
+    def test_nyt_interactive_story_needs_article_path_and_separate_date_evidence(self):
+        base = "https://www.nytimes.com"
+        source = base + "/section/technology"
+        story = base + "/interactive/2025/01/02/world/europe/data-centers.html"
+        undated = page(story, site="nyt", source=source, published="", basis="")
+        self.assertEqual(self.cli("preview", self.put(undated))["excluded"], {"日期待核": 1})
+        dated = page(story + "?campaign=copy#top", site="nyt", source=source)
+        self.assertEqual(self.save([undated, dated])["results"], {"added": 1})
+        with state.read_database(self.directory) as db:
+            row, = db.execute("SELECT url, published FROM news_articles")
+            self.assertEqual(tuple(row), (story, DAY))
+        for url in (base + "/interactive/today.html", story.rsplit("/", 1)[0] + "/",
+                    story.replace(".html", ".jpg"), story.replace("/interactive/", "/article/")):
+            with self.subTest(url=url):
+                self.cli("preview", self.put(page(url, site="nyt", source=source)), error=True)
+
     def test_undated_only_in_preview_until_confirmed(self):
         pending = page(published="", basis="")
         res = self.save([pending, page(URL.replace("test", "two")), page(URL.replace("test", "old"),

@@ -1,0 +1,6 @@
+{
+  "name": "my-ai-news-webxtract",
+  "private": true,
+  "engines": { "node": ">=20" },
+  "dependencies": { "webxtract": "0.0.7" }
+}
