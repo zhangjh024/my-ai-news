@@ -12,6 +12,7 @@ from .catalog import is_changelog, titled
 from .discussions import _repository
 from .gather import Signal
 from .items import canonical
+from .models import is_card
 from .papers import paper_id
 from .report import _lead, _published_day, _verified_articles
 
@@ -270,13 +271,22 @@ def group(records, repo_ids=None):
             if ref.item.metrics.get("homepage") is True and not ref.item.metrics.get("review"):
                 checked.add((name, ref.day))
     groups = defaultdict(list)
+    model_pages = {}
     for ref in records:
         if ref.channel != "x":
-            groups[_identity(ref, ids, checked)].append(ref)
-    published = frozenset(groups)
+            key = _identity(ref, ids, checked)
+            groups[key].append(ref)
+            if ref.feed == "models" and is_card(ref.item.uid, ref.item.url):
+                model_pages["url", canonical(ref.item.url)] = key
+    published = frozenset(groups) | model_pages.keys()
     for ref in records:
         if ref.channel == "x":
             groups[_identity(ref, ids, checked, published)].append(ref)
+    # The model reader has already checked these exact cards and their
+    # quantization relationships. A discussion can point at the same card
+    # without knowing the model group. Never infer one from a name or a host.
+    for page, key in model_pages.items():
+        groups[key].extend(groups.pop(page, ()))
     _join_paper_projects(groups, ids)
     return [Event(key, sorted(items, key=_order)) for key, items in groups.items()]
 

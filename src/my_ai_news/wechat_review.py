@@ -21,6 +21,7 @@ from .events import channel_feeds, observations
 from .http import CollectionError
 from .items import clean
 from .paper_prompts import TEXT, _array, _object
+from .papers import paper_id
 
 VERSION = "review-v2"
 PROMPT = catalog.ROOT / "docs" / "sources" / "wechat" / (VERSION + ".txt")
@@ -294,10 +295,17 @@ class _Source:
         main, sep, subtitle = literal.partition(": ")
         if (sep and 2 <= len(main) <= judge.SUBJECT_LENGTH and main == main.strip()
                 and subtitle.strip() and "\n" not in literal):
-            for line in self.parts[0][0].splitlines():
+            lines = self.parts[0][0].splitlines()
+            for number, line in enumerate(lines):
                 field = re.fullmatch(r"(?:论文标题|论文题目|书名)\s*[:：]\s*(.+)", line.strip())
                 if field and field[1] == literal:
                     return main
+                # Another explicit citation format is a standalone title immediately
+                # followed by a paper link. A sentence containing the name won't do.
+                if line.strip() == literal and number + 1 < len(lines):
+                    link = lines[number + 1].strip()
+                    if re.fullmatch(r"https://(?:arxiv\.org|huggingface\.co)/[^\s?#]+", link) and paper_id(link):
+                        return main
         return literal
 
 

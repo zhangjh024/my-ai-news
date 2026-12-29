@@ -333,11 +333,19 @@ def _ready(ctx, db, active, *, assigned=0):
 def collect(ctx, tick, browser, force, within, next_check=None, *, chosen=()):
     """Manual and scheduled calls must lock the same work before inspecting a browser to-do."""
     names = [t.id for t in ctx.config.tasks.values()
-             if t.browser == browser and (t.id in chosen if chosen else t.enabled)]
+             if t.browser == browser and (t.id in chosen if chosen else t.enabled)
+             and (not ctx.forced or t.id in ctx.forced.tasks)]
     if not names:
         return []
     with daily.only_one(ctx.directory, "browser" if browser else "collect") as free:
         if not free:
+            if ctx.forced:
+                with daily.book(ctx.directory, create=False) as db:
+                    prior = ctx.forced.attempts(db)
+                pending = [name for name in names if name not in prior or prior[name]["outcome"] not in daily.COMPLETE]
+                if pending:
+                    ctx.say("另一轮采集占用中，请按原轮号续跑：" + "、".join(pending))
+                return [(name, Outcome("busy", note="另一轮采集占用中")) for name in pending]
             ctx.say("另一轮采集还在进行，这次不重复采集。")
             return []
         with daily.book(ctx.directory) as db:
@@ -352,7 +360,10 @@ def run(ctx, db, tick, *, force=False, within=None, scheduled=False):
     with daily.only_one(ctx.directory, "process") as owner, ThreadPoolExecutor(max_workers=SCREENS + 4) as pool:
         if not owner:
             # The running owner will consume the new generations or find them on the next pulse.
-            return collect(ctx, tick, False, force, within), []
+            results = collect(ctx, tick, False, force, within)
+            if ctx.forced:
+                results.extend(collect(ctx, tick, True, force, within))
+            return results, []
         with db:
             db.execute("UPDATE inbox SET started='' WHERE started!=''")
         pulses = {}

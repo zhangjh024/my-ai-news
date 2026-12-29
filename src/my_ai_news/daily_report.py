@@ -198,9 +198,10 @@ def status(directory, config, now, *, as_json=False) -> str:
         for task in config.tasks.values():
             place, start, state = daily.standing(db, task, now, config)
             current = _now_text(place, state, task, now)
-            if task.id == "official" and place == "done" and state["outcome"] == "empty":
-                attempt = db.execute("SELECT detail FROM attempts WHERE task='official' AND began=? "
-                                     "ORDER BY id DESC LIMIT 1", (state["done"],)).fetchone()
+            if task.id in ("official", "github-search") and place == "done" and state["outcome"] in daily.COMPLETE:
+                attempt = db.execute("SELECT detail FROM attempts WHERE task=? AND began=? "
+                                     "AND json_extract(detail,'$.forced') IS NULL "
+                                     "ORDER BY id DESC LIMIT 1", (task.id, state["done"])).fetchone()
                 if attempt:
                     current = daily.outcome_name(state["outcome"], json.loads(attempt[0]))
             tasks.append(dict(id=task.id, title=task.title, every=spoken(task.every), browser=task.browser,
@@ -490,7 +491,7 @@ def report(directory, config, now, days=7) -> str:
         tried = [row for row in by_task.get(name, ()) if row["outcome"] not in ("todo", "blocked")]
         if not tried:
             continue
-        count = Counter(row["outcome"] for row in tried)
+        count = Counter(daily.reported(row["outcome"], json.loads(row["detail"])) for row in tried)
         bad = count["error"] + count["timeout"]
         took = sum(row["seconds"] for row in tried) / len(tried)
         lines.append(f"{KINDS[name][0]} | {len(tried)} | {count['ok'] + count['empty']} | {count['ok']} | "
@@ -576,6 +577,23 @@ def report(directory, config, now, days=7) -> str:
     return "\n".join(lines)
 
 
+def _collected(rows):
+    """Count a subset only once when it shared the same command. HN days are disjoint."""
+    commands = defaultdict(Counter)
+    total = 0
+    for row in rows:
+        if row["task"] not in KINDS:
+            continue
+        total += row["new"]
+        detail = json.loads(row["detail"])
+        if cmd := detail.get("command"):
+            key = row["began"], detail.get("finished"), cmd
+            commands[key][row["task"]] += row["new"]
+    shared = sum(min(n["wechat"], n["wechat-frequent"]) + min(n["papers"], n["papers-recheck"])
+                 for n in commands.values())
+    return total - shared, shared
+
+
 def last(directory, count=1) -> str:
     """The most recent calls that did something, source by source: what came in, how long it took,
     what failed and why, what could not be vouched for, and what a model was asked."""
@@ -588,6 +606,9 @@ def last(directory, count=1) -> str:
             took = sum(row["seconds"] for row in rows if row["task"] != "process")
             lines += [f"第 {tick['id']} 轮 · {local(tick['began'])} 开始 · 各项合计 {took // 60:.0f} 分 {took % 60:.0f} 秒"
                       + (f" · {tick['note']}" if tick["note"] else ""), ""]
+            if any(row["task"] in KINDS for row in rows):
+                total, shared = _collected(rows)
+                lines += [f"采集新增 {total} 条" + (f"，共用命令的子任务有 {shared} 条已计入。" if shared else "。"), ""]
             for row in rows:
                 detail = json.loads(row["detail"])
                 name = row["task"]
@@ -634,15 +655,19 @@ def _steps(ctx, late) -> list[str]:
     return lines
 
 
-def plan(directory, config, now, *, only=None, tasks=(), force=False, client="", scheduled=False) -> str:
+def plan(directory, config, now, *, only=None, tasks=(), force=False, client="", scheduled=False, forced=None) -> str:
     """What a call with these options would start right now. Nothing is written."""
     lines = [f"现在运行会做这些 · 本机时间 {now.astimezone():%Y-%m-%d %H:%M}", ""]
     ctx = daily.Context(directory, config, now, client=client)
     with book(directory, create=False) as db:
         due, delayed, again = [], [], {}
+        prior = forced.attempts(db) if forced else {}
         # The choice daily_collect.collect makes: work for a browser is looked at on every call until it is done.
         for task in sorted((task for task in config.tasks.values() if not tasks or task.id in tasks),
                            key=lambda task: task.every):
+            if forced and (task.id not in forced.tasks or
+                           task.id in prior and prior[task.id]["outcome"] in daily.COMPLETE):
+                continue
             place, slot, state = daily.standing(db, task, now, config)
             if place == "off" and not (tasks and force):
                 continue
@@ -666,7 +691,17 @@ def plan(directory, config, now, *, only=None, tasks=(), force=False, client="",
     if only == "process":
         lines.append("- 采集：这次不做，只做集中处理")
     else:
-        lines += [f"- {task.title}（每 {spoken(task.every)}）" + (doer(task.id) if task.browser else "")
+        if forced:
+            lines.append(f"- 续跑手动采集第 {forced.tick} 轮，只补未完成项")
+        elif force:
+            lines.append("- 新开一轮手动采集，不沿用上一轮的搜索和浏览器读取记录")
+        actions = {}
+        if force:
+            replay = forced and (daily_collect.discover_root() / (forced.job + ".job")).exists()
+            actions = {"x-discover": "，核验并保存本轮 Grok 回执，不重发" if replay else "，Grok Bot 和 Grok Build 各新搜一次",
+                       "github-search": "，使用本轮搜索，已取全时不重复请求" if forced else "，重新联网搜索，保留定时日快照",
+                       "official": "，系统提示词检查全部模型页"}
+        lines += [f"- {task.title}（每 {spoken(task.every)}）" + (doer(task.id) if task.browser else actions.get(task.id, ""))
                   for task in due] or ["- 没有到期的采集任务"]
         lines += delayed
         if idle:
@@ -762,7 +797,7 @@ def schedule(directory, output: Path | None = None, tasks=()) -> str:
 
 def summary(results, staged, seconds, todos) -> str:
     """One line for the end of a call."""
-    count = Counter(outcome.status for _, outcome in results)
+    count = Counter(daily.reported(outcome.status, outcome.extra) for _, outcome in results)
     parts = [f"{NAMES[key]} {count[key]}" for key in ("ok", "empty", "partial", "error", "timeout", "busy", "resting",
                                                       "todo", "blocked", "deferred") if count[key]]
     text = f"本轮用时 {int(seconds // 60)} 分 {int(seconds % 60)} 秒。"

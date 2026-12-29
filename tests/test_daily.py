@@ -644,11 +644,118 @@ class Collecting(RoutineCase):
     def test_named_tasks_run_now_and_review_is_left_out(self):
         setup = config()
         code, out = self.run_once(setup, tasks=("reddit", "x-discover"), force=True, only=None)
+        job, = self.book("SELECT job FROM forced_rounds")[0]
+        self.assertTrue(job.startswith("manual-"))
         self.assertEqual([call[:3] for call in self.commands.calls],
-                         [["gather", "--channel", "reddit"], ["x-discover", "--once", "daily-20261223"]])
+                         [["gather", "--channel", "reddit"], ["x-discover", "--once", job]])
         self.assertEqual(self.commands.calls[0][3:], ["--reddit-source", "redlisten"])
         with self.assertRaisesRegex(ValueError, "不认识的任务"):
             self.run_once(setup, tasks=("nothing",))
+
+    def test_force_is_new_even_in_the_same_second_and_leaves_the_schedule_alone(self):
+        setup = only("models", "x-discover", "github-search", "official")
+        root = self.directory / "x-discover"
+        root.mkdir()
+        (root / "daily-20261223.job").touch()
+        self.commands.on("--channel", "models")(lambda a, e: self.commands.read("models", 1))
+        self.run_once(setup)
+        before = self.book("SELECT * FROM tasks ORDER BY id")
+        self.commands.calls.clear()
+        for _ in range(2):
+            self.run_once(setup, force=True)
+        jobs = [a[2] for a in self.commands.started("--once")]
+        self.assertEqual(len(set(jobs)), 2)
+        self.assertFalse(self.commands.started("--verify"))
+        self.assertEqual([a[-1] for a in self.commands.started("--github-refresh")], jobs)
+        self.assertEqual(len(self.commands.started("--all-prompts")), 2)
+        self.assertEqual(len(self.commands.started("models")), 2)
+        self.assertEqual(len(self.commands.calls), 8)
+        self.assertEqual(self.book("SELECT * FROM tasks ORDER BY id"), before)
+        self.commands.calls.clear()
+        self.run_once(setup)
+        self.assertFalse(self.commands.calls)
+        self.run_once(setup, at=NOW + timedelta(days=1))
+        self.assertEqual(self.commands.started("--once"), [["x-discover", "--once", "daily-20261224"]])
+        self.assertFalse(self.commands.started("--github-refresh"))
+
+    def test_retry_in_the_same_tick_after_a_busy_save_checks_the_existing_job(self):
+        setup = only("x-discover")
+        root = self.directory / "x-discover"
+        root.mkdir()
+
+        @self.commands.on("x-discover", "--once")
+        def submitted(argv, env):
+            (root / (argv[2] + ".job")).touch()
+            return Ran(1, err=daily.BUSY)
+
+        self.commands.on("x-discover", "--save")(lambda a, e: self.commands.read("x/outside-list", 12))
+        code, out = self.run_once(setup, force=True)
+        self.assertEqual(code, 0)
+        self.assertEqual([a[1] for a in self.commands.calls], ["--once", "--verify", "--save"])
+        self.assertEqual(len({a[2] for a in self.commands.calls}), 1)
+        self.assertIn("未重发", out)
+        self.assertEqual(self.book("SELECT new FROM attempts"), [(1,)])
+
+    def test_resume_only_retries_unfinished_sources_and_preserves_explicit_scope(self):
+        setup = only("reddit", "models", "x-discover", "github-search")
+        self.enterContext(patch.dict(LISTS, reddit=["LocalLLaMA", "codex"]))
+        self.commands.on("--channel", "models")(lambda a, e: self.commands.read("models", 1))
+
+        @self.commands.on("--channel", "reddit")
+        def read(argv, env):
+            if "--subreddit" not in argv:
+                self.commands.read("reddit/LocalLLaMA", 1)
+                self.commands.read("reddit/codex", status="error")
+                return Ran(1)
+            self.commands.read("reddit/codex", 2)
+
+        _, out = self.run_once(setup, tasks=("models", "reddit"), force=True)
+        self.assertIn("--resume-force 1", out)
+        self.commands.calls.clear()
+        self.run_once(setup, resume_force=1)
+        self.assertEqual(len(self.commands.calls), 1)
+        self.assertEqual(self.commands.calls[0][-2:], ["--subreddit", "codex"])
+        self.run_once(setup, resume_force=1)
+        self.assertEqual(len(self.commands.calls), 1)
+        for other in (dict(scheduled=True), dict(force=True), dict(only="process"), dict(tasks=("x",))):
+            with self.assertRaises(ValueError):
+                self.run_once(setup, resume_force=1, **other)
+        with self.assertRaisesRegex(ValueError, "轮号"):
+            self.run_once(setup, resume_force=999)
+
+    def test_force_preview_never_reserves_a_search_or_writes_a_book(self):
+        setup = only("github-search", "x-discover")
+        _, out = self.run_once(setup, force=True, dry_run=True)
+        self.assertIn("Grok Bot 和 Grok Build 各新搜一次", out)
+        self.assertIn("重新联网搜索", out)
+        self.assertFalse(self.commands.calls)
+        self.assertFalse(list(self.directory.iterdir()))
+
+    def test_two_manual_rounds_cover_every_enabled_task_even_before_the_search_slot(self):
+        setup = config()
+        enabled = {name for name, task in setup.tasks.items() if task.enabled}
+        early = NOW.replace(hour=6)
+        for tick in (1, 2):
+            self.run_once(setup, at=early, force=True)
+            rows = self.book("SELECT task FROM attempts WHERE tick=?", tick)
+            self.assertCountEqual([name for name, in rows], enabled)
+        self.assertEqual(len(self.commands.started("x-discover", "--once")), 2)
+        self.assertEqual(len(self.commands.started("--github-refresh")), 2)
+        self.assertEqual(len(self.commands.started("--channel", "x")), 2)
+        self.assertEqual(self.book("SELECT id FROM tasks"), [])
+
+    def test_manual_failure_does_not_change_a_scheduled_backoff_or_hide_an_explicit_task(self):
+        setup = only("models")
+        self.commands.on("--channel", "models")(lambda a, e: Ran(1))
+        self.run_once(setup)
+        before = self.state("models")
+        self.commands.on("x-discover", "--once")(lambda a, e: Ran(1))
+        self.run_once(setup, tasks=("models", "x-discover"), force=True)
+        self.assertEqual(self.state("models"), before)
+        self.commands.calls.clear()
+        self.run_once(setup, resume_force=2)
+        self.assertEqual(len(self.commands.started("x-discover")), 1)
+        self.assertEqual(self.state("models"), before)
 
     def test_reddit_retries_only_the_missing_weekly_board_and_keeps_usage(self):
         setup = only("reddit", retries=1)
@@ -880,6 +987,55 @@ class Readback(RoutineCase):
         self.assertIn("wechat/沉寂的号 · 照常读到", text)
         self.assertNotIn("活跃的号", text)
 
+    def test_short_daily_search_is_reported_but_not_automatically_retried(self):
+        setup = only("github-search")
+
+        def short(argv, env):
+            self.commands.read("github-search", 1)
+            with database(self.directory) as db, db:
+                db.execute("UPDATE channel_runs SET note='搜索 20 / 568 个仓库，搜索覆盖不完整'")
+
+        self.commands.on("--github", "search")(short)
+        code, out = self.run_once(setup)
+        self.assertEqual(code, 0)
+        self.assertIn("部分完成", out)
+        self.assertEqual(self.state("github-search")["outcome"], "ok")
+        last = daily_report.last(self.directory)
+        self.assertIn("快照不完整", last)
+        self.assertIn("20 / 568", last)
+        self.assertNotIn("读全", last)
+        self.assertIn("部分完成", daily_report.status(self.directory, setup, NOW))
+        self.run_once(setup, at=NOW + timedelta(minutes=10))
+        self.assertEqual(len(self.commands.started("--github", "search")), 1)
+
+    def test_manual_search_does_not_change_scheduled_budget_or_same_second_status(self):
+        setup = only("github-search")
+
+        @self.commands.on("--github", "search")
+        def search(argv, env):
+            self.commands.read("github-search", 1)
+            if "--github-refresh" in argv:
+                return Ran(0, seconds=120)
+            with database(self.directory) as db, db:
+                db.execute("UPDATE channel_runs SET note='搜索 20 / 568 个仓库，搜索覆盖不完整'")
+            return Ran(0, seconds=6)
+
+        self.run_once(setup)
+        self.run_once(setup, force=True)
+        self.assertEqual(self.book("SELECT seconds FROM attempts ORDER BY id"), [(6,), (120,)])
+        with daily.book(self.directory, create=False) as db:
+            self.assertEqual(daily_collect._usual(db, ["github-search"]), 6)
+        self.assertIn("部分完成", daily_report.status(self.directory, setup, NOW))
+
+    def test_collected_only_subtracts_nested_parts_of_one_command(self):
+        def row(name, count, cmd="one"):
+            return dict(task=name, new=count, began="same", detail=json.dumps(dict(command=cmd)))
+
+        rows = [row("wechat", 19), row("wechat-frequent", 3), row("wechat-frequent", 2, "retry"),
+                row("papers-recheck", 5), row("papers", 1), row("hn", 1), row("hn-recheck", 4),
+                row("ai:wechat", 50)]
+        self.assertEqual(daily_report._collected(rows), (31, 4))
+
     def test_a_search_snapshot_with_missing_results_is_not_a_missing_day(self):
         self.commands.read("github-search", 1)
         with database(self.directory) as db, db:
@@ -921,6 +1077,99 @@ class Readback(RoutineCase):
 
 
 class Browser(RoutineCase):
+    def test_chrome_force_needs_new_checkpoints_including_on_resume(self):
+        from my_ai_news import news_chrome
+
+        setup = only("news-chrome")
+        self.enterContext(patch.object(news_chrome, "entries", return_value={"reuters": {"ai": "/ai"}}))
+
+        def mark(section, when):
+            with database(self.directory) as db:
+                news_chrome.mark(db, "reuters", section, "done", "", NOW.date(), when)
+
+        start = NOW.replace(microsecond=500)
+        mark("ai", NOW.replace(microsecond=200))
+        mark("search", start)
+        self.run_once(setup, at=start, force=True)
+        detail = lambda: json.loads(self.book("SELECT detail FROM todos")[0][0])
+        self.assertEqual(detail()["sections"], ["reuters/ai", "reuters/search"])
+        mark("search", start + timedelta(seconds=1))
+        self.run_once(setup, at=start + timedelta(seconds=2), resume_force=1)
+        self.assertEqual(detail()["sections"], ["reuters/ai"])
+        mark("ai", start + timedelta(seconds=3))
+        self.run_once(setup, at=start + timedelta(seconds=4), resume_force=1)
+        self.assertEqual(self.book("SELECT state FROM todos"), [("done",)])
+
+    def test_scheduled_check_cannot_satisfy_manual_todo_with_old_data(self):
+        setup = only("linuxdo")
+        self.landed(NOW)
+        self.run_once(setup, force=True)
+        self.run_once(setup)
+        self.assertEqual(self.book("SELECT state FROM todos"), [("open",)])
+        self.landed(NOW)
+        self.run_once(setup, resume_force=1)
+        self.assertEqual(self.book("SELECT state FROM todos"), [("done",)])
+
+    def test_force_can_collect_browser_work_while_other_locks_are_busy(self):
+        setup = only("linuxdo", "x-discover")
+        with daily.only_one(self.directory, "process"), daily.only_one(self.directory, "collect"):
+            code, text = self.run_once(setup, force=True, only=None)
+            self.assertEqual(code, 1)
+            self.assertIn("按原轮号续跑：x-discover", text)
+            self.assertEqual(self.book("SELECT key FROM todos"), [("linuxdo",)])
+            self.assertFalse(self.commands.calls)
+        self.run_once(setup, resume_force=1, only="collect")
+        self.assertEqual(len(self.commands.started("--once")), 1)
+
+    def test_force_requires_a_new_board_import_even_in_the_same_second(self):
+        setup = only("linuxdo", "producthunt")
+        self.landed(NOW)
+
+        def producthunt():
+            with database(self.directory) as db:
+                gather.prepare(db)
+                for day in ("2026-12-21", "2026-12-22"):
+                    _record(db, "producthunt", daily.stamp(NOW), Batch([Signal(
+                        day + "/tool", "Tool", "https://www.producthunt.com/products/tool", day,
+                        metrics=dict(listed=day))]))
+
+        producthunt()
+        self.run_once(setup)
+        visits = []
+
+        def hand(ctx, helper, key, title, detail):
+            visits.append(key)
+            if key == "producthunt":
+                self.assertEqual(detail["days"], ["2026-12-21", "2026-12-22"])
+                producthunt()
+            else:
+                self.commands.read("linuxdo", 1, 2, 3)
+            return Ran(0)
+
+        with patch.object(daily_collect, "agent", return_value="/reader"), patch.object(
+                daily_collect, "hand_over", hand):
+            self.run_once(setup, force=True)
+            self.run_once(setup, resume_force=2)
+        self.assertCountEqual(visits, ["linuxdo", "producthunt"])
+        self.assertEqual(self.book("SELECT task,new FROM attempts WHERE tick=2 ORDER BY task"),
+                         [("linuxdo", 1), ("producthunt", 0)])
+
+    def test_force_preserves_browser_blocks_and_does_not_pay_for_two_handoffs(self):
+        setup = only("linuxdo")
+        with patch.object(daily_collect, "agent", return_value="/reader"), patch.object(
+                daily_collect, "hand_over", return_value=Ran(1)) as hand:
+            self.run_once(setup, force=True)
+            self.run_once(setup, resume_force=1)
+            self.assertEqual(hand.call_count, 1)
+            self.run_once(setup, force=True)
+            self.assertEqual(hand.call_count, 2)
+            self.run_once(setup, resume_force=1)
+            self.assertEqual(hand.call_count, 2)
+            daily.note_todo(self.directory, "linuxdo", block=True, page="https://linux.do/top", note="验证", now=NOW)
+            self.run_once(setup, force=True)
+            self.assertEqual(hand.call_count, 2)
+            self.assertEqual(self.book("SELECT state FROM todos"), [("blocked",)])
+
     def landed(self, at):
         self.commands.clock = at
         self.commands.read("linuxdo", 1, 2)

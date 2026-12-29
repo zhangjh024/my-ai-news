@@ -614,12 +614,13 @@ def _start(db, source, now):
     return run, last, previous
 
 
-def update(db: sqlite3.Connection, source: Source, client: Client, now: str) -> Result:
+def update(db: sqlite3.Connection, source: Source, client: Client, now: str, *, all_prompts=False) -> Result:
     run, last, previous = _start(db, source, now)
-    return _finish(db, source, client, now, run, last, lambda: collect(source, client, previous))
+    return _finish(db, source, client, now, run, last,
+                   lambda: collect(source, client, previous, all_prompts=all_prompts))
 
 
-def read_ahead(db, sources, client, clock):
+def read_ahead(db, sources, client, clock, *, all_prompts=False):
     """Fetch listings from independent hosts. Only the owner uses SQLite, in catalogue order."""
     pending = deque()
 
@@ -635,14 +636,14 @@ def read_ahead(db, sources, client, clock):
             if _partners(source):
                 while pending:
                     yield finish()
-                yield source, update(db, source, client, clock())
+                yield source, update(db, source, client, clock(), all_prompts=all_prompts)
                 continue
             hosts = {urlsplit(u).hostname for u in (source.url, source.feed, source.listing_url, source.lead_feed) if u}
             while len(pending) >= workers or any(hosts & row[0] for row in pending):
                 yield finish()
             now = clock()
             run, last, previous = _start(db, source, now)
-            future = pool.submit(collect, source, client, previous)
+            future = pool.submit(collect, source, client, previous, all_prompts=all_prompts)
             pending.append((hosts, source, now, run, last, future))
         while pending:
             yield finish()

@@ -179,23 +179,19 @@ def _check(m, row):
     return checked.pop("title_zh"), checked
 
 
-def _codex_schema(answer):
-    """Enforce the existing per-label field requirements while decoding. Keep the evidence first."""
-    fields = answer["properties"]["items"]["items"]["properties"]
-    cases = []
-    for labels in (["V", "L"], [key for key in judge.LABELS if key not in ("V", "L")]):
-        props = dict(fields, label=dict(type="string", enum=labels))
-        # Do not cap a decoder mid-title. Enforce the 100-character limit on the final choice.
-        props["title_zh"] = dict(type="string", pattern="^[^\\r\\n]*[\u4e00-\u9fff][^\\r\\n]*$")
-        if "V" in labels:
-            props["role"] = dict(type="string", enum=list(judge.ROLES))
-            props["what"] = dict(type="string", minLength=1, maxLength=200)
-        cases.append(_object(**props))
-    return _object(items=_array({"anyOf": cases}))
-
-
 def _preferred_title(text):
     """The title instructions rank five alternatives but require only the first in title_zh."""
+    # Some answers use circled numbers without spaces after them. Accept only
+    # a whole ordered list, never a prefix cut at the validator's length limit.
+    if text.strip().startswith("①"):
+        listed = re.split(r"[ \t\r\n]+(?=[①-⑤])", text.strip())
+        if len(listed) != 5 or not all(part.startswith(n) and not re.search("[①-⑳]", part[1:])
+                                       for part, n in zip(listed, "①②③④⑤")):
+            return text
+        text_parts = [part[1:].strip() for part in listed]
+        if all(len(t) <= 100 and len(t.splitlines()) == 1 and re.search(r"[\u4e00-\u9fff]", t) for t in text_parts):
+            return text_parts[0]
+        return text
     parts = re.split(r"(?:[ \t]+/[ \t]+|\r?\n)(?=\d+[.、][ \t]+)", text.strip())
     if len(parts) != 5:
         return text
@@ -230,7 +226,7 @@ def _reader(client, kind):
         return read, 4
     model, effort = CLIENTS[client]
     if client == "codex":
-        answer = _codex_schema(answer)
+        answer = judge_run.codex_schema(answer, body=kind == "review")
     call = brief_clients.claude if client == "claude" else brief_clients.codex
 
     def read(task):

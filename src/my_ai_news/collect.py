@@ -31,12 +31,12 @@ def _older_keys(items, previous) -> frozenset[str]:
 
 
 def collect(source: Source, client: Client, previous: tuple[str, ...] = (),
-            *, max_pages: int = 5) -> Snapshot:
+            *, max_pages: int = 5, all_prompts=False) -> Snapshot:
     if source.id in RETIRED_LOGS or is_changelog(source.name, source.url):
         raise CollectionError("官网不收更新日志和版本说明")
     if source.rule == "prompts":
         try:
-            return _prompts(source, client, previous)
+            return _prompts(source, client, previous, all_prompts)
         except (etree.LxmlError, ValueError) as exc:
             raise CollectionError("模型页缺少可识别的日期或正文") from exc
     extra_prior = tuple(k for k in previous if k.startswith("extra:"))
@@ -183,7 +183,7 @@ def _catch_up(source, client, previous, first_page, anchors, max_pages):
                     partial_tag_keys=frozenset(item.key for item in older))
 
 
-def _prompts(source, client, previous):
+def _prompts(source, client, previous, all_prompts):
     """Rotate model pages. The first visit to a pre-existing model is a baseline."""
     models = prompt_models(source.url, client.get(source.url))
     # Keep unvisited pages distinct from completed ones across rotations.
@@ -200,7 +200,8 @@ def _prompts(source, client, previous):
     else:
         queue = ["pending:" + url for url in models]
     # At the default cadence this checks up to 24 models per day.
-    batch, waiting = queue[:6], queue[6:]
+    # A full pass returns to the same place in the rotation.
+    batch, waiting = (queue, []) if all_prompts else (queue[:6], queue[6:])
     items, initial = [], set()
     for key in batch:
         key = key.removeprefix("retry:")
@@ -222,7 +223,8 @@ def _prompts(source, client, previous):
     items.sort(key=lambda item: item.published, reverse=True)
     unresolved = [models[model_url(key)] for key in waiting if key.startswith("retry:")]
     ready = sum(key.removeprefix("retry:") in models for key in waiting)
-    note = f"模型页分批轮查，本次检查 {len(batch)} 个，已建基线 {ready} / {len(models)} 个"
+    mode = "模型页全部检查" if all_prompts else "模型页分批轮查"
+    note = f"{mode}，本次检查 {len(batch)} 个，已建基线 {ready} / {len(models)} 个"
     if unresolved:
         note += "，以下模型页的日期或正文结构仍未核实：" + "、".join(unresolved)
         if not items and len(models) == len(batch):

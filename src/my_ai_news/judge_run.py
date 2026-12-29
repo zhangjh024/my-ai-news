@@ -41,15 +41,39 @@ def instructions() -> str:
                         "判断标准\n\n" + match[1].strip(), "title_zh 的写法\n\n" + judge.title_rules(doc), OUTPUT))
 
 
+def codex_schema(answer, *, body=False):
+    """Enforce the existing per-label field requirements while decoding. Keep the evidence first."""
+    fields = answer["properties"]["items"]["items"]["properties"]
+    cases = []
+    for labels in (["V", "L"], [key for key in judge.LABELS if key not in ("V", "L")]):
+        props = dict(fields, label=dict(type="string", enum=labels))
+        # Body review has one title and one short supporting excerpt. Keep
+        # the original validators too, especially the exact quote check.
+        props["title_zh"] = dict(type="string", pattern="^[^\\r\\n]*[\u4e00-\u9fff][^\\r\\n]*$")
+        if body:
+            props["title_zh"].update(maxLength=100, description="只填首选的一个中文标题，不列序号或备选，一行，100 字以内。")
+            props["quote"] = dict(type="string", minLength=1, maxLength=300,
+                                  description="本条素材中的连续短原句，逐字抄写，不省略、翻译或改写。")
+            props["reason"] = dict(type="string", maxLength=300)
+        if "V" in labels:
+            props["role"] = dict(type="string", enum=list(judge.ROLES))
+            props["what"] = dict(type="string", minLength=1, maxLength=200)
+        cases.append(_object(**props))
+    return _object(items=_array({"anyOf": cases}))
+
+
 def _reader(client):
     model, effort = MODELS[client]
     call = brief_clients.claude if client == "claude" else brief_clients.codex
     rules = instructions()
+    schema = _object(items=_array(ROW))
+    if client == "codex":
+        schema = codex_schema(schema)
 
     def read(task):
         prompt = rules + "\n" + json.dumps(task["items"], ensure_ascii=False, indent=1)
         try:
-            result = call(prompt, model, effort, output_schema=_object(items=_array(ROW)), timeout=600)
+            result = call(prompt, model, effort, output_schema=schema, timeout=600)
         except CollectionError as exc:
             raise InvalidOutput("result", str(exc)) from exc
         return brief_clients.in_order(task, result), f"{model} {effort}", {}

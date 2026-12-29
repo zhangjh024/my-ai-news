@@ -472,6 +472,8 @@ def main() -> int:
     gather.add_argument("--source", action="append", help="限制官网采集到指定来源 ID，可重复")
     gather.add_argument("--github", action="append", choices=("trending", "search"),
                         help="github 渠道只采日榜或新仓库搜索，可重复，默认两样都采")
+    gather.add_argument("--github-refresh", metavar="JOB", help="按手动轮次重新查新仓库，同名续跑复用本轮完整结果")
+    gather.add_argument("--all-prompts", action="store_true", help="采官网时检查目录中全部模型的系统提示词页面")
     gather.add_argument("--github-pages", type=int, choices=(1, 2), default=2,
                         help="GitHub 搜索接口用不了、改读网页时的页数上限，默认 2 页")
     gather.add_argument("--check-repo", metavar="OWNER/NAME",
@@ -573,7 +575,7 @@ def main() -> int:
     joined.add_argument("--late-since", type=_instant, metavar="TIME", help=LATE)
     counted = steps.add_parser("status", help="只读，看入选条目归成了多少事件、还有多少没处理")
     counted.add_argument("--same-title", action="store_true",
-                         help="另查不同信源原题相同却分属不同事件的出处，按归入事件的 UTC 日筛选")
+                         help="另查不同信源原题或来源标识相同却分属不同事件的出处，按归入事件的 UTC 日筛选")
     told = steps.add_parser("show", help="只读，按重要性列出事件和每个事件的全部出处")
     told.add_argument("--several", action="store_true", help="只看有两个以上出处的事件")
     told.add_argument("--limit", type=int, help="只显示前若干个")
@@ -595,7 +597,9 @@ def main() -> int:
     going.add_argument("--only", choices=("collect", "process"), help="只做采集，或只做集中处理")
     going.add_argument("--scheduled", action="store_true", help="定时调用时使用，处理跨过下一轮时继续按时采集，空闲就退出")
     going.add_argument("--task", action="append", metavar="ID", help="只做指定的采集任务，可重复，编号见 config/daily.toml")
-    going.add_argument("--force", action="store_true", help="不管到没到期都做。和 --only process 一起用时立刻做一轮集中处理")
+    going.add_argument("--force", action="store_true",
+                       help="新开一轮，重新采集启用的渠道，包括 Grok 两路搜索和 GitHub 新仓库搜索。--only process 只做集中处理")
+    going.add_argument("--resume-force", type=int, metavar="轮号", help="续跑指定手动轮次的未完成任务，已提交的 Grok 搜索不重发")
     going.add_argument("--within", metavar="时长", help="这一轮采集最多用多久，如 25m。放不下的任务留到下一轮，定时调用时用")
     going.add_argument("--client", choices=("claude", "codex", "local"),
                        help="这一次处理的每一步都用这个客户端，代替配置里写的。不支持它的步骤仍按配置")

@@ -454,6 +454,23 @@ class WechatReview(TestCase):
         with self.assertRaises(brief_clients.InvalidOutput):
             wechat_review._check(job, dict(original, quote="原文没有这句"))
 
+    def test_title_on_a_line_before_a_paper_link_must_be_complete(self):
+        title = "On Learning: " + "A long subtitle " * 5 + "for small models"
+        link = "https://arxiv.org/pdf/2611.37168"
+        for name, text in (("正例", title + "\n" + link), ("句中", "介绍 " + title + "\n" + link),
+                           ("无关网址", title + "\nhttps://example.org/abs/2611.37168"),
+                           ("夹有说明", title + "\n链接\n" + link)):
+            self.add(name, text=body(name) + "\n" + text)
+        jobs = {j.m.title: j for j in wechat_review._plan(self.root).jobs}
+        self.assertEqual(set(jobs), {"正例", "句中", "无关网址", "夹有说明"})
+        for name, job in jobs.items():
+            row = answer(job.item(), subjects=[title])
+            if name == "正例":
+                self.assertEqual(wechat_review._check(job, row)[0]["subjects"], ["On Learning"])
+                row["subjects"] = [title[:-1]]
+            with self.subTest(name=name), self.assertRaises(brief_clients.InvalidOutput):
+                wechat_review._check(job, row)
+
     def test_an_article_without_text_is_recorded_by_rule_until_its_text_arrives(self):
         self.add("只有图", text="作者 2026-12-17 16:30 广东\n阅读原文")
         self.add("没存正文", text="")

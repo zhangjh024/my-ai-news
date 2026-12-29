@@ -165,6 +165,34 @@ class DiscoverTest(TestCase):
         self.build.assert_not_called()
         self.assertFalse(list(self.root.glob("*.job")))
 
+    def test_daily_force_pays_once_per_round_even_when_saving_fails(self):
+        from my_ai_news import daily
+
+        self.post.side_effect = self.deliver
+        self.keep.side_effect = [False, True, True]
+        commands = []
+
+        def runner(argv, **kwargs):
+            commands.append(argv[:3])
+            code, text = self.cli(*argv[1:])
+            return daily.Ran(code, err=text if code else "", argv=tuple(argv))
+
+        def run(**kwargs):
+            with redirect_stdout(StringIO()):
+                return daily.run(self.home, runner=runner, config=daily.load([daily.CONFIG]), **kwargs)
+
+        start = dict(force=True, tasks=("x-discover",))
+        self.assertEqual(run(**start), 1)
+        self.assertEqual((self.post.call_count, self.build.call_count), (1, 1))
+        self.assertEqual(run(resume_force=1), 0)
+        self.assertEqual(run(resume_force=1), 0)
+        self.assertEqual((self.post.call_count, self.build.call_count), (1, 1))
+        self.assertEqual(run(**start), 0)
+        self.assertEqual([a[1] for a in commands], ["--once", "--verify", "--save", "--once"])
+        self.assertEqual(len({a[2] for a in commands[:3]}), 1)
+        self.assertNotEqual(commands[0][2], commands[-1][2])
+        self.assertEqual((self.post.call_count, self.build.call_count), (2, 2))
+
     def test_send_once_verify_offline_and_keep_files_private(self):
         self.post.side_effect = self.deliver
         code, text = self.cli("--once", "claude-first", "--timeout", "60")

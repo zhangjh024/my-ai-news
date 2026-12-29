@@ -1091,7 +1091,32 @@ def doubts(sdb, told, inside) -> list[str]:
     return lines
 
 
-def _same_titles(sdb, told, start, end):
+def _parent_checks(sdb, told, start, end):
+    """A folded follow-up can leave two separate parents. Never join them on that evidence alone."""
+    if not any(not story.pending for story in told.values()):
+        return []
+    lines, seen = [], set()
+    for old, into, parent in sdb.execute("""
+            SELECT id, merged_into, parent FROM events
+            WHERE merged_into IS NOT NULL AND parent IS NOT NULL
+              AND substr(updated_at,1,10) BETWEEN ? AND ? ORDER BY id""", (start, end)):
+        current = told.get(str(_known(sdb, into)))
+        former = told.get(str(parent))
+        if not current or not current.parent or not former:
+            continue
+        other = told[current.parent]
+        pair = frozenset((former.id, other.id))
+        if pair in seen or (former.root or former.id) == (other.root or other.id):
+            continue
+        if _apart(sdb, int(former.id), int(other.id)):
+            continue
+        seen.add(pair)
+        lines.append(f"- [{old}] 已并入 [{current.id}]。原先关联 [{former.id}] {former.title}，"
+                     f"现在关联 [{other.id}] {other.title}。")
+    return lines
+
+
+def _same_titles(sdb, told, start, end, keys=None):
     """Look for missed links across feeds, including late arrivals with very old publication dates."""
     if not any(not story.pending for story in told.values()):
         return []
@@ -1099,28 +1124,33 @@ def _same_titles(sdb, told, start, end):
     seen, matches = defaultdict(list), {}
     for story in sorted((s for s in told.values() if not s.pending), key=lambda s: int(s.id)):
         for card in story.cards:
-            # A pair of identical clipped prefixes doesn't establish that the titles match.
-            if card.id not in added or len(card.original) >= CARD_TITLE_LIMIT:
+            if card.id not in added:
                 continue
+            reasons = []
+            if keys and (key := keys.get(card.id)) and key[0] != "entry":
+                reasons.append(("identity", key))
             title = clean(unicodedata.normalize("NFKC", card.original).casefold())
-            if len(title) < 12:
-                continue
-            for other, earlier in seen[title]:
-                pair = (other.id, story.id)
-                if pair in matches or card.feed == earlier.feed:
-                    continue
-                if (other.root or other.id) == (story.root or story.id):
-                    continue  # Already grouped as one event or as related developments.
-                if max(added[card.id], added[earlier.id]) < start:
-                    continue
-                if _apart(sdb, int(other.id), int(story.id)):
-                    continue  # Never ask a person to reconsider a pair they split.
-                matches[pair] = (earlier, card)
-            seen[title].append((story, card))
+            # Clipped prefixes can't prove a title match. An exact link still can.
+            if len(title) >= 12 and len(card.original) < CARD_TITLE_LIMIT:
+                reasons.append(("title", title))
+            for reason in reasons:
+                for other, earlier in seen[reason]:
+                    pair = (other.id, story.id)
+                    if pair in matches or card.feed == earlier.feed:
+                        continue
+                    if (other.root or other.id) == (story.root or story.id):
+                        continue  # Already grouped as one event or as related developments.
+                    if max(added[card.id], added[earlier.id]) < start:
+                        continue
+                    if _apart(sdb, int(other.id), int(story.id)):
+                        continue  # Never ask a person to reconsider a pair they split.
+                    matches[pair] = (reason, earlier, card)
+                seen[reason].append((story, card))
     lines = []
-    for pair, cards in matches.items():
-        lines.append(f"- 原题「{cards[0].original}」")
-        for number, card in zip(pair, cards):
+    for pair, (reason, earlier, later) in matches.items():
+        lines.append(f"- 原题「{earlier.original}」" if reason[0] == "title"
+                     else f"- 相同来源标识「{' / '.join(map(str, reason[1]))}」")
+        for number, card in zip(pair, (earlier, later)):
             lines.append(f"  [{number}] {told[number].title}（{card.origin}，取日 {card.day}，归入 {added[card.id]}）")
     return lines
 
@@ -1135,7 +1165,8 @@ def status(directory, *, since=None, through=None, same_title=False):
             if sdb.execute("SELECT 1 FROM sqlite_master WHERE name='event_tasks'").fetchone() else (0, 0, None)
         inside = [s for s in told.values() if start <= min(c.day for c in s.cards) <= end]
         unsure = doubts(sdb, told, {s.id for s in inside})
-        repeated = _same_titles(sdb, told, start, end) if same_title else []
+        parents = _parent_checks(sdb, told, start, end)
+        repeated = _same_titles(sdb, told, start, end, _keys(directory, found)) if same_title else []
     items = sum(start <= c.day <= end for c in found.values())
     waiting = sum(s.pending for s in inside)
     several = [s for s in inside if len(s.members) > 1]
@@ -1149,9 +1180,11 @@ def status(directory, *, since=None, through=None, same_title=False):
         lines.append("运行 ./news events run --client claude（或 codex、local）处理还没有归入事件的条目。")
     if unsure:
         lines += [f"有 {len(unsure)} 对事件以前分开过，后来模型认为是同一件事。程序不会自动合并，确认是一件事就运行后面的命令：", *unsure]
+    if parents:
+        lines += ["归并前后关联的事件仍分属不同组，按合并日列出，仅供核对。", *parents]
     if same_title:
-        lines.append("跨信源同题检查，按归入事件的 UTC 日计，仅供核对。")
-        lines.extend(repeated or ["未发现分开的同题事件。"])
+        lines.append("跨信源原题与来源标识检查，按归入事件的 UTC 日计，仅供核对。")
+        lines.extend(repeated or ["未发现分开的同题事件或相同来源标识。"])
     return "\n".join(lines)
 
 

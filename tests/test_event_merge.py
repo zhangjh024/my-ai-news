@@ -312,6 +312,29 @@ class Joins(TestCase):
         event_merge._join(self.sdb, card("c4", "报道 4"), 4, "alone", SEEN)
         self.assertEqual(settle(1, 4), (1, {1: "合在一起的标题", 2: ""}))  # All of this group is in 1 now.
 
+    def test_parent_check_is_read_only_and_honours_dates_related_groups_and_human_splits(self):
+        self.events(None, None, 1, 2)
+        found = {}
+        for n in range(1, 5):
+            item = card(str(n), f"消息 {n}")
+            found[item.id] = item
+            event_merge._join(self.sdb, item, n, "alone", SEEN)
+        event_merge._fold(self.sdb, 4, 3, SEEN)
+
+        def checks(end=SEEN[:10]):
+            return event_merge._parent_checks(self.sdb, event_merge.stories(self.sdb, found), day(3)[:10], end)
+
+        before = self.sdb.total_changes
+        self.assertIn("[4] 已并入 [3]。原先关联 [2] 消息 2，现在关联 [1] 消息 1。", checks()[0])
+        self.assertFalse(checks(day(1)[:10]))
+        self.assertEqual(before, self.sdb.total_changes)
+        self.sdb.execute("UPDATE events SET parent=1 WHERE id=2")
+        self.assertFalse(checks())
+        self.sdb.execute("UPDATE events SET parent=NULL WHERE id=2")
+        self.sdb.execute("INSERT INTO event_tasks VALUES (1,?,'human','','',2,0)", (SEEN,))
+        self.sdb.executemany("INSERT INTO event_task_members VALUES (1,?)", [(1,), (2,)])
+        self.assertFalse(checks())
+
     def test_same_title_compares_distinct_feeds_once_and_respects_prior_decisions(self):
         self.events(None, None, 1, 3, None)
         title = "Introducing Gemini Helium"
@@ -337,6 +360,10 @@ class Joins(TestCase):
         found["a"] = replace(found["a"], original="X" * 200)
         found["f"] = replace(found["f"], original="X" * 200)
         self.assertFalse(matches())  # Equal clipped prefixes do not establish equal titles.
+        shared = dict.fromkeys("acf", ("model", "TelegramMessenger/TinyASR"))
+        lines = event_merge._same_titles(self.sdb, event_merge.stories(self.sdb, found), SEEN[:10], SEEN[:10], shared)
+        self.assertIn("相同来源标识", lines[0])
+        self.assertEqual([int(n) for line in lines for n in re.findall(r"\[(\d+)\]", line)], [1, 5])
 
     def test_the_fuller_event_is_named_first_so_that_its_words_are_kept(self):
         self.events(None, None, None)

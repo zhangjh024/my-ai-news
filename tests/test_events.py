@@ -78,6 +78,25 @@ class TestEventIdentity(TestCase):
         self.assertEqual(len(a.sources), 2)
         self.assertEqual(b.title, "org/adapter")
 
+    def test_checked_model_card_matches_discussions_without_matching_other_pages(self):
+        root = "https://huggingface.co/"
+        card = root + "lab/Tiny"
+        model = ref("models", card, "lab/Tiny", "lab/Tiny", group="lab/Tiny")
+        tiny = ref("models", root + "org/q", "org/q", "org/q", group="lab/Tiny")
+        link = ref("reddit/LocalLLaMA", card, "Introduction", "123")
+        post = ref("x/lab", "https://x.com/lab/status/100", links=[card])
+        related = ref("hn", root + "org/q", "A quantization", "456")
+        self.assertEqual(len(group([post, model])), 1)
+        for rows in ([tiny, model, link, post, related], [post, related, link, model, tiny]):
+            event, = group(rows)
+            self.assertCountEqual(event.sources, rows)
+            self.assertEqual(event.key, ("model", "lab/Tiny"))
+        for other in (ref("hn", card + "/discussions/4"), ref("hn", card + "#results"),
+                      ref("hn", card + "-2"), ref("producthunt", card),
+                      ref("x/lab", "https://x.com/lab/status/101", links=[card, root + "lab/other"])):
+            self.assertEqual(len(group([model, other])), 2)
+        self.assertEqual(len(group([ref("models", card, uid="lab/other"), link])), 2)
+
     def test_community_project_needs_one_direct_link_matching_announcement_and_same_day_check(self):
         from dataclasses import replace
 

@@ -59,6 +59,21 @@ class JudgeRun(TestCase):
             if body:
                 db.execute("INSERT OR REPLACE INTO channel_bodies VALUES (?,?,?,1)", (feed, title, body))
 
+    def test_codex_requires_chinese_titles_on_all_labels_without_changing_claude(self):
+        for client in ("codex", "claude"):
+            judge_run._reader(client)({"items": []})
+        self.assertEqual(self.codex.call_args.args[0], self.claude.call_args.args[0])
+        cases = self.codex.call_args.kwargs["output_schema"]["properties"]["items"]["items"]["anyOf"]
+        self.assertEqual({v for c in cases for v in c["properties"]["label"]["enum"]}, set(judge.LABELS))
+        for case in cases:
+            self.assertEqual(case["required"], judge_run.ROW["required"])
+            pattern = case["properties"]["title_zh"]["pattern"]
+            self.assertNotRegex("Ranakpur 🙏", pattern)
+            self.assertRegex("作者分享 Ranakpur 影像", pattern)
+        self.assertEqual(self.claude.call_args.kwargs["output_schema"]["properties"]["items"]["items"],
+                         judge_run.ROW)
+        self.assertNotIn("pattern", judge_run.ROW["properties"]["title_zh"])
+
     def reply(self, prompt, model, effort, *, output_schema, timeout):
         news = "待筛选新闻：" in prompt
         items = json.loads(prompt.split("待筛选新闻：" if news else "\nitems：\n")[-1])

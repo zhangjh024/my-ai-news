@@ -158,6 +158,26 @@ class TestSearchCapture(TestCase):
             self.assertEqual(client.get.call_count, 2)
 
     @patch("my_ai_news.github_search.datetime")
+    def test_interrupted_search_keeps_only_a_verified_superset_of_the_fallback(self, clock):
+        clock.now.return_value = datetime.combine(DAY, datetime.min.time(), timezone.utc)
+        clock.fromisoformat = datetime.fromisoformat
+        full = [(n, f"org/r{n}", 500 - n) for n in range(1, PER_PAGE + 1)]
+        for row, total, kept in ((full[0], 105, 100), (full[0], 106, 1), ((1, "org/other", 499), 105, 1),
+                                 ((201, "org/r1", 499), 105, 1)):
+            client = Mock()
+            client.get.side_effect = [api(*full, total=105), CollectionError("第二页超时"),
+                                      search(row, pages=11, total=total)]
+            with self.subTest(row=row, total=total), TemporaryDirectory() as tmp, database(Path(tmp)) as db:
+                capture(db, client, 1)
+                rows = snapshot(db, DAY)
+                self.assertEqual(len(rows), kept)
+                self.assertEqual(rows[0]["source"], "api" if kept == 100 else "page")
+                if kept == 100:
+                    self.assertIn("搜索中断", render_search(db, DAY))
+                capture(db, client, 1)
+                self.assertEqual(client.get.call_count, 3)
+
+    @patch("my_ai_news.github_search.datetime")
     def test_unusable_api_falls_back_to_the_search_page(self, clock):
         clock.now.return_value = datetime.combine(DAY, datetime.min.time(), timezone.utc)
         clock.fromisoformat = datetime.fromisoformat
