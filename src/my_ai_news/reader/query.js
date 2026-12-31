@@ -8,6 +8,7 @@ export const eventKinds = {
   multiple: "多个出处",
   firsthand: "有一手出处",
   updates: "跨日新增出处",
+  late: "跨日入选",
   ready: "已整理",
   pending: "待合并",
 };

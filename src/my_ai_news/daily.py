@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shlex
 import signal
 import sqlite3
 import subprocess
@@ -847,16 +848,58 @@ def note_todo(directory: Path, key: str, *, block=False, page="", note="", now=N
         raise ValueError("待办编号只能是：" + "、".join(daily_collect.BROWSER))
     at = stamp(now or datetime.now(timezone.utc))
     with book(directory) as db:
+        if key == "news-review":
+            db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT * FROM todos WHERE key=?", (key,)).fetchone()
+        detail = json.loads(row["detail"]) if row and row["state"] != "done" else {}
+        holds = daily_collect.review_holds(db, detail) if key == "news-review" else {}
+        if key == "news-review" and "by_site" not in detail and (holds or block):
+            from . import daily_process
+            _, current = daily_process.review_queue(directory)
+            if current:
+                detail = current
         if block:
             if not page.startswith("https://") or not note.strip():
                 raise ValueError("--block 要同时写 --page 页面地址 和 --note 情况说明，地址以 https:// 开头")
+            if key == "news-review":
+                site = daily_collect.review_site(page)
+                if row and row["state"] == "blocked" and not holds:
+                    raise ValueError("旧版整项暂停可能涉及多家媒体，原记录已保留。请先核实原验证页面。")
+                holds[site] = dict(page=page, note=note.strip()[:300])
+                daily_collect.save_review_holds(db, holds)
+                daily_collect.scope_reviews(detail, holds)
+                state = "open" if detail["ready"] else "blocked"
+                daily_collect.todo(db, key, daily_collect.BROWSER[key][0], detail, at,
+                                   state=state, page=page, note=holds[site]["note"])
+                return (f"已暂停 {site} 的原文复核，其他媒体可继续。验证完成后运行 "
+                        f"./news daily todo --resume news-review --page {shlex.quote(page)}")
             daily_collect.todo(db, key, daily_collect.BROWSER[key][0], json.loads(row["detail"]) if row else {}, at,
                                state="blocked", page=page, note=note.strip()[:300])
             more = ("这条待办管六个网站，现在六家都停了。只想停一家时先 --resume，再用 "
                     "./news news-chrome mark --state blocked 记那个栏目。") if key == "news-chrome" else ""
             return (f"已记下 {key} 在等人工验证：{page}。验证前程序和 agent 都不会再请求这个网站，其他任务照常。"
                     f"{more}验证完成后运行 ./news daily todo --resume {key}")
+        if key == "news-review" and holds:
+            if not page and len(holds) > 1:
+                raise ValueError("多家媒体正在等验证，请用 --page 指定已完成验证的原文地址")
+            site = daily_collect.review_site(page) if page else next(iter(holds))
+            if site not in holds or (page and holds[site]["page"] != page):
+                raise ValueError("请使用待办中记录的验证页面，其他网站保持暂停")
+            del holds[site]
+            daily_collect.save_review_holds(db, holds)
+            daily_collect.scope_reviews(detail, holds)
+            remaining = next(iter(holds.values()), {})
+            with db:
+                db.execute("""UPDATE todos SET state=?, detail=?, page=?, note=?, updated=?, closed='', handed='', resumed=?
+                              WHERE key='news-review'""",
+                           ("blocked" if holds and not detail["ready"] else "open",
+                            json.dumps(detail, ensure_ascii=False), remaining.get("page", ""),
+                            remaining.get("note", ""), at, at))
+                from . import daily_queue
+                daily_queue.enqueue(db, key, at)
+            return f"已恢复 {site} 的原文复核，另有 {len(holds)} 家仍在等验证。"
+        if key == "news-review" and page:
+            raise ValueError("没有匹配的分站验证记录，旧版整项暂停请先核实全部验证页面")
         # One site of several may be waiting while the to-do itself stays open for the others. The sections
         # are looked at as they stand now: one may have met a check since the routine last came by.
         stuck = daily_collect.stuck_now(directory, row["resumed"] if row else "") if key == "news-chrome" else []

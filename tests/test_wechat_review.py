@@ -108,6 +108,27 @@ class WechatReview(TestCase):
         cache[key] = dict(row, **changes)
         path.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
 
+    def test_status_flags_only_current_marketing_on_an_official_release_without_requeuing(self):
+        listing = self.root / "accounts.md"
+        link = "https://wechat2rss.xlab.app/feed/" + "1" * 40 + ".xml"
+        listing.write_text(f"### 官方号（1 个）\n| 甲 | {link} | 二级 |\n### 媒体\n| 乙 | {link} | 一级 |\n")
+        with patch.object(wechat_review.wechat, "LIST", listing):
+            for title, name in (("发布新版", "甲"), ("操作教程", "甲"), ("发布旧版", "乙"), ("更新模型", "甲")):
+                self.add(title, feed="wechat/" + name)
+                if title != "更新模型":
+                    self.answers[title] = lambda item: answer(item, "M")
+            self.cli("--client", "codex")
+            calls, before = self.codex.call_count, self.stored()
+            status = self.cli("--status")
+            self.assertIn("发布新版", status)
+            for title in ("操作教程", "发布旧版", "更新模型"):
+                self.assertNotIn(title, status)
+            self.cli("--client", "codex")
+            self.assertEqual(self.stored(), before)
+            self.assertEqual(self.codex.call_count, calls)
+            self.add("发布新版", feed="wechat/甲", text="素材已变化")
+            self.assertNotIn("发布新版", self.cli("--status"))
+
     def test_one_named_client_reads_the_whole_article_and_nothing_is_read_twice(self):
         self.add("甲", size=3000)
         text = self.cli(code=1)

@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import plistlib
 import shutil
+import sqlite3
 from statistics import median
 import sys
 
@@ -212,8 +213,7 @@ def status(directory, config, now, *, as_json=False) -> str:
         if daily._has(db, "hosts"):
             idle = [dict(row) for row in db.execute("SELECT * FROM hosts WHERE until>? ORDER BY until",
                                                     (stamp(now),))]
-        todos = [dict(row, detail=json.loads(row["detail"])) for row in db.execute(
-            "SELECT * FROM todos WHERE state<>'done' ORDER BY opened")]
+        todos = _open_todos(db, directory)
         place, start, state = daily_process.due(db, daily.Context(directory, config, now))
         flow = _incremental(db, now)
         last = db.execute("SELECT tick FROM attempts WHERE task LIKE 'ai:%' ORDER BY id DESC LIMIT 1").fetchone()
@@ -280,18 +280,76 @@ def status(directory, config, now, *, as_json=False) -> str:
     for row in todos:
         mark = "待人工验证" if row["state"] == "blocked" else "待办"
         lines.append(f"- [{row['key']}] {mark}，{local(row['opened'])} 起 · {row['title']}")
-        if row["note"] or row["page"]:
+        if row["detail"].get("review_holds"):
+            lines.extend(f"  待人工验证 · {site}" for site in row["detail"]["blocked"])
+        elif row["note"] or row["page"]:
             lines.append(f"  {row['note']} {row['page']}".rstrip())
     if todos:
         lines.append("详细做法见 ./news daily todo。")
     return "\n".join(lines)
 
 
+def board_notice(directory):
+    """An open browser job for a rolling list. A successful manual import can precede the next tick."""
+    if not (directory / daily.BOOK).is_file():
+        return ""
+    try:
+        with library(directory, daily.BOOK) as db:
+            row = db.execute("""
+                SELECT t.slot, b.opened, json_extract(b.detail, '$.forced') AS forced
+                FROM todos b LEFT JOIN tasks t ON t.id=b.key
+                WHERE b.key='linuxdo' AND b.state='open' AND (t.outcome='todo' OR forced IS NOT NULL)
+            """).fetchone()
+            manual = daily._resume(db, row["forced"])[0] if row and row["forced"] else None
+        if not row:
+            return ""
+        with library(directory) as db:
+            last = db.execute("SELECT observed,id FROM channel_runs WHERE feed='linuxdo' AND status='ok' "
+                              "ORDER BY id DESC LIMIT 1").fetchone() if daily._has(db, "channel_runs") else None
+        began = manual.began if manual else moment(row["slot"] or row["opened"])
+        if last and moment(last[0]) >= began and (not manual or last[1] > manual.after_run):
+            return ""
+        previous = f"上次入库 {local(last[0])}，" if last else ""
+        return f"{previous}热榜只覆盖约 24 小时"
+    except (sqlite3.Error, ValueError, TypeError):
+        # A missing or older schedule must not prevent reading the library.
+        return ""
+
+
+def _open_todos(db, directory):
+    """Manual reviews and older schedulers may change or close the offer independently of the holds."""
+    rows = []
+    for record in db.execute("SELECT * FROM todos WHERE state<>'done' OR key='news-review' ORDER BY opened"):
+        row = dict(record, detail=json.loads(record["detail"]))
+        if row["key"] == "news-review":
+            if row["state"] == "done":
+                row["detail"] = {}
+            holds = daily_collect.review_holds(db, row["detail"])
+            if row["state"] == "done" and not holds:
+                continue
+            _, current = daily_process.review_queue(directory)
+            if current:
+                row["detail"] = current
+            if holds:
+                daily_collect.scope_reviews(row["detail"], holds)
+                row.update(state="open" if row["detail"]["ready"] else "blocked", closed="",
+                           title=daily_collect.review_title(row["detail"]))
+                if row["page"] not in {h["page"] for h in holds.values()}:
+                    row.update(next(iter(holds.values())))
+            elif current and not current["count"] and row["state"] == "open":
+                continue
+        rows.append(row)
+    return rows
+
+
 def todo_list(directory, *, as_json=False) -> str:
     """What a person or a browser agent has to do, with enough to start on it."""
     with book(directory, create=False) as db:
-        rows = [dict(row, detail=json.loads(row["detail"])) for row in db.execute(
-            "SELECT * FROM todos WHERE state<>'done' ORDER BY opened")]
+        rows = _open_todos(db, directory)
+    notice = board_notice(directory) if any(r["key"] == "linuxdo" and r["state"] == "open" for r in rows) else ""
+    if notice:
+        rows.sort(key=lambda r: r["key"] != "linuxdo")
+        rows[0]["notice"] = notice
     for row in rows:
         row["guide"] = daily_collect.BROWSER.get(row["key"], ("", ""))[1]
     rows.extend(_extraction_todos(directory))
@@ -305,6 +363,8 @@ def todo_list(directory, *, as_json=False) -> str:
         mark = "待人工验证，验证前程序和 agent 都不会再请求这个网站" if row["state"] == "blocked" else "待办"
         lines += [f"[{row['key']}] {mark} · {local(row['opened'])} 起", f"  {row['title']}",
                   f"  方法：{row['guide']}"]
+        if row.get("notice"):
+            lines.append("  " + row["notice"])
         if row["note"]:
             lines.append(f"  情况：{row['note']}")
         if row["page"]:
@@ -316,12 +376,17 @@ def todo_list(directory, *, as_json=False) -> str:
             if value:
                 shown = value if isinstance(value, str) else "、".join(map(str, value[:12])) + (
                     f" 等 {len(value)} 个" if len(value) > 12 else "")
+                if key == "command" and row["key"] == "news-review":
+                    label = "可继续复核"
                 lines.append(f"  {label}：{shown}")
         if detail.get("count"):
             lines.append(f"  数量：{detail['count']} 条")
         if detail.get("last"):
             lines.append(f"  上次读到：{local(detail['last'])}")
-        if row["state"] == "blocked" or detail.get("blocked"):
+        if detail.get("review_holds"):
+            lines.append(f"  其中可继续复核 {detail['ready']} 条。每家验证后单独运行 "
+                         "./news daily todo --resume news-review --page 对应的验证页面地址")
+        elif row["state"] == "blocked" or detail.get("blocked"):
             lines.append(f"  人工验证完成后运行 ./news daily todo --resume {row['key']}")
         lines.append("")
     lines.append("浏览器里遇到人机验证时：保留那个标签页，运行 ./news daily todo --block 编号 --page 网址 --note 情况，"

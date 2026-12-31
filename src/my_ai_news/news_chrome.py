@@ -164,13 +164,17 @@ class Candidate:
 
     def merge(self, other):
         # Keep complementary data across multiple listings of the same story.
+        # An invisible layout change must not retire a valid screening and its body review.
+        def visible(text):
+            return article.SPACE_MARK.sub("", text)
+
         if other.seen > self.seen:
-            if other.title != self.title:
+            if visible(other.title) != visible(self.title):
                 self.title, self.title_zh = other.title, other.title_zh
             self.seen = other.seen
         if self.title == other.title and other.title_zh and (not self.title_zh or self.seen == other.seen):
             self.title_zh = other.title_zh
-        if len(other.lead) > len(self.lead):
+        if len(visible(other.lead)) > len(visible(self.lead)):
             self.lead = other.lead
         if _rank(other.published, other.basis) > _rank(self.published, self.basis):
             self.published, self.basis, self.marker = other.published, other.basis, other.marker
@@ -239,15 +243,21 @@ def load_files(paths, now):
     return list(merged.values()), count
 
 
+def _nyt_feed_only(sources):
+    return all(urlsplit(origin).hostname == "rss.nytimes.com" for _, origin in sources)
+
+
 def _store(db, item):
     key = item.key
     article_changed = False
     prior = db.execute("SELECT * FROM news_articles WHERE key=?", (key,)).fetchone()
     meta = db.execute("SELECT * FROM news_chrome WHERE key=?", (key,)).fetchone()
     if not prior:
+        # An official feed may be the only source, or just supply a date for a browser listing.
+        feed_only = item.site == "nyt" and _nyt_feed_only(item.sources)
         news_text._save(db, news_text.Record(
-            key, item.site, item.url, "本机 Chrome", article.level_of(0, dek=item.lead),
-            item.title, method="chrome-list", dek=item.lead, published=item.published,
+            key, item.site, item.url, "订阅摘要" if feed_only else "本机 Chrome", article.level_of(0, dek=item.lead),
+            item.title, method="" if feed_only else "chrome-list", dek=item.lead, published=item.published,
             section=item.sources[0][0]), item.seen)
     else:
         if prior["site"] != item.site:
@@ -434,8 +444,15 @@ def status(db, selected):
     info = []
     for site in selected:
         count = db.execute("SELECT COUNT(*) FROM news_articles WHERE site=?", (site,)).fetchone()[0] if exists(db, "news_articles") else 0
-        chrome = db.execute("""SELECT COUNT(*) FROM news_chrome JOIN news_articles USING(key)
-                               WHERE site=?""", (site,)).fetchone()[0] if exists(db, "news_chrome") else 0
+        chrome = 0
+        if exists(db, "news_chrome"):
+            if site == "nyt":
+                # The same handoff table accepts feed-only imports. Count pages only once actually listed.
+                chrome = sum(not _nyt_feed_only(json.loads(sources)) for sources, in db.execute(
+                    "SELECT sources FROM news_chrome JOIN news_articles USING(key) WHERE site=?", (site,)))
+            else:
+                chrome = db.execute("SELECT count(*) FROM news_chrome JOIN news_articles USING(key) WHERE site=?",
+                                    (site,)).fetchone()[0]
         info.append(dict(site=site, total=count, chrome=chrome))
     return dict(sites=info, progress=[v for (s, _), v in _progress(db).items() if s in selected])
 
@@ -463,11 +480,12 @@ def queue(db, directory, selected, since=None, until=None, retry=False):
     if not exists(db, "news_articles"):
         return []
     with judge.screened(directory, create=False) as sdb:
-        known = judge._known(sdb)
+        known = judge._known(sdb, feeds=[f"news/{site}" for site in selected])
     done, standard = readings(db), judge.standard()
     tasks = []
     for item in judge._news(db, str(since or date.min), str(until or date.max)):
-        if item.feed.partition("/")[2] not in selected:
+        site = item.feed.partition("/")[2]
+        if site not in selected:
             continue
         row, stale = judge.current(known, item, standard)
         if not row or stale or row["source"] == "human" or row["label"] not in ("V", "?"):
@@ -482,7 +500,7 @@ def queue(db, directory, selected, since=None, until=None, retry=False):
         task = "待核对" if row["need_more"] or row["label"] == "?" else "判断是否重点"
         if details.get("decision") == "重点关注":
             task = "重点关注"
-        tasks.append(dict(id=item.id, version=token, url=item.url, title=item.title, day=item.day,
+        tasks.append(dict(id=item.id, site=site, version=token, url=item.url, title=item.title, day=item.day,
                           lead=item.text, task=task, label=row["label"], reason=row["reason"],
                           title_zh=judge._title(row), what=row["what"], **details))
     priority = {"重点关注": 2, "待核对": 1, "判断是否重点": 0}

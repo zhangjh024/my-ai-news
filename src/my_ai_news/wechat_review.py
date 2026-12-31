@@ -15,7 +15,7 @@ import re
 import sys
 import unicodedata
 
-from . import agent_files, brief_clients, catalog, judge, reader_zh, state
+from . import agent_files, brief_clients, catalog, judge, reader_zh, state, wechat
 from .brief_clients import InvalidOutput
 from .events import channel_feeds, observations
 from .http import CollectionError
@@ -131,6 +131,7 @@ class Plan:
     jobs: list = field(default_factory=list)  # Waiting for a reader. New articles first, then the newest.
     bare: list = field(default_factory=list)  # Nothing to read. A rule records these.
     labels: Counter = field(default_factory=Counter)  # Verdicts in force inside the scope.
+    check_releases: list = field(default_factory=list)  # Status only. Never queue a second reading.
     outside: int = 0  # Outside the range and never judged.
     titled: int = 0  # Of those, how many already have a title and only lack the judgment.
     earliest: str = ""
@@ -146,7 +147,7 @@ def _bare(m) -> bool:
     return not lines or "".join(lines).strip() == "阅读原文"
 
 
-def _plan(directory, since=None, exported=(), late_since=None) -> Plan:
+def _plan(directory, since=None, exported=(), late_since=None, *, audit=False) -> Plan:
     """What is in scope and what still waits. exported names articles already handed out in a task file.
 
     late_since also takes articles that only came in since that moment, however long ago they were published.
@@ -166,12 +167,18 @@ def _plan(directory, since=None, exported=(), late_since=None) -> Plan:
             also |= every.keys() & judge.late(raw, late_since, plan.start, {"wechat"})
         with judge.screened(directory, create=False) as db:
             known = judge._known(db, feeds=feeds)
+        offices = wechat.official_accounts() if audit else set()
         scope = set()
         for m in judge.materials(raw, [], plan.start, plan.end, {"wechat"}, also=also):
             scope.add(m.id)
             row, stale = judge.current(known, m, plan.version)
             if judge._settled(row, stale):
                 plan.labels[row["label"]] += 1
+                # A publisher announcing its own release is exempt from the marketing rule.
+                # Official accounts also post tutorials. The title is a cue to check, not a verdict.
+                if (row["label"] == "M" and row["source"] == "model" and m.feed.partition("/")[2] in offices
+                        and re.search(r"发布|上线|推出|开源|升级|更新", m.title)):
+                    plan.check_releases.append(f"- {m.day} · {m.origin} · {m.title}（{m.id}）")
             elif _bare(m):
                 plan.bare.append(m)
             else:
@@ -533,6 +540,9 @@ def _history(db):
 def _status(directory, plan, db):
     lines = [f"公众号全文处理，提示词 {VERSION}，判断标准第 {plan.version} 版。", _scope(plan),
              "当前生效：" + _counts(plan.labels)]
+    if plan.check_releases:
+        lines.append("官方号中判为营销教程、标题提到发布或更新的文章，请核对是否为自家产品公告。未改判断。")
+        lines.extend(sorted(plan.check_releases, reverse=True))
     if plan.outside:
         titled = f"其中 {plan.titled} 篇已有标题、只差判断，" if plan.titled else ""
         lines.append(f"范围外还有 {plan.outside} 篇从没处理过，{titled}最早的是 {plan.earliest}。"
@@ -563,7 +573,7 @@ def execute(directory, *, client=None, model=None, effort=None, since=None, limi
     if not result and not reading and model:
         raise ValueError("--model 只在调用模型或导入结果时使用")
     if status or failures:
-        plan = _plan(directory, since, late_since=late_since) if status else None
+        plan = _plan(directory, since, late_since=late_since, audit=True) if status else None
         with judge.screened(directory, create=False) as db:
             if status:
                 return _status(directory, plan, db) + "\n未调用模型。"

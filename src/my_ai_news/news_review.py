@@ -4,6 +4,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
+import re
 from urllib.parse import urlsplit
 
 from . import article, brief_clients, judge, state
@@ -39,6 +40,19 @@ def instructions():
     return text.removesuffix("{{items}}")
 
 
+def codex_schema():
+    """Apply the V2 decision rules while decoding, before spending a retry."""
+    cases = []
+    for decisions, more in ((["重点关注", "普通收录"], True), (["普通收录"], False), (["略过"], False)):
+        fields = dict(ROW["properties"])
+        fields["decision"] = dict(TEXT, enum=decisions)
+        fields["need_more"] = dict(type="boolean", enum=[more])
+        fields["check_points"] = dict(_array(TEXT), minItems=int(more), maxItems=3 if more else 0)
+        fields["what"] = dict(TEXT, enum=[""]) if decisions == ["略过"] else dict(TEXT, minLength=1, maxLength=200)
+        cases.append(_object(**fields))
+    return _object(items=_array({"anyOf": cases}))
+
+
 def reader(client):
     rules = instructions()
     if client == "local":
@@ -51,11 +65,12 @@ def reader(client):
         return local
     model, effort = MODELS[client]
     call = brief_clients.claude if client == "claude" else brief_clients.codex
+    schema = codex_schema() if client == "codex" else SCHEMA
 
     def read(task):
         prompt = rules + json.dumps(task["items"], ensure_ascii=False, indent=1)
         try:
-            return call(prompt, model, effort, output_schema=SCHEMA, timeout=1200), f"{model} {effort}", {}
+            return call(prompt, model, effort, output_schema=schema, timeout=1200), f"{model} {effort}", {}
         except CollectionError as exc:
             raise brief_clients.InvalidOutput("result", str(exc)) from exc
     return read
@@ -104,6 +119,36 @@ def _sources(item, data, role, indices):
     return [item.url] if role == "一手" else [links[n - 1] for n in indices]
 
 
+# Some syndicated copies insert zero-width layout marks next to spaces.
+# Map a model's visible span back to the *original* text before strict validation.
+def _restore_spans(item, row):
+    sources = []
+    for original in (item.title, item.text):
+        hidden = {i for m in article.SPACE_MARK.finditer(original) for i in range(*m.span())}
+        if hidden:
+            positions = [i for i in range(len(original)) if i not in hidden]
+            sources.append((original, "".join(original[i] for i in positions), positions))
+    if not sources:
+        return row
+
+    def restore(text):
+        if not isinstance(text, str) or not text or text in item.title or text in item.text:
+            return text
+        for original, visible, positions in sources:
+            start = visible.find(text)
+            if start >= 0:
+                return original[positions[start]:positions[start + len(text) - 1] + 1]
+        return text
+
+    restored = dict(row, quote=restore(row["quote"]))
+    if isinstance(row["subjects"], list):
+        restored["subjects"] = [restore(s) for s in row["subjects"]]
+    if isinstance(row["facts"], list):
+        restored["facts"] = [dict(f, quote=restore(f["quote"])) if isinstance(f, dict) and "quote" in f else f
+                             for f in row["facts"]]
+    return restored
+
+
 def check(item, data, row):
     if set(row) != set(ROW["properties"]) or row["id"] != item.id or not isinstance(row["title_zh"], str):
         raise ValueError("新闻 V2 编号或字段与约定不符")
@@ -115,6 +160,7 @@ def check(item, data, row):
     if bool(questions) != need:
         raise ValueError("需要补读时必须给出 1～3 个问题，其他情况留空")
     points = _sources(item, data, row["role"], row["source_indices"])
+    row = _restore_spans(item, row)
     # V/O are compatibility labels. Only the three news decisions govern selection and rereading.
     common = {k: v for k, v in row.items() if k not in ("decision", "check_points", "source_indices")}
     common.update(label="O" if decision == "略过" else "V", points_to=[])

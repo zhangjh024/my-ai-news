@@ -443,7 +443,7 @@ dialog::backdrop { overflow: hidden; overscroll-behavior: contain; background: #
   gap: 10px;
 }
 .warningBox > .ico { width: 16px; color: var(--amber); stroke-width: 1.9; }
-.warningBox strong { font-weight: 590; white-space: nowrap; }
+.warningBox strong { font-weight: 590; overflow-wrap: anywhere; }
 .warningBox .explain {
   border-left: 1px solid color-mix(in srgb, var(--amber) 22%, transparent); padding-left: 12px; margin-left: 2px;
   line-height: 1.2; font-size: 12.5px;
@@ -486,13 +486,54 @@ dialog::backdrop { overflow: hidden; overscroll-behavior: contain; background: #
 .more { font-size: 12.5px; gap: 6px; color: var(--sub); padding-block: 7px; }
 .more .ico { width: 14px; }
 .more:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 4px; }
-#priority { list-style: none; display: grid; grid-template-rows: repeat(5, 1fr); flex: 1; }
+#pickModes {
+  display: flex; align-items: center; padding: 3px; gap: 2px; background: var(--wash); border-radius: 10px;
+}
+#pickModes button {
+  font-size: 13px; font-weight: 520; line-height: 1.4; padding: 6px clamp(9px, 1.1cqi, 15px);
+  color: var(--sub); border-radius: 8px; white-space: nowrap;
+}
+#pickModes button:is(:hover, [aria-pressed=true]) { color: var(--ink); }
+#pickModes button[aria-pressed=true] { background: var(--paper); box-shadow: var(--shadow); font-weight: 640; }
+#pickActions {
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 8px; padding-top: 4px; border-top: 1px solid var(--line);
+}
+#allSelected { margin-left: auto; }
+#laterStories { display: flex; flex-wrap: wrap; gap: 0 16px; }
+#waitingToday {
+  display: flex; align-items: center; justify-content: space-between; gap: 4px 8px; flex-wrap: wrap;
+  padding-block: 10px; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--sub);
+}
+.pickRank { min-width: 2.2em; align-self: center; font: 560 13px/1.4 ui-monospace, monospace; color: var(--dim); }
+.pickBody { min-width: 0; flex: 1; padding-top: 9px; }
+.pickBody .priorityLink { padding-block: 6px 9px; }
+.pickAlso {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); overflow-wrap: anywhere;
+  color: var(--ink2); font-size: 13px; line-height: 1.6; padding: 3px 0;
+}
+.pickAlso > span { color: var(--sub); margin-right: 8px; }
+.pickAlso .pickSummary { margin-block: 4px; }
+.pickReview {
+  display: block; border-left: 2px solid var(--line); padding-left: 10px; margin: 3px 0 10px;
+  color: var(--ink2); font-size: 13px; line-height: 1.65; overflow-wrap: anywhere;
+}
+.pickReview > span { font-size: 12px; color: var(--sub); }
+.pickReview:is(:hover, :focus-visible) > span { text-decoration: underline; text-underline-offset: 3px; }
+.pickAlso:last-child { margin-bottom: 9px; }
+.pickAlso:is(:hover, :focus-visible) { text-decoration: underline; }
+.pickBody .meta { flex-wrap: wrap; gap: 2px 8px; }
+.pickBody .pickSource { min-width: 0; max-width: 100%; margin: -3px 0; padding-block: 3px; font-size: 12.5px; }
+.pickDate, .pickBody time { white-space: nowrap; font-size: 12px; }
+.pickSummary { font-size: 14px; line-height: 1.65; color: var(--ink2); overflow-wrap: anywhere; }
+#priority.withSummaries .priorityTitle { display: block; }
+.overviewDetails:has(.withSummaries) .dailyDistribution { align-self: start; }
+#priority { list-style: none; display: grid; flex: 1; }
 #priority li { display: flex; min-width: 0; position: relative; }
 #priority li + li:before { content: ""; position: absolute; inset: 0 0 auto; height: 1px; background: var(--line); }
 .priorityLink {
   min-width: 0; padding: 11px 0; gap: 6px; display: flex; flex-direction: column; justify-content: center; flex: 1;
 }
-.priorityLink .meta { font-size: 12.5px; gap: 8px; }
+.priorityLink .meta { font-size: 12.5px; gap: 8px; flex-wrap: nowrap; }
 .priorityTitle {
   font-size: 15.5px; line-height: 1.5; font-weight: 590; letter-spacing: -0.18px; overflow: hidden;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere;
@@ -899,6 +940,32 @@ blockquote, .quoteContext {
 .eventLinks {
   justify-content: space-between; border-top: 1px solid var(--line); gap: 10px; flex-wrap: wrap; margin-top: 4px;
 }
+#recentPreview { display: none; }
+@container (width >= 840px) {
+  #recentPreview { display: block; }
+  #recentPreview .panelHead > span { color: var(--sub); font-size: 12px; }
+  .recentLink {
+    display: flex; gap: 12px; align-items: baseline; padding-block: 8px; font-size: 14px; line-height: 1.45;
+    border-bottom: 1px solid var(--line);
+  }
+  .recentLink time { flex: none; font: 550 12px/1.45 ui-monospace, monospace; color: var(--sub); }
+  .recentLink span { overflow-wrap: anywhere; }
+  .recentLink:hover span { text-decoration: underline; text-underline-offset: 3px; }
+  #recentPreview:not([hidden]) + .panelHead { min-height: 44px; }
+  #distribution.withRecent {
+    grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 12px; grid-auto-rows: minmax(40px, 1fr);
+  }
+  .withRecent .distRow {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: center;
+    min-height: 40px; gap: 4px 6px;
+  }
+  .withRecent .distName { width: auto; gap: 5px; font-size: 13px; }
+  .withRecent .distCount { min-width: 0; }
+  .withRecent .totalTrack { grid-column: 1 / -1; grid-row: 2; }
+  .withRecent .eventLinks { grid-column: 1 / -1; margin: 0; }
+  .withRecent .track { height: 3px; }
+  .withRecent .distRow > .ico { display: none; }
+}
 .issueList h3 { margin: 20px 0 6px; color: var(--ink); font-size: 14px; }
 .issueList { overflow-wrap: anywhere; }
 .issueFooter { justify-content: space-between; gap: 8px; font-size: 12px; margin-top: 7px; }
@@ -1041,7 +1108,8 @@ blockquote, .quoteContext {
 }
 @container (width < 684px) {
   .overviewDetails { grid-template-columns: minmax(0, 1fr); flex: none; }
-  #priority { grid-template-rows: initial; }
+  .pickRank { min-width: 1.9em; font-size: 12px; }
+  .priorityLink .meta { gap: 5px; }
   .distRow > .ico { display: block; }
   .panelHead h2 { font-size: 15px; }
   .today { gap: 9px; }
@@ -1176,6 +1244,10 @@ blockquote, .quoteContext {
   #notice { bottom: calc(22px + env(safe-area-inset-bottom)); max-width: 92vw; white-space: normal; }
 }
 @media (max-width: 380px) {
+  #pickModes button { padding-inline: 7px; }
+  #summaries .ico { display: none; }
+  .priorityLink { padding-block: 8px; gap: 4px; }
+  .priorityTitle { -webkit-line-clamp: 3; }
   .readerPage .topbar { gap: 4px; padding-inline: 6px; }
   .identity:has(+ #quickOverview:not([hidden])) span:last-child { display: none; }
   .identity { font-size: 15px; gap: 5px; }

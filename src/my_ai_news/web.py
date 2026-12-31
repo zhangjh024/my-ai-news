@@ -18,7 +18,7 @@ from uuid import uuid4
 
 from . import catalog, judge, news_text, official_review, paper_prompts, paper_review, reader_zh, wechat_review
 from . import community_body, community_review, event_merge, news_chrome, news_review, x_accounts, x_timeline
-from . import official_body, web_overview
+from . import official_body, web_digest, web_overview
 from .discussions import _repository
 from .events import observations, utc_time
 from .http import CollectionError
@@ -381,13 +381,14 @@ class Told:
     text: str
     collected: str
     published: str
+    late_at: str = ""  # Local time of a first selection after the collection day, if known.
 
     def sort_key(self, order):
         if order == "collected":
             return self.collected
         if order in ("newest", "oldest"):
             return self.info["day"] or ("9999-12-31" if order == "oldest" else ""), self.published
-        day = self.info.get("added_day", self.info["collected_day"])
+        day = self.info.get("late_at", "")[:10] or self.info.get("added_day", self.info["collected_day"])
         return day, self.info["weight"], self.published, self.collected
 
 
@@ -425,6 +426,8 @@ class Library:
         self.has_body_reviews = False
         self.x_runs = {}
         self.told = {}
+        self.selected_at = {}
+        self.reassigned = set()
         self.event_links = {}
         self.raw_marker = raw_marker = None if entries_only else raw_marker
         if not self.has_db:
@@ -598,7 +601,8 @@ class Library:
                         info["community_title"] = detail["community_title"] = row["community_title"]
                 if m.feed in ("trending", "github-search") and not m.note and effective and row["source"] == "model":
                     first, outdated = judge.current(known, m.initial or m, self.version)
-                    if first and not outdated and first["label"] in ("V", "?"):
+                    if first and not outdated and (first["label"] in ("V", "?")
+                                                   or (m.initial and first["label"] == "O")):
                         info["initial_label"] = detail["initial_label"] = first["label"]
                         reviewed = bool(m.initial and row["material"] == m.digest)
                         info["readme_reviewed"] = detail["readme_reviewed"] = reviewed
@@ -678,6 +682,9 @@ class Library:
         with judge.screened(directory, create=False) as db:
             db.execute("BEGIN")
             stories = event_merge.stories(db, found, keys)
+            if found:
+                self.selected_at = web_overview.first_selections(db, self.entries)
+                self.reassigned = event_merge.reassigned_editions(db, stories)
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='events'").fetchone():
                 self.event_links = {f"event:{old}": f"event:{new}" for old, new in db.execute(
                     "SELECT id, merged_into FROM events WHERE merged_into IS NOT NULL")}
@@ -690,21 +697,33 @@ class Library:
         for key, story in stories.items():
             related = len(self.neighbors.get("event:" + key, ()))
             entries = [self.entries[card.id] for card in story.cards]
-            lead, first = entries[0], min(entries, key=lambda e: e.collected or "9")
+            dated = [c for c in story.cards if c.id not in self.reassigned]
+            anchors = [self.entries[c.id] for c in dated]
+            lead, first = entries[0], min(anchors, key=lambda e: e.collected or "9")
             info = dict(id="event:" + key, event=True, title=story.title, summary=story.summary, count=len(entries),
                         places=list(dict.fromkeys(card.place for card in story.cards)),
                         origin=lead.info["origin"], channel=lead.info["channel"], feed=lead.info["feed"],
                         collected_day=first.info["collected_day"], seen=first.info["seen"],
-                        published=lead.info["published"], day=min(card.day for card in story.cards),
+                        published=lead.info["published"], day=min(card.day for card in dated),
                         weight=event_merge.weight(story.cards), top=any(card.top for card in story.cards),
                         pending=story.pending, parent="event:" + story.parent if story.parent else "",
                         root="event:" + story.root if story.root else "",
                         relation=story.relation, related=related, made=story.source)
             if lead.info["channel"] == "github" and (repo := lead.detail["fields"].get("repo")):
                 info["repository"] = repo
+            if story.later_reviews:
+                latest = max((c for c in story.cards if c.id in story.later_reviews),
+                             key=lambda c: utc_time(c.supplemented_at))
+                info["later_review"] = dict(id=latest.id, origin=latest.origin, summary=latest.summary,
+                                            collected_day=latest.collected_day)
             text = "\n".join((story.title, story.summary)).casefold()
+            admission = web_overview.first_admission(self, story)
+            local = admission.astimezone().isoformat() if admission else ""
+            day = info["collected_day"]
+            late_at = local if day and day < local[:10] else ""
             self.told[info["id"]] = Told(info, story, {key for entry in entries for key in ("", *entry.path)}, text,
-                                         first.collected, min((e.published for e in entries if e.published), default=""))
+                                         first.collected, min((e.published for e in anchors if e.published), default=""),
+                                         late_at)
             for card in story.cards:
                 if len(entries) > 1 and card.id in keys:
                     self.entries[card.id].identity = (story.id, keys[card.id])
@@ -873,6 +892,11 @@ class Library:
         firsthand = 0
         for told in self.told.values():
             day = told.info["collected_day"]
+            if kind == "late":
+                if not told.late_at:
+                    continue
+                day = told.late_at[:10]
+                told = replace(told, info=dict(told.info, late_at=told.late_at))
             if kind != "updates" and ((start and day < start) or (end and (not day or day > end))):
                 continue
             # A query can find one word in the joint title and another in any of its sources.
@@ -1010,6 +1034,8 @@ class Library:
                 members[-1]["pending"] = True
             if card.id in told.story.after_summary:
                 members[-1]["after_summary"] = True
+            if card.id in told.story.later_reviews:
+                members[-1]["later_review"] = True
             if card.id in copies:
                 members[-1]["copy_at"] = entry.detail.get("readme_at") or entry.detail["body_at"]
             if card.channel == "news":
@@ -1332,10 +1358,12 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass  # Titles and search terms are local reading history.
 
-    def send(self, status, mime, data):
+    def send(self, status, mime, data, *, filename=""):
         self.send_response(status)
         self.send_header("Content-Type", mime + "; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
+        if filename:
+            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Security-Policy", "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
         self.send_header("Referrer-Policy", "no-referrer")
@@ -1355,6 +1383,11 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Host") not in allowed:
             return self.send(403, "text/plain", b"Forbidden")
         url = urlsplit(self.path)
+        if url.path == "/sample.html":
+            sample = catalog.ROOT / "docs" / "sample.html"
+            if not sample.is_file():
+                return self.send(404, "text/plain", b"Not found")
+            return self.send(200, "text/html", sample.read_bytes(), filename="my-ai-news-sample.html")
         if url.path in ASSETS:
             name, mime = ASSETS[url.path]
             return self.send(200, mime, (STATIC / name).read_bytes())
@@ -1375,6 +1408,17 @@ class Handler(BaseHTTPRequestHandler):
                 result["marker"] = library.marker
             elif url.path == "/api/overview":
                 result = web_overview.overview(library, self.server.directory, params.get("date", ""))
+                if params.get("download") == "1":
+                    day = result["history"][-1]["day"]
+                    content = web_digest.render(library, day, result["digest"])
+                    return self.send(200, "text/html", content, filename=f"my-ai-news-{day}.html")
+                week = result["history"][-7:]
+                if params.get("download") == "week":
+                    filename = f"my-ai-news-{week[0]['day']}-{week[-1]['day']}.html"
+                    return self.send(200, "text/html", web_overview.weekly_digest(library, result), filename=filename)
+                result["download"] = bool(result["digest"])
+                if result["download"] and any(r["pending"] or r["ready"] for r in week[:-1]):
+                    result["week_start"] = week[0]["day"]
                 result["marker"] = library.marker
             else:
                 key = params.get("id", "")
@@ -1388,11 +1432,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send(200, "application/json", data)
 
 
-def serve(directory, port, *, translate=True):
+def serve(directory, port, *, translate=True, start_raw=False):
     if not 0 <= port <= 65535:
         raise ValueError("端口应在 0 到 65535 之间")
     with Reader(directory, port, translate=translate) as server:
-        print(f"My AI News · http://127.0.0.1:{server.server_port}/  （按 Ctrl+C 停止）", flush=True)
+        query = "?tab=raw&days=all" if start_raw else ""
+        print(f"My AI News · http://127.0.0.1:{server.server_port}/{query}  （按 Ctrl+C 停止）", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

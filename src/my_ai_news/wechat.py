@@ -47,6 +47,19 @@ def subscriptions(names) -> dict[str, str]:
     return selected
 
 
+def official_accounts() -> set[str]:
+    """The marked section of the source list, not a guess based on subscription priority."""
+    names, official = set(), False
+    for line in LIST.read_text(encoding="utf-8").splitlines():
+        if line.startswith("#"):
+            official = bool(re.match(r"^### 官方号(?:$|[ （(])", line))
+        elif official and line.startswith("|"):
+            cells = [v.strip() for v in line.split("|")]
+            if len(cells) >= 4 and cells[1] and _FEED.fullmatch(cells[2]):
+                names.add(cells[1])
+    return names
+
+
 def default_subscriptions() -> dict[str, str]:
     """Accounts the list marks for regular collection, in list order."""
     selected, names, problems = {}, {}, []

@@ -153,24 +153,47 @@
                 继续阅读
               </button>
             </div>
-            <section id="metrics" aria-label="今日数据" aria-busy="true"></section>
             <div id="warning"></div>
             <div id="dailyState" role="status">正在读取本机数据…</div>
             <div class="overviewDetails" hidden>
               <section class="dailyList" aria-labelledby="priorityHeading">
+                <div id="waitingToday" hidden></div>
                 <div class="panelHead">
                   <h2 id="priorityHeading">
                     <span id="priorityLabel">今日入选</span>
                     <span id="priorityCount"></span>
                   </h2>
+                  <div id="pickModes" role="group" aria-label="概览内容" hidden>
+                    <button data-pick="digest" title="综合事件排序，优先展示部分有一手出处的消息">精选</button>
+                    <button data-pick="recent" title="所选日入库的事件，按现存出处中最早的入选记录倒排" hidden>新入选</button>
+                    <button data-pick="tools" title="主出处为 GitHub 或 Product Hunt 的事件">工具</button>
+                    <button data-pick="items" title="按筛选结果查看单篇消息">单篇</button>
+                  </div>
+                  <button id="summaries" class="more" aria-controls="priority" hidden></button>
+                </div>
+                <ol id="priority" role="list"></ol>
+                <div id="pickActions" hidden>
+                  <button id="nextPicks" class="more" aria-controls="priority"></button>
+                  <a id="savePicks" class="more" download hidden>保存精选</a>
+                  <a id="saveWeek" class="more" download hidden>保存七天</a>
                   <a class="more" id="allSelected">
-                    查看全部
+                    <span id="allLabel">查看全部</span>
                     <i data-icon="arrow-right"></i>
                   </a>
                 </div>
-                <ol id="priority" role="list"></ol>
+                <div id="laterStories">
+                  <a class="more" id="earlierStories" hidden></a>
+                  <a class="more" id="lateSelections" hidden></a>
+                </div>
               </section>
-              <section class="dailyDistribution" aria-labelledby="sourceHeading">
+              <section class="dailyDistribution" aria-label="入选概况">
+                <nav id="recentPreview" aria-label="近期入选" hidden>
+                  <div class="panelHead">
+                    <h2>近期入选</h2>
+                    <span>本页精选之外</span>
+                  </div>
+                  <div id="recentLinks"></div>
+                </nav>
                 <div class="panelHead">
                   <h2 id="sourceHeading">信源分布</h2>
                   <span>入选 / 新增</span>
@@ -178,6 +201,7 @@
                 <div id="distribution"></div>
               </section>
             </div>
+            <section id="metrics" aria-label="今日数据" aria-busy="true"></section>
           </section>
           <div id="desk" class="desk" hidden>
             <section class="paper" id="feed" aria-labelledby="feedTitle">

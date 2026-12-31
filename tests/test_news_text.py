@@ -46,6 +46,33 @@ XPATH = "//div[contains(@class,'story')]"
 
 
 class TestReadPage(TestCase):
+    def test_cnbc_live_preview_is_always_partial(self):
+        site = next(s for s in news_text.load() if s.id == "cnbc")
+        url = "https://www.cnbc.com/2026/12/28/stock-market-today-live-updates.html"
+        body = f"""
+        <div class="FeaturedContent-articleBody"><p>Opening report of the day.</p></div>
+        <div class="LiveBlogBody-articleBody">
+          <div class="LiveBlogBody-meteredPaywallPreview">
+            <div class="LiveBlogBody-post"><h2>Chip shares climb</h2><p>{FILLER}</p>
+              <p hidden>Hidden content</p></div>
+            <div class="LiveBlogBody-post" style="display:none"><p>Invisible</p></div>
+          </div>
+          <div class="LiveBlogBody-post"><p>Outside preview</p></div>
+          <p>Related news</p>
+        </div>"""
+        item = article.Listed(url, "Stocks")
+        result = news_text._from_page(site, url, item, page(body, None))
+        self.assertEqual(result.level, article.OPENING)
+        self.assertIn("Opening report", result.body)
+        self.assertIn("Chip shares climb", result.body)
+        self.assertIn(FILLER, result.body)
+        for discarded in ("Hidden content", "Invisible", "Outside preview", "Related news"):
+            self.assertNotIn(discarded, result.body)
+        normal = url.replace("-live-updates.html", ".html")
+        self.assertFalse(news_text._from_page(site, normal, item, page(body, None)).body)
+        regular = f'<div class="ArticleBody-articleBody"><p>{FILLER}</p></div>'
+        self.assertEqual(news_text._from_page(site, normal, item, page(regular, None)).level, article.FULL)
+
     def test_visible_paragraphs_once_with_metadata(self):
         art = article.read_page(page(STORY), "https://news.example/2026/12/14/model?utm_source=x", (XPATH,))
         self.assertEqual(len(art.paragraphs), 2)
@@ -312,6 +339,23 @@ class TestCollect(TestCase):
         self.assertNotIn(b"Hidden note", stored)
         self.assertIn(b"application/ld+json", stored)
         self.assertIn(b'data-hidden-words="5"', stored)
+
+    def test_dotted_ai_in_listing_titles_and_summaries(self):
+        site = SITES[1]
+        examples = [
+            ("An A.I. agent goes shopping", ""),
+            ("A.I.’s next step", ""),
+            ("The year in tech", "A look at A.I."),
+            ("A.I.B. reports earnings", ""),
+            ("BA.I. results", ""),
+        ]
+        FakeClient.pages[site.listing] = ("<rss><channel>" + "".join(
+            f"<item><title>{title}</title><description>{lead}</description>"
+            f"<link>https://www.full.example/story/{i}</link></item>"
+            for i, (title, lead) in enumerate(examples)
+        ) + "</channel></rss>").encode()
+        self.collect(sites=[site])
+        self.assertEqual(set(self.rows()), {f"https://www.full.example/story/{i}" for i in range(3)})
 
     def test_known_article_is_not_fetched_again(self):
         self.collect()

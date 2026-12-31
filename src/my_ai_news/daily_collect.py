@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import shutil
 import stat
+from urllib.parse import urlsplit
 
 from . import daily
 from .daily import COMPLETE, Outcome, library, slot, stamp
@@ -519,7 +520,7 @@ BRIEF = """你在替 my-ai-news 的日常流程做一件要用浏览器的采集
 5. 遇到要人手动完成的验证（验证码、按住按钮、点选图片等）：不要操作验证控件，不刷新，不重试，保留那个标签页，
    按浏览器约定里“做日常待办时遇到手动验证”一节记下来（六家媒体按它的例外做），这个网站到此为止，其余网站接着做。
 6. detail.blocked 里列出的栏目所在的网站在等人验证，跳过它们。
-7. 补采或复核结束后，六家媒体在 Chrome 和 Firefox 里的标签页都保留。其他网站只关自己新开的非验证页。
+7. 任务结束时，检查自己在 Chrome 和 Firefox 新开的标签页。只保留仍需手动人机验证的页面，其余关闭。
    最后用两三句话说明读到了什么、哪些没做成和原因。
 """
 
@@ -624,9 +625,74 @@ def _arrived(raw, feed, since, after=0) -> int:
                        "WHERE e.feed=? AND r.observed>=? AND r.id>?", (feed, since, after)).fetchone()[0]
 
 
+def review_site(page):
+    """A verification page can pause only its own publisher."""
+    from . import news_chrome
+
+    url = urlsplit(page)
+    if url.scheme == "https" and url.netloc.lower() == url.hostname:
+        for site in news_chrome.sites().values():
+            if url.hostname in site.hosts:
+                return site.id
+    raise ValueError("新闻复核请用六家媒体之一的原文 https 地址")
+
+
+def review_holds(db, detail):
+    """Older schedulers replace the whole offer when updating the queue length."""
+    if not daily._has(db, "news_review_holds"):
+        return detail.get("review_holds", {})
+    return {site: dict(page=page, note=note)
+            for site, page, note in db.execute("SELECT site,page,note FROM news_review_holds ORDER BY rowid")}
+
+
+def save_review_holds(db, holds):
+    # The caller holds an immediate transaction spanning this update and the offer.
+    db.execute("""CREATE TABLE IF NOT EXISTS news_review_holds (
+        site TEXT PRIMARY KEY, page TEXT NOT NULL, note TEXT NOT NULL)""")
+    db.execute("DELETE FROM news_review_holds")
+    db.executemany("INSERT INTO news_review_holds VALUES (?,?,?)",
+                   [(site, h["page"], h["note"]) for site, h in holds.items()])
+
+
+def scope_reviews(detail, holds):
+    """Keep the total backlog visible, but offer only sites with actionable work."""
+    for key in ("blocked", "ready", "command", "review_holds"):
+        detail.pop(key, None)
+    if not holds:
+        return
+    counts = detail.get("by_site", {})
+    active = [site for site in counts if site not in holds and counts[site]]
+    detail.update(review_holds=holds, ready=sum(counts[s] for s in active),
+                  blocked=[f"{site}：{v['page']} {v['note']}" for site, v in holds.items()])
+    detail["first"] = [r for r in detail.get("first", []) if r.get("site") in active]
+    if active:
+        detail["command"] = "./news news-chrome queue" + "".join(f" --site {s}" for s in active)
+
+
+def review_title(detail):
+    """Show the same scoped command to a person and to the browser helper."""
+    title = BROWSER["news-review"][0]
+    if not detail.get("review_holds"):
+        return title
+    if not detail.get("command"):
+        return "新闻原文复核正在等待人工验证，暂时没有可继续复核的媒体"
+    return title.replace("./news news-chrome queue", detail["command"])
+
+
 def todo(db, key, title, detail, at, *, state=None, page=None, note=None):
     """Open a to-do, or bring an open one up to date. A blocked one stays blocked until someone resumes it."""
+    if key == "news-review" and not db.in_transaction:
+        db.execute("BEGIN IMMEDIATE")
     row = db.execute("SELECT * FROM todos WHERE key=?", (key,)).fetchone()
+    if key == "news-review" and state is None:
+        # Re-read after handoff: the reader may have just recorded a second verification.
+        old = json.loads(row["detail"]) if row and row["state"] != "done" else {}
+        holds = review_holds(db, old)
+        if holds:
+            if not daily._has(db, "news_review_holds"):
+                save_review_holds(db, holds)
+            scope_reviews(detail, holds)
+            state = "open" if detail["ready"] else "blocked"
     if row and row["state"] != "done":
         state = state or row["state"]
         with db:

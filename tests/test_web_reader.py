@@ -4,9 +4,12 @@ from datetime import datetime, timedelta, timezone
 from http.client import HTTPConnection
 import json
 from pathlib import Path
+import sqlite3
 from tempfile import TemporaryDirectory
 from threading import Thread
+from types import SimpleNamespace
 from unittest import TestCase
+from urllib.parse import parse_qs, urlsplit
 
 from my_ai_news import community_body, gather, judge, news_chrome, news_text, reader_zh, web, web_overview
 from my_ai_news.state import database, read_database
@@ -67,6 +70,20 @@ class ReaderTests(TestCase):
         self.assertFalse(page["has_db"])
         self.assertFalse(page["issues"] or page["items"])
         self.assertEqual(len(page["history"]), 14)
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_offline_sample_is_a_fixed_download_and_leaves_the_library_empty(self):
+        self.serve()
+        mime, sample = self.get("/sample.html")
+        self.assertEqual(mime, "text/html")
+        self.assertEqual(sample, (Path(__file__).resolve().parents[1] / "docs/sample.html").read_bytes())
+        self.assertIn("精选样例".encode(), sample)
+        self.assertEqual(sample.count(b"<article "), 10)
+        self.assertNotIn(b"<script", sample)
+        self.assertNotIn(b"127.0.0.1", sample)
+        self.get("/docs/sample.html", 404)
+        self.get("/sample.html", 403, {"Host": "other.example"})
+        self.assertFalse(json.loads(self.get("/api/overview")[1])["has_db"])
         self.assertEqual(list(self.root.iterdir()), [])
 
     def seed(self):
@@ -134,6 +151,166 @@ class ReaderTests(TestCase):
             page.wait_for_selector("#articleScroll article")
             self.assertEqual(page.url, reading)
 
+    def test_before_first_selection_only_the_preview_links_to_yesterday(self):
+        self.seed()
+        with database(self.root) as db, db:
+            db.execute("UPDATE channel_runs SET observed=?", (self.yesterday,))
+            db.execute("UPDATE news_articles SET first_seen=?,read_at=?", (self.seen, self.seen))
+        with read_database(self.root) as db:
+            post, = judge.materials(db, [], "2000-01-01", "2999-01-01", ["wechat"])
+        with judge.screened(self.root) as db, db:
+            result = dict(label="V", role="一手", subjects=[], what="昨日摘要", facts=[],
+                          points_to=[], need_more=False, reason="保留理由")
+            judge._store(db, judge._snapshot(post), judge.standard(), "human", "tester", self.yesterday, None, result)
+        self.serve()
+        data = json.loads(self.get("/api/overview")[1])
+        self.assertEqual((data["history"][-1]["raw"], data["history"][-1]["selected"]), (1, 0))
+        self.assertEqual((data["items"], data["digest"]), ([], []))
+        self.assertFalse(data["download"])
+        self.get("/api/overview?download=1", 400)
+        yesterday = self.yesterday[:10]
+        prior = json.loads(self.get("/api/overview?date=" + yesterday)[1])
+        self.assertEqual(data["yesterday"], prior["digest"])
+        self.assertFalse(prior["yesterday"])
+        with self.chrome() as browser:
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+            page.set_default_timeout(5000)
+            page.goto(f"http://127.0.0.1:{self.port}/overview")
+            page.wait_for_selector("#waitingToday")
+            self.assertIn("昨日精选", page.locator("#priorityLabel").inner_text())
+            self.assertEqual(page.locator("#overviewDate").input_value(), self.today)
+            self.assertIn("days=1", page.locator("#waitingToday a").get_attribute("href"))
+            self.assertIn("date=" + yesterday, page.locator("#allSelected").get_attribute("href"))
+            page.click(".priorityLink")
+            page.wait_for_selector("#articleScroll article")
+            self.assertIn("date=" + yesterday, page.url)
+            page.go_back()
+            page.wait_for_selector("#waitingToday")
+            self.assertEqual(page.locator("#overviewDate").input_value(), self.today)
+
+    def test_seven_days_end_at_the_selected_day_and_use_collection_dates(self):
+        self.seed()
+        start = (datetime.fromisoformat(self.seen) - timedelta(days=6)).date().isoformat()
+        with database(self.root) as db, db:
+            for offset in (6, 7):
+                stamp = (datetime.fromisoformat(self.seen) - timedelta(days=offset)).isoformat()
+                run = db.execute("INSERT INTO channel_runs(feed,observed,status,accepted,note,stopped_host) "
+                                 "VALUES ('wechat/测试号',?,'ok',1,'','')", (stamp,)).lastrowid
+                slug = str(offset)
+                item = dict(uid=slug, title="消息 " + slug, published=stamp,
+                            url="https://example.org/" + slug, metrics={})
+                db.execute("INSERT INTO channel_entries VALUES ('wechat/测试号',?,?,?,?)",
+                           (slug, json.dumps(item), run, run))
+        with read_database(self.root) as db:
+            posts = list(judge.materials(db, [], "2000-01-01", "2999-01-01", ["wechat"]))
+        with judge.screened(self.root) as db, db:
+            for post in posts:
+                result = dict(label="V", role="一手", subjects=[], what="本期摘要 " + post.uid, facts=[],
+                              points_to=[], need_more=False, reason="保留理由")
+                judge._store(db, judge._snapshot(post), judge.standard(), "human", "tester", self.seen, None, result)
+        self.serve()
+        self.assertEqual(json.loads(self.get("/api/overview")[1])["week_start"], start)
+        mime, body = self.get("/api/overview?download=week")
+        self.assertEqual(mime, "text/html")
+        self.assertEqual(body.count(b"<article "), 2)
+        self.assertIn("本期摘要 a", body.decode())
+        self.assertIn("本期摘要 6", body.decode())
+        self.assertNotIn("本期摘要 7", body.decode())
+        older = self.get("/api/overview?download=week&date=" + start)[1].decode()
+        self.assertIn("本期摘要 7", older)
+        self.assertNotIn("本期摘要 a", older)
+        self.get("/api/overview?download=week&date=2001-01-01", 400)
+
+    def test_overview_picks_return_to_the_same_group_and_do_not_fetch_summaries(self):
+        self.seed()
+        with database(self.root) as db, db:
+            for slug in "bcdef":
+                row = dict(uid=slug, title="消息 " + slug, published=self.yesterday,
+                           url="https://example.org/item/" + slug, metrics={})
+                db.execute("INSERT INTO channel_entries VALUES ('wechat/测试号',?,?,1,1)", (slug, json.dumps(row)))
+        with read_database(self.root) as db:
+            materials = list(judge.materials(db, [], "2000-01-01", "2999-01-01", ["wechat"]))
+        with judge.screened(self.root) as db, db:
+            for post in materials:
+                result = dict(label="V", role="一手", subjects=[], what="摘要 " + post.uid,
+                              facts=[], points_to=[], need_more=False, reason="保留理由")
+                judge._store(db, judge._snapshot(post), judge.standard(), "human", "tester", self.seen, None, result)
+        self.serve()
+        origin = f"http://127.0.0.1:{self.port}"
+        with self.chrome() as browser:
+            page = browser.new_page(viewport={"width": 320, "height": 690})
+            page.set_default_timeout(5000)
+            seen = []
+            page.on("request", lambda request: seen.append(request.url) if "/api/item" in request.url else None)
+            page.goto(origin + "/overview")
+            page.wait_for_selector("[data-pick=digest][aria-pressed=true]")
+            self.assertTrue(page.locator("[data-pick=tools]").is_hidden())
+            self.assertTrue(page.locator("#saveWeek").is_hidden())
+            self.assertEqual(page.locator(".priorityLink").count(), 5)
+            recent = page.locator("#recentPreview")
+            self.assertTrue(recent.is_hidden())
+            page.set_viewport_size({"width": 1366, "height": 820})
+            self.assertTrue(recent.is_visible())
+            extra = recent.locator(".recentLink").evaluate("a => a.href")
+            self.assertTrue(recent.locator("time").get_attribute("datetime"))
+            self.assertNotIn(extra, page.locator(".priorityLink").evaluate_all("links => links.map(a => a.href)"))
+            page.click("[data-pick=recent]")
+            self.assertTrue(recent.is_hidden())
+            page.set_viewport_size({"width": 320, "height": 690})
+            self.assertIn("入选", page.locator("#priority time").first.inner_text())
+            first = page.locator(".priorityLink").evaluate_all("links => links.map(a => a.href)")
+            self.assertEqual(len(first), 5)
+            page.click("#nextPicks")
+            self.assertEqual(page.locator(".priorityLink").count(), 1)
+            self.assertNotIn(page.locator(".priorityLink").evaluate("a => a.href"), first)
+            self.assertIn("入选", page.locator("#priority time").inner_text())
+            self.assertTrue(page.locator("#savePicks").is_hidden())
+            page.click("[data-pick=items]")
+            self.assertTrue(page.locator("#nextPicks").is_hidden())
+            self.assertNotIn("tab=events", page.locator(".priorityLink").first.get_attribute("href"))
+            page.click("[data-pick=digest]")
+            self.assertFalse(page.locator("#priority .pickSource").count())
+            page.click("#summaries")
+            self.assertEqual(page.locator(".pickSummary").count(), 5)
+            self.assertEqual(page.locator("#priority .pickSource").count(), 5)
+            self.assertFalse(page.locator("#priority a a").count())
+            yesterday = datetime.fromisoformat(self.yesterday).strftime("%m/%d")
+            self.assertIn(yesterday, page.locator(".pickDate").first.inner_text())
+            page.click("#nextPicks")
+            self.assertEqual(page.locator(".pickRank").inner_text(), "06")
+            self.assertEqual(page.locator(".priorityLink").evaluate("a => a.href"), extra)
+            self.assertTrue(page.locator(".priorityLink").evaluate("a => document.activeElement === a"))
+            link = page.locator(".pickSource")
+            self.assertEqual(link.get_attribute("rel"), "noopener noreferrer")
+            self.assertTrue(link.get_attribute("href").startswith("https://example.org/"))
+            self.assertFalse(seen)
+            with page.expect_download() as saved:
+                page.click("#savePicks")
+            self.assertEqual(saved.value.suggested_filename, "my-ai-news-" + self.today + ".html")
+            digest = saved.value.path().read_text()
+            self.assertEqual(digest.count("<article "), 6)
+            self.assertIn("摘要 a", digest)
+            self.assertIn(yesterday, digest)
+            self.assertNotIn(origin, digest)
+            self.assertNotIn("保留理由", digest)
+            page.click(".priorityLink")
+            page.wait_for_selector("#articleScroll article")
+            self.assertIn("tab=events", page.url)
+            page.go_back()
+            page.wait_for_selector(".pickSummary")
+            self.assertEqual(page.locator(".pickRank").inner_text(), "06")
+            page.set_viewport_size({"width": 1366, "height": 820})
+            links = recent.locator(".recentLink")
+            self.assertEqual(links.count(), 3)
+            self.assertNotIn(extra, links.evaluate_all("links => links.map(a => a.href)"))
+            target = links.first.evaluate("a => a.href")
+            links.first.click()
+            page.wait_for_selector("#articleScroll article")
+            self.assertEqual(parse_qs(urlsplit(page.url).query), parse_qs(urlsplit(target).query))
+            page.go_back()
+            page.wait_for_selector("#recentPreview .recentLink")
+            self.assertEqual(page.locator(".pickRank").inner_text(), "06")
+
     def test_news_listing_links_keep_pages_and_distinguish_feeds(self):
         company = "https://www.ft.com/companies"
         feeds = "https://rss.nytimes.com/services/xml/rss/nyt/"
@@ -143,18 +320,20 @@ class ReaderTests(TestCase):
                                        ["companies", company + "?page=2"], ["科技", "https://www.ft.com/technology?page=3"]])
         nyt = news_chrome.Candidate("nyt", "https://www.nytimes.com/2025/01/02/example.html", "科技报道",
                                     self.seen, self.today, "listing", sources=[
-                                        ["官方订阅", feeds + k + ".xml"] for k in ("Technology", "Business")])
+                                        ["官方订阅", feeds + k + ".xml"] for k in ("Technology", "Business", "NYRegion")])
         with database(self.root) as db:
             news_chrome.ingest(db, [ft, nyt])
         self.serve()
         with self.chrome() as browser:
             page = browser.new_page(viewport={"width": 320, "height": 568})
             page.set_default_timeout(5000)
-            for item, labels in ((ft, ["公司", "公司 第2页", "科技"]), (nyt, ["科技订阅", "商业订阅"])):
+            for item, labels in ((ft, ["公司", "公司 第2页", "科技"]), (nyt, ["科技订阅", "商业订阅", "纽约本地订阅"])):
                 page.goto(f"http://127.0.0.1:{self.port}/?tab=raw&days=all&id={item.id}")
                 links = page.locator("article .articleBlock .textLinks a")
                 links.first.wait_for()
                 self.assertEqual(links.all_inner_texts(), labels)
+                heading = page.locator("article .articleBlock:has(.textLinks a) h2")
+                self.assertEqual(heading.inner_text(), "浏览器补采" if item is ft else "官方订阅补采")
                 self.assertEqual(links.evaluate_all("xs => xs.map(a => a.href)"),
                                  list(dict.fromkeys(url for _, url in item.sources)))
                 if item is ft:
@@ -569,6 +748,13 @@ class ReaderTests(TestCase):
         self.assertEqual([s["key"] for s in daily["sources"] if s["count"]], ["@wechat"])
         feed = json.loads(self.get("/api/feed?tab=screened&start=" + self.today)[1])
         self.assertEqual(daily["items"], feed["items"])
+        events = json.loads(self.get("/api/feed?tab=events&start=" + self.today)[1])
+        self.assertEqual(daily["digest"], events["items"])
+        self.assertEqual(daily["primary"][events["items"][0]["id"]]["url"], "https://example.org/a")
+        self.assertEqual(daily["recent"][0]["id"], events["items"][0]["id"])
+        self.assertEqual(datetime.fromisoformat(daily["recent"][0]["selected_at"]), datetime.fromisoformat(self.seen))
+        self.assertTrue(daily["digest"][0]["pending"])
+        self.assertFalse(daily["tools"])
         article = json.loads(self.get("/api/item?id=" + feed["items"][0]["id"])[1])
         self.assertEqual(article["review"]["reason"], "保留理由")
         for kind, size in (("ready", 0), ("multiple", 0), ("pending", 1)):
@@ -678,6 +864,53 @@ class ReaderTests(TestCase):
         self.assertEqual(issues["news/reuters"]["section"], "ai")
         self.assertEqual(issues["news/bbc"]["note"], "请求超时")
         self.assertFalse((self.root / "screened.sqlite3").exists())
+
+    def test_admission_uses_import_time_and_ignores_invalid_or_superseded_rows(self):
+        early = "2026-12-01T01:00:00+00:00"
+        middle = "2026-12-01T02:00:00+00:00"
+        late = "2026-12-01T03:00:00+00:00"
+        key = judge.item_id("hn", "one")
+        article = SimpleNamespace(info=dict(label="V", seen=early), original="")
+        source = SimpleNamespace(info=dict(label="V", seen=middle), original="https://example.org/")
+        gone = SimpleNamespace(info=dict(label="M", seen=early), original="https://example.org/")
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE judgments(feed, uid, label, judged_at, import_id);
+            CREATE TABLE imports(id, at);
+            CREATE TABLE official_screenings(link, created_at, decision);
+            INSERT INTO official_screenings VALUES
+                ('https://example.org/', '2026-12-01T01:00:00Z', '重点关注'),
+                ('https://example.org/', '2026-12-01T03:00:00Z', '普通收录');
+        """)
+        db.execute("INSERT INTO imports VALUES (1, ?)", (middle,))
+        db.executemany("INSERT INTO judgments VALUES ('hn', 'one', ?, ?, ?)",
+                       [("V", early, 1), ("V", late, None), ("M", early, None)])
+        times = web_overview.first_selections(db, {key: article, "new": source, "rejected": gone})
+        self.assertEqual(times, {key: datetime.fromisoformat(middle), "new": datetime.fromisoformat(late)})
+
+    def test_picks_fold_related_events_and_limit_the_bonus_not_the_channel(self):
+        library = web.Library(self.root)
+        # The two highest eligible cards per primary channel get a point. Ties keep event order.
+        for i, (source, weight, direct) in enumerate([
+                ("news", 3, True), ("x", 2.5, False), ("x", 2.4, True), ("x", 2.3, True),
+                ("x", 2.2, True), ("github", 2, True), ("producthunt", 1.8, True), ("github", 8, True)]):
+            key = f"event:{i}"
+            row = dict(id=key, channel=source, places=[source], weight=weight, collected_day=self.today,
+                       pending=False, count=1, root="event:0" if i == 7 else "")
+            card = SimpleNamespace(id=str(i), role="一手" if direct else "转述", channel=source)
+            library.told[key] = web.Told(row, SimpleNamespace(cards=[card]), {""}, "", self.seen, self.seen)
+        library.told["event:0"].story.cards.append(SimpleNamespace(id="extra", role="转述", channel="news"))
+        for n, key in enumerate(("0", "1", "extra", "7")):
+            library.selected_at[key] = datetime.fromisoformat(self.seen) + timedelta(minutes=n)
+        page = library.feed({"tab": "events"})
+        picks = web_overview._picks(library, self.today)
+        self.assertEqual([x["id"] for x in picks["digest"]], [f"event:{i}" for i in (2, 3, 0, 5, 6, 1, 4)])
+        self.assertEqual([x["id"] for x in picks["tools"]], ["event:5", "event:6"])
+        self.assertEqual([x["id"] for x in picks["recent"]], ["event:1", "event:0"])
+        self.assertEqual(library.told["event:2"].info["weight"], 2.4)
+        self.assertEqual(library.feed({"tab": "events"}), page)
+        self.assertFalse(web_overview._picks(library, self.yesterday[:10])["digest"])
 
     def test_event_filter_precedes_related_folding_and_pagination(self):
         library = web.Library(self.root)

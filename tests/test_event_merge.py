@@ -14,7 +14,7 @@ from threading import Event
 from unittest import TestCase
 from unittest.mock import patch
 
-from my_ai_news import brief_clients, event_merge, judge, news_text, web
+from my_ai_news import brief_clients, event_merge, judge, news_text, web, web_overview
 from my_ai_news.__main__ import main
 from my_ai_news.event_merge import Card, Likeness, Unit, check, draft, hints, rank, readings, requests, weight
 from my_ai_news.gather import _SCHEMA
@@ -269,6 +269,93 @@ class Joins(TestCase):
     def stands(self):
         return {r["id"]: (r["parent"], r["relation"]) for r in self.sdb.execute(
             "SELECT id, parent, relation FROM events WHERE merged_into IS NULL")}
+
+    def test_changed_news_title_only_compares_active_originals_across_the_join(self):
+        self.events(None)
+        key = judge.item_id("news/test", "one")
+        first = card(key, "最早译文", channel="news/test")
+        second = card("two", "相关报道")
+        event_merge._join(self.sdb, first, 1, "model", day(2))
+        event_merge._join(self.sdb, second, 1, "model", day(2))
+
+        def add(title, ago):
+            snap = dict(feed="news/test", uid="one", material=title, level="标题", channel="news", origin="报纸",
+                        title=title, url="https://example.org/a", day=day(9)[:10])
+            row = dict(label="V", role="转述", subjects=[], what="说明", facts=[], points_to=[], need_more=False, reason="依据")
+            judge._store(self.sdb, snap, "3", "model", "test", day(ago), None, row)
+
+        def check(title, start=day(1)[:10], keep=True):
+            current = replace(first, title="新译文", original=title, channel="news")
+            found = {key: current}
+            if keep:
+                found[second.id] = second
+            stories = event_merge.stories(self.sdb, found)
+            return event_merge._changed_titles(self.sdb, stories, start, day(0)[:10])
+
+        add("Initial", 5)
+        add("Will sign", 3)
+        add("WILL sign!", 1)
+        self.assertFalse(check("WILL sign!"))
+        add("Will not sign", 1)
+        self.assertFalse(check("Will sign"))
+        self.assertFalse(check("Will not sign", keep=False))
+        self.assertFalse(check("Will not sign", start=day(0)[:10]))
+        line, = check("Will not sign")
+        self.assertIn(key, line)
+        self.assertIn("Will sign → Will not sign", line)
+        self.sdb.execute("UPDATE event_items SET added_at=?", (day(0),))
+        self.assertFalse(check("Will not sign"))
+
+    def test_reassigned_editions_need_a_revision_before_the_move_and_an_independent_anchor(self):
+        self.events(None)
+        feed = "news/test"
+        key = judge.item_id(feed, "one")
+        current = replace(card(key, "译文", channel=feed), channel="news", original="New development")
+        second = card("other", "独立报道")
+        event_merge._join(self.sdb, current, 1, "human", day(2))
+        event_merge._join(self.sdb, second, 1, "alone", day(3))
+
+        def add(title, ago):
+            snap = dict(feed=feed, uid="one", material=title, level="标题", channel="news", origin="报纸",
+                        title=title, url=current.url, day=day(9)[:10])
+            row = dict(label="V", role="转述", subjects=[], what="新进展", facts=[], points_to=[], need_more=False, reason="依据")
+            judge._store(self.sdb, snap, "3", "model", "test", day(ago), None, row)
+
+        def check(*others, title=current.original):
+            found = {key: replace(current, original=title), **{c.id: c for c in others}}
+            return event_merge.reassigned_editions(self.sdb, event_merge.stories(self.sdb, found))
+
+        add("Initial", 5)
+        add("INITIAL!", 4)
+        self.assertEqual(check(second, title="INITIAL!"), set())
+        add(current.original, 1)
+        self.assertEqual(check(second), set())
+        self.sdb.execute("UPDATE event_items SET added_at=?, basis='model' WHERE item=?", (day(0), key))
+        self.assertEqual(check(second), set())
+        self.sdb.execute("UPDATE event_items SET basis='human' WHERE item=?", (key,))
+        self.assertEqual(check(), set())
+        self.assertEqual(check(second, title="Another edition"), set())
+        self.assertEqual(check(second), {key})
+
+    def test_later_news_readings_do_not_overwrite_or_redate_the_joint_summary(self):
+        self.events(None)
+        self.sdb.execute("UPDATE events SET title='当时的标题', summary='概括', updated_at=?", (day(2),))
+        found = {}
+        for key, when, channel, text in (
+                ("new", day(1), "news", "文章读到文末"),
+                ("old", day(3), "news", "过去的判断"),
+                ("same", day(1), "news", "概括"),
+                ("unknown", day(1)[:19], "news", "时间不准"),
+                ("community", day(1), "hn", "另一份材料")):
+            source = replace(card(key, key, channel=channel, summary=text), supplemented_at=when)
+            event_merge._join(self.sdb, source, 1, "model", day(3))
+            found[key] = source
+        story = event_merge.stories(self.sdb, found)["1"]
+        self.assertEqual(story.summary, "概括")
+        self.assertFalse(story.after_summary)
+        self.assertEqual(story.later_reviews, {"new"})
+        self.sdb.execute("UPDATE events SET updated_at=?", (day(1),))
+        self.assertFalse(event_merge.stories(self.sdb, found)["1"].later_reviews)
 
     def test_what_stood_beside_an_event_that_is_joined_stands_beside_the_one_that_remains(self):
         self.events(None, None, 2, 5, None)  # 3 is about 2. 2 is about 5 once it has a parent below.
@@ -910,6 +997,36 @@ class Runs(TestCase):
         self.assertEqual([m["id"] for m in search], [m["id"] for m in before["members"]])
         self.assertEqual(lib.event(row["id"]), before)
 
+    def test_late_selections_use_first_admission_even_on_a_day_without_arrivals(self):
+        first = self.add("hn", "读完才入选")
+        self.add("v2ex", "当时已入选")
+        self.add("hf-blog", "没有入选", label="M")
+        with database(self.root) as db, db:
+            db.execute("UPDATE channel_runs SET observed=?", (day(2),))
+        with judge.screened(self.root) as db, db:
+            db.execute("UPDATE judgments SET judged_at=? WHERE feed='v2ex'", (day(2),))
+            db.execute("UPDATE judgments SET judged_at=? WHERE feed='hn'", (day(1),))
+        library = web.Library(self.root)
+        yesterday = web._collection_day(day(1))
+        board = web_overview.overview(library, self.root, yesterday)
+        self.assertEqual(board["late"], 1)
+        self.assertEqual(board["history"][-1]["raw"], 0)
+        self.assertFalse(board["digest"])
+        params = dict(tab="events", start=yesterday, end=yesterday, related="flat")
+        self.assertEqual(library.feed(params)["matched"], 0)
+        params["event_kind"] = "late"
+        answer = library.feed(params)
+        row, = answer["items"]
+        self.assertEqual(row["id"], "event:i" + first)
+        self.assertEqual(row["late_at"][:10], yesterday)
+        self.assertEqual(row["collected_day"], web._collection_day(day(2)))
+        self.assertEqual(library.feed(dict(params, source="v2ex"))["matched"], 0)
+        self.assertEqual(library.feed(dict(params, q="读完"))["matched"], 1)
+        self.assertEqual(library.feed(dict(params, start=web._collection_day(day(0)), end=""))["matched"], 0)
+        self.assertEqual(library.feed(dict(params, end=web._collection_day(day(2)), start=""))["matched"], 0)
+        self.assertEqual(library.feed(dict(tab="events", event_kind="late"))["matched"], 1)
+        self.assertTrue(all("late_at" not in row for row in library.feed(dict(tab="events"))["items"]))
+
     def test_later_sources_can_be_found_on_each_of_their_collection_days(self):
         self.same = ["Model X"]
         self.add("hf-blog", "Model X 发布", role="一手")
@@ -927,6 +1044,8 @@ class Runs(TestCase):
         yesterday = web._collection_day(day(1))
         params = dict(tab="events", start=yesterday, end=yesterday)
         self.assertEqual(library.feed(params)["matched"], 0)
+        self.assertEqual(web_overview.overview(library, self.root, yesterday)["additions"], 1)
+        self.assertEqual(web_overview.overview(library, self.root, web._collection_day(day(2)))["additions"], 0)
         params["event_kind"] = "updates"
         answer = library.feed(params)
         row, = answer["items"]

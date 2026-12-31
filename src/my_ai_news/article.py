@@ -22,6 +22,8 @@ from .items import clean, date_text
 
 FULL, OPENING, SUMMARY, TITLE_ONLY = "全文", "只有开头", "只有导语", "只有标题"
 LEVELS = (FULL, OPENING, SUMMARY, TITLE_ONLY)
+# Ignore only layout marks touching an ordinary space in publisher listings and quote alignment.
+SPACE_MARK = re.compile(r"(?<= )[\u200b\u200c\u2060\ufeff]+|[\u200b\u200c\u2060\ufeff]+(?= )")
 
 ARTICLE_TYPES = frozenset({
     "article", "newsarticle", "reportagenewsarticle", "analysisnewsarticle", "opinionnewsarticle",

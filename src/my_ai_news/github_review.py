@@ -223,9 +223,14 @@ def _days(directory, since):
                        if m.feed in FEEDS})
 
 
-def execute(directory, *, on=None, since=None, status=False, client=None, limit=None, recheck=None, readme=False):
+def execute(directory, *, on=None, since=None, status=False, client=None, limit=None, recheck=None,
+            readme=False, inspect_readme=None):
     """since goes through every observation day from that one on, so a day collected after the last
     review is not passed over when a newer day already exists."""
+    if inspect_readme is not None:
+        if not inspect_readme.strip() or status or limit is not None or recheck or since or readme:
+            raise ValueError("--inspect-readme 只检查一个初筛为无关的项目，可加 --on 指定观察日")
+        recheck, readme = [inspect_readme], True
     if limit is not None and limit < 1:
         raise ValueError("--limit 必须为正整数")
     if recheck and (status or limit):
@@ -253,7 +258,8 @@ def execute(directory, *, on=None, since=None, status=False, client=None, limit=
         fetcher = http.Client() if readme else None
         for day in days:
             try:
-                reports.append(_execute(directory, day, False, client, limit, recheck, readme=readme, fetcher=fetcher))
+                reports.append(_execute(directory, day, False, client, limit, recheck, readme=readme,
+                                        fetcher=fetcher, inspect=inspect_readme is not None))
             except brief_clients.InvalidItems as exc:
                 # Every batch of this day was tried, and some repositories failed their checks. They wait
                 # for the next run. The days after this one still get their turn.
@@ -267,7 +273,8 @@ def execute(directory, *, on=None, since=None, status=False, client=None, limit=
         return "\n\n".join(reports)
 
 
-def _execute(directory, day, status, client, limit, targets=None, *, readme=False, fetcher=None):
+def _execute(directory, day, status, client, limit, targets=None, *, readme=False, fetcher=None,
+             inspect=False):
     day, earlier, rows = _snapshot(directory, day)
     version = judge.standard()
     recheck = None
@@ -276,11 +283,13 @@ def _execute(directory, day, status, client, limit, targets=None, *, readme=Fals
         rows = [m for m in rows if m.title.casefold() in names]
         if names != {m.title.casefold() for m in rows}:
             raise ValueError("该观察日没有找到全部待复核仓库，请核对仓库全名")
+        if inspect and len({(m.uid, (m.initial or m).digest) for m in rows}) != 1:
+            raise ValueError("同名仓库有不同编号或简介，请先核对")
         recheck = {}
     with judge.screened(directory, create=not status) as db:
         if readme:
-            return _review_readmes(directory, db, day, version, earlier, rows, status, client, limit, bool(targets),
-                                   fetcher)
+            return _review_readmes(directory, db, day, version, earlier, rows, status, client, limit, bool(targets) and not inspect,
+                                   fetcher, inspect=inspect)
         done, unknown, rules, groups = _plan(rows, db, version, recheck)
         summary = f"GitHub {day} UTC 观察日，"
         if recheck:
@@ -310,13 +319,17 @@ def _execute(directory, day, status, client, limit, targets=None, *, readme=Fals
             "\n" + judge.github_unknowns(unknown) if unknown else "")
 
 
-def _readme_plan(rows, known, version, force=False):
+def _readme_plan(rows, known, version, force=False, *, inspect=False):
+    # An explicit inspection can supply missing evidence without broadening scheduled requests.
+    labels = ("O",) if inspect else ("V", "?")
     before, pending, previous = {}, defaultdict(list), {}
     for m in rows:
         base = m.initial or m
         first, stale = judge.current(known, base, version)
         if (m.note or not judge._settled(first, stale) or first["source"] != "model"
-                or first["label"] not in ("V", "?")):
+                or first["label"] not in labels):
+            if inspect:
+                raise ValueError(f"{m.title} 只能抽查模型初筛为无关的项目")
             if force:
                 raise ValueError(f"{m.title} 没有符合补采范围的初筛判断")
             continue
@@ -331,16 +344,36 @@ def _readme_plan(rows, known, version, force=False):
     return before, sorted(pending.values(), key=lambda group: not group[0].initial), previous
 
 
-def _review_readmes(directory, db, day, version, earlier, rows, status, client, limit, force, fetcher=None):
+def _inspection_hints(rows, known, version):
+    """Some application descriptions name a task but only the README names the model."""
+    for m in rows:
+        text = (m.initial or m).text
+        if m.note or not re.search(r"转写|转录|听写|语音识别|transcrib|transcription|speech[- ]to[- ]text", text, re.I):
+            continue
+        first, stale = judge.current(known, m.initial or m, version)
+        if not first or stale or first["source"] != "model" or first["label"] != "O":
+            continue
+        active, _ = judge.current(known, m, version)
+        if not m.initial or active["material"] != m.digest:
+            yield m.title
+
+
+def _review_readmes(directory, db, day, version, earlier, rows, status, client, limit, force, fetcher=None,
+                    *, inspect=False):
     from . import github_readme
 
     known = judge._known(db, feeds=FEEDS)
-    before, pending, previous = _readme_plan(rows, known, version, force)
+    before, pending, previous = _readme_plan(rows, known, version, force, inspect=inspect)
     needs = sum(not group[0].initial for group in pending)
     lines = [f"GitHub README {day} UTC 观察日，初筛入选 {sum(r['label']=='V' for r in before.values())} 条，"
              f"模型看不出 {sum(r['label']=='?' for r in before.values())} 条，"
              f"待补采 {needs} 组，已有正文待分析 {len(pending) - needs} 组。"]
-    if needs and not status and not force and (window := brief_clients.review_window()):
+    if inspect:
+        lines[0] = f"GitHub README {day} UTC 观察日，抽查初筛为无关的 {rows[0].title}。"
+    elif status:
+        for repo in sorted(set(_inspection_hints(rows, known, version))):
+            lines.append(f"转写项目初筛为无关，可核对是否以模型为主：--inspect-readme {repo} --on {day}")
+    if needs and not status and not force and not inspect and (window := brief_clients.review_window()):
         ready = github_readme.due(directory, pending, window)
         if held := len(pending) - len(ready):
             brief_clients._append_usage(dict(readme_waiting=held))
@@ -419,7 +452,7 @@ def _review_readmes(directory, db, day, version, earlier, rows, status, client, 
                 recategorized += 1
     total = sum(transitions.values())
     lines.append(f"已按 README 复核 {total} 条，未完成 {len(before) - total} 条。")
-    for label in ("V", "?"):
+    for label in ("V", "?", "O"):
         parts = [f"{name} {transitions[label, k]}" for k, name in judge.LABELS.items() if transitions[label, k]]
         if parts:
             lines.append(f"初筛{judge.LABELS[label]} → " + "，".join(parts))

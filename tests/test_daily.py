@@ -1104,9 +1104,13 @@ class Browser(RoutineCase):
         setup = only("linuxdo")
         self.landed(NOW)
         self.run_once(setup, force=True)
+        self.assertTrue(daily_report.board_notice(self.directory))
         self.run_once(setup)
         self.assertEqual(self.book("SELECT state FROM todos"), [("open",)])
+        self.landed(NOW - timedelta(minutes=1))
+        self.assertTrue(daily_report.board_notice(self.directory))
         self.landed(NOW)
+        self.assertFalse(daily_report.board_notice(self.directory))
         self.run_once(setup, resume_force=1)
         self.assertEqual(self.book("SELECT state FROM todos"), [("done",)])
 
@@ -1174,6 +1178,28 @@ class Browser(RoutineCase):
         self.commands.clock = at
         self.commands.read("linuxdo", 1, 2)
 
+    def test_rolling_list_is_first_only_while_waiting_for_a_reading(self):
+        self.assertFalse(daily_report.board_notice(self.directory))
+        with daily.book(self.directory) as db:
+            daily_collect.todo(db, "producthunt", "可按日补采", {}, daily.stamp(NOW - timedelta(hours=1)))
+        setup = only("linuxdo")
+        self.run_once(setup)
+        listing = json.loads(daily_report.todo_list(self.directory, as_json=True))
+        self.assertEqual(listing[0]["key"], "linuxdo")
+        self.assertIn("24 小时", listing[0]["notice"])
+        self.assertIn("24 小时", daily_report.todo_list(self.directory))
+        # The board can arrive before the scheduler has noticed it.
+        self.landed(NOW + timedelta(minutes=10))
+        self.assertFalse(daily_report.board_notice(self.directory))
+        self.run_once(setup, at=NOW + timedelta(minutes=30))
+        later = NOW + timedelta(hours=12)
+        self.run_once(setup, at=later)
+        self.assertIn("上次入库", daily_report.board_notice(self.directory))
+        daily.note_todo(self.directory, "linuxdo", block=True, page="https://linux.do/top?period=daily",
+                        note="需人工验证", now=later)
+        self.assertFalse(daily_report.board_notice(self.directory))
+        self.assertEqual(json.loads(daily_report.todo_list(self.directory, as_json=True))[0]["key"], "producthunt")
+
     def test_manual_visit_during_scheduled_check_cannot_overwrite_a_block(self):
         setup = only("linuxdo", translate=False)
         setup = replace(setup, ai=dict.fromkeys(setup.ai, ""))
@@ -1222,6 +1248,123 @@ class Browser(RoutineCase):
                 hand.assert_not_called()
             self.assertEqual(daily_process._offer(*args), 1)
             hand.assert_called_once()
+
+    def test_news_review_waits_for_each_publisher_separately(self):
+        ctx = daily.Context(self.directory, only(), NOW, run=self.commands, clock=lambda: NOW)
+        pages = {"nyt": "https://www.nytimes.com/2026/12/25/news.html",
+                 "wsj": "https://www.wsj.com/articles/test", "ft": "https://www.ft.com/content/story"}
+        key = "news-review"
+
+        def queue(_):
+            return 3, dict(count=3, by_site=dict.fromkeys(pages, 1),
+                           first=[dict(site=s, url=p) for s, p in pages.items()])
+
+        def block(site):
+            daily.note_todo(self.directory, key, block=True, page=pages[site], note="等待人工验证", now=NOW)
+
+        with daily.book(self.directory) as db, patch.object(daily_collect, "hand_over") as hand:
+            daily_process._offer(ctx, db, key, queue, None, NOW)
+            block("nyt")
+            block("wsj")
+            self.assertEqual(daily_process._offer(ctx, db, key, queue, "/reader", NOW), 3)
+            hand.assert_called_once()
+            task = hand.call_args.args[-1]
+            self.assertEqual(task["command"], "./news news-chrome queue --site ft")
+            self.assertEqual(task["ready"], 1)
+            self.assertEqual(task["first"], [dict(site="ft", url=pages["ft"])])
+            self.assertIn(task["command"], hand.call_args.args[-2])
+            self.assertIn("其中可继续复核 1 条", daily_report.todo_list(self.directory))
+            with self.assertRaises(ValueError):
+                daily.note_todo(self.directory, key, now=NOW)
+            with self.assertRaises(ValueError):
+                daily.note_todo(self.directory, key, page=pages["nyt"] + "other", now=NOW)
+            with self.assertRaises(ValueError):
+                daily.note_todo(self.directory, key, block=True, page="https://www.wsj.com.fake/x", note="验证")
+            daily.note_todo(self.directory, key, page=pages["wsj"], now=NOW)
+            daily_process._offer(ctx, db, key, queue, "/reader", NOW)
+            self.assertEqual(hand.call_args.args[-1]["command"], "./news news-chrome queue --site wsj --site ft")
+            self.assertEqual(list(hand.call_args.args[-1]["review_holds"]), ["nyt"])
+            daily_process._offer(ctx, db, key, lambda _: (0, {}), None, NOW)
+            self.assertEqual(self.book("SELECT state,page FROM todos WHERE key='news-review'"),
+                             [("blocked", pages["nyt"])])
+
+    def test_legacy_refresh_cannot_drop_per_site_holds_or_reoffer_completed_articles(self):
+        ctx = daily.Context(self.directory, only(), NOW, run=self.commands, clock=lambda: NOW)
+        key = "news-review"
+        ny = "https://www.nytimes.com/2026/12/25/news.html"
+        ws = "https://www.wsj.com/articles/story"
+        for url in (ny, ws):
+            daily.note_todo(self.directory, key, block=True, page=url, note="等待验证", now=NOW)
+        with daily.book(self.directory) as db:
+            def old_write():
+                with db:
+                    db.execute("UPDATE todos SET detail=?,state='open' WHERE key=?",
+                               (json.dumps(dict(count=4, first=[])), key))
+
+            old_write()
+            raw = (self.directory / "daily.sqlite3").read_bytes()
+            queue = dict(count=3, by_site=dict(nyt=1, wsj=1, ft=1), first=[])
+            with patch.object(daily_process, "review_queue", return_value=(3, queue)):
+                row, = json.loads(daily_report.todo_list(self.directory, as_json=True))
+            self.assertEqual((self.directory / "daily.sqlite3").read_bytes(), raw)
+            self.assertEqual(row["detail"]["count"], 3)
+            self.assertEqual(row["detail"]["command"], "./news news-chrome queue --site ft")
+            self.assertIn(row["detail"]["command"], row["title"])
+            self.assertEqual(set(row["detail"]["review_holds"]), {"nyt", "wsj"})
+            with patch.object(daily_process, "review_queue", return_value=(3, queue)):
+                daily.note_todo(self.directory, key, page=ny, now=NOW)
+            self.assertEqual(self.book("SELECT state, page FROM todos"), [("open", ws)])
+            old_write()
+            with patch.object(daily_collect, "hand_over") as hand:
+                daily_process._offer(ctx, db, key, lambda _: (1, dict(count=1, by_site=dict(wsj=1))),
+                                     "/reader", NOW)
+                hand.assert_not_called()
+            self.assertEqual(self.book("SELECT state,page FROM todos"), [("blocked", ws)])
+            daily.note_todo(self.directory, key, page=ws, now=NOW)
+            old_write()
+            with patch.object(daily_process, "review_queue", return_value=(0, dict(count=0, by_site={}))):
+                self.assertEqual(json.loads(daily_report.todo_list(self.directory, as_json=True)), [])
+            self.assertEqual(self.book("SELECT site FROM news_review_holds"), [])
+
+    def test_legacy_close_cannot_hide_unresolved_news_checks(self):
+        key = "news-review"
+        ny = "https://www.nytimes.com/2026/12/25/news.html"
+        ws = "https://www.wsj.com/articles/story"
+        for url in (ny, ws):
+            daily.note_todo(self.directory, key, block=True, page=url, note="等待验证", now=NOW)
+        # A scheduler unaware of the separate holds can finish the open task on an empty queue.
+        with daily.book(self.directory) as db, db:
+            db.execute("UPDATE todos SET detail='{}', state='done', closed=?, page='', note=''", (daily.stamp(NOW),))
+        before = (self.directory / daily.BOOK).read_bytes()
+        empty = dict(count=0, by_site={}, first=[])
+        with patch.object(daily_process, "review_queue", return_value=(0, empty)):
+            row, = json.loads(daily_report.todo_list(self.directory, as_json=True))
+            status, = json.loads(daily_report.status(self.directory, only(), NOW, as_json=True))["todos"]
+            for task in (row, status):
+                self.assertEqual((task["state"], task["closed"]), ("blocked", ""))
+                self.assertEqual(set(task["detail"]["review_holds"]), {"nyt", "wsj"})
+                self.assertNotIn("news-chrome queue", task["title"])
+            self.assertIn(ws, daily_report.status(self.directory, only(), NOW))
+        self.assertEqual((self.directory / daily.BOOK).read_bytes(), before)
+        daily.note_todo(self.directory, key, page=ny, now=NOW)
+        self.assertEqual(self.book("SELECT state,closed,page FROM todos"), [("blocked", "", ws)])
+        daily.note_todo(self.directory, key, page=ws, now=NOW)
+        with patch.object(daily_process, "review_queue", return_value=(0, empty)):
+            self.assertEqual(json.loads(daily_report.todo_list(self.directory, as_json=True)), [])
+
+    def test_old_whole_task_hold_is_not_inferred_from_a_single_url(self):
+        ctx = daily.Context(self.directory, only(), NOW, run=self.commands, clock=lambda: NOW)
+        key = "news-review"
+        page = "https://www.nytimes.com/2026/12/25/story.html"
+        note = "两家媒体的原文都还在等待验证"
+        with daily.book(self.directory) as db, patch.object(daily_collect, "hand_over") as hand:
+            daily_collect.todo(db, key, "新闻复核", {}, daily.stamp(NOW), state="blocked", page=page, note=note)
+            daily_process._offer(ctx, db, key, lambda _: (2, dict(count=2, by_site={"nyt": 1, "ft": 1})),
+                                 "/reader", NOW)
+            hand.assert_not_called()
+            with self.assertRaises(ValueError):
+                daily.note_todo(self.directory, key, page=page, now=NOW)
+            self.assertEqual(self.book("SELECT state,page,note FROM todos"), [("blocked", page, note)])
 
     def test_a_browser_task_becomes_one_todo_and_closes_when_the_reading_is_in(self):
         setup = only("linuxdo", "v2ex")
@@ -1328,15 +1471,16 @@ class Browser(RoutineCase):
         with self.assertRaisesRegex(ValueError, "浏览器任务编号"):
             daily.load([daily.CONFIG, personal])
 
-    def test_codex_keeps_news_tabs_after_collection_and_review(self):
+    def test_codex_keeps_only_news_tabs_awaiting_manual_verification(self):
         ctx = daily.Context(self.directory, config(browser_client="codex"), NOW)
         for key in ("news-chrome", "news-review"):
             with self.subTest(key=key), patch.object(daily, "_spawn", return_value=Ran(0)) as spawn:
                 daily_collect.hand_over(ctx, daily_collect.BUILT_IN, key, daily_collect.BROWSER[key][0], {})
                 brief = spawn.call_args.kwargs["given"]
-                self.assertIn("六家媒体在 Chrome 和 Firefox 里的标签页都保留", brief)
-                self.assertIn("其他网站只关自己新开的非验证页", brief)
-                self.assertNotIn("做完后关掉自己打开的标签页", brief)
+                self.assertIn("不动、不关用户原有的标签页", brief)
+                self.assertIn("自己在 Chrome 和 Firefox 新开的标签页", brief)
+                self.assertIn("只保留仍需手动人机验证的页面，其余关闭", brief)
+                self.assertNotIn("标签页都保留", brief)
 
     def test_codex_only_takes_browser_work_when_configured_and_available(self):
         self.assertEqual(daily.load([daily.CONFIG]).browser_client, "")

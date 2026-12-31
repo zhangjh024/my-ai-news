@@ -160,10 +160,12 @@ export function publication(item) {
   return parts.join(" · ");
 }
 export function seenTime(item) {
-  const seen = item.added_seen || item.seen;
+  const seen = item.late_at || item.added_seen || item.seen;
   const t = el("time", "", displayTime(seen, true) || "日期未知");
   if (seen) t.dateTime = seen;
+  if (item.late_at) t.prepend("入选 ");
   t.title = [
+    item.late_at && "最早可查入选 " + displayTime(item.late_at),
     item.added_seen && "新增出处入库 " + displayTime(item.added_seen),
     (item.event === true ? "最早入库 " : "首次入库 ") + (displayTime(item.seen) || "未知"),
     publication(item),

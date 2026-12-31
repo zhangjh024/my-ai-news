@@ -354,10 +354,15 @@ def late(db, since: str, before: str, channels=None, *, skip=()) -> set[str]:
             if (ref.day or seen[:10]) < before:
                 found.add(item_id(feed, ref.item.uid))
     if "news_articles" in tables and "news" not in skip and (not channels or "news" in channels):
-        for site, key, published, seen in db.execute("""
+        # Browser listings can improve an old article originally found through e.g. Techmeme.
+        # Only a change in the article advances read_at. A repeat visit to the listing isn't one.
+        chrome = ("OR EXISTS (SELECT 1 FROM news_chrome b WHERE b.key=news_articles.key AND b.seen>=:since)"
+                  if "news_chrome" in tables else "")
+        for site, key, published, seen in db.execute(f"""
                 WITH earliest AS (SELECT site, min(first_seen) AS baseline FROM news_articles GROUP BY site)
                 SELECT site, key, published, first_seen FROM news_articles JOIN earliest USING (site)
-                WHERE (first_seen>=:since OR (read_at>=:since AND read_at>first_seen AND via='文章页'))
+                WHERE (first_seen>=:since OR (read_at>=:since AND read_at>first_seen
+                        AND (via IN ('文章页','本机 Chrome') {chrome})))
                 AND first_seen>baseline
                 """, dict(since=since)):
             if (_utc_day(published) or _utc_day(seen)) < before:

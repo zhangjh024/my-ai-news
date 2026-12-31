@@ -1020,6 +1020,7 @@ class Story:
     synthesized: bool = False
     provisional: frozenset[str] = frozenset()  # Exact matches temporarily shown on a stored event.
     after_summary: frozenset[str] = frozenset()
+    later_reviews: frozenset[str] = frozenset()  # Completed news readings after a stored joint summary.
 
     @property
     def lead(self):
@@ -1048,6 +1049,11 @@ def stories(sdb, found, keys=None) -> dict[str, Story]:
         if row["title"] and (updated := events.utc_time(row["updated_at"])):
             result[str(number)].after_summary = frozenset(
                 c.id for c, _, _ in group if (at := events.utc_time(members[c.id]["added_at"])) and at > updated)
+            # A browser may have reached the end of an article after the joint text was written.
+            # Keep the result with that source. Do not reinterpret it as a new event or consensus.
+            result[str(number)].later_reviews = frozenset(
+                c.id for c, _, _ in group if c.channel == "news" and c.summary and c.summary != row["summary"]
+                and (at := events.utc_time(c.supplemented_at)) and at > updated)
     visible = {number: rows[number] for number in groups}
     for number, story in result.items():
         row = rows[int(number)]
@@ -1155,7 +1161,62 @@ def _same_titles(sdb, told, start, end, keys=None):
     return lines
 
 
-def status(directory, *, since=None, through=None, same_title=False):
+def _headline(text):
+    return "".join(c for c in unicodedata.normalize("NFKC", text).casefold() if c.isalnum())
+
+
+def reassigned_editions(sdb, told):
+    """An earlier edition's dates need not belong to the story its revised URL was moved into."""
+    moved = {c.id: (story, c.original) for story in told.values() if len(story.members) > 1
+             for c, _, basis in story.members if c.channel == "news" and basis == "human"}
+    if not moved or not sdb.execute("PRAGMA table_info(judgments)").fetchone():
+        return set()
+    joined = {k: events.utc_time(at) for k, at in sdb.execute(
+        "SELECT item,added_at FROM event_items WHERE basis='human'") if k in moved}
+    first, last = {}, {}
+    for feed, uid, title, stamp in sdb.execute("""
+            SELECT feed,uid,title,judged_at FROM judgments
+            WHERE channel='news' AND label='V' ORDER BY judged_at,id"""):
+        key = judge.item_id(feed, uid)
+        if (at := joined.get(key)) and (when := events.utc_time(stamp)) and when <= at:
+            last[key] = _headline(clean(title)[:CARD_TITLE_LIMIT])
+            first.setdefault(key, last[key])
+    changed = {k for k, title in last.items() if first[k] and title and first[k] != title
+               and title == _headline(moved[k][1])}
+    # Don't discard a story's only evidence of its date.
+    return {k for k in changed if any(c.id not in changed for c in moved[k][0].cards)}
+
+
+def _changed_titles(sdb, told, start, end):
+    """A news URL can change its story while the source stays in its original event."""
+    cards_in_use = {card.id: (story, card) for story in told.values() if not story.pending and len(story.cards) > 1
+                    for card in story.cards if card.channel == "news"}
+    if not cards_in_use or not sdb.execute("PRAGMA table_info(judgments)").fetchone():
+        return []
+    joined = {key: events.utc_time(at) for key, at in sdb.execute("SELECT item,added_at FROM event_items")
+              if key in cards_in_use}
+    before, after = {}, {}
+    for feed, uid, title, stamp in sdb.execute(
+            "SELECT feed,uid,title,judged_at FROM judgments WHERE channel='news' ORDER BY judged_at,id"):
+        key = judge.item_id(feed, uid)
+        if not (at := joined.get(key)) or not (when := events.utc_time(stamp)):
+            continue
+        if when <= at:
+            before[key] = clean(title)[:CARD_TITLE_LIMIT]
+        else:
+            after[key] = (when.date().isoformat(), clean(title)[:CARD_TITLE_LIMIT])
+
+    lines = []
+    for key, (day, now) in sorted(after.items(), key=lambda pair: pair[1], reverse=True):
+        story, card = cards_in_use[key]
+        old = before.get(key)
+        # Use the actual original, not a translation or a stale entry in the judgment history.
+        if (old and now and start <= day <= end and now == card.original and _headline(old) != _headline(now)):
+            lines.append(f"- {day} [{story.id}] {story.title}（{card.origin} · {key}）\n  {old} → {now}")
+    return lines
+
+
+def status(directory, *, since=None, through=None, same_title=False, changed_title=False):
     start, end = _window(datetime.now(timezone.utc), since, through)
     found = _selected(directory)
     with judge.screened(directory, create=False) as sdb:
@@ -1166,6 +1227,7 @@ def status(directory, *, since=None, through=None, same_title=False):
         inside = [s for s in told.values() if start <= min(c.day for c in s.cards) <= end]
         unsure = doubts(sdb, told, {s.id for s in inside})
         parents = _parent_checks(sdb, told, start, end)
+        changed = _changed_titles(sdb, told, start, end) if changed_title else []
         repeated = _same_titles(sdb, told, start, end, _keys(directory, found)) if same_title else []
     items = sum(start <= c.day <= end for c in found.values())
     waiting = sum(s.pending for s in inside)
@@ -1182,6 +1244,9 @@ def status(directory, *, since=None, through=None, same_title=False):
         lines += [f"有 {len(unsure)} 对事件以前分开过，后来模型认为是同一件事。程序不会自动合并，确认是一件事就运行后面的命令：", *unsure]
     if parents:
         lines += ["归并前后关联的事件仍分属不同组，按合并日列出，仅供核对。", *parents]
+    if changed_title:
+        lines.append("多出处事件中的新闻原题有无改动，按最新判断的 UTC 日计。改题不一定是新进展，请核对事件归属。")
+        lines.extend(changed or ["未发现归入事件后又改原题的新闻。"])
     if same_title:
         lines.append("跨信源原题与来源标识检查，按归入事件的 UTC 日计，仅供核对。")
         lines.extend(repeated or ["未发现分开的同题事件或相同来源标识。"])
@@ -1285,7 +1350,8 @@ def main(args) -> int:
         print(execute(directory, since=args.since, through=args.through, client=args.client, limit=args.limit,
                       offline=args.offline, sweep=not args.no_sweep, late_since=getattr(args, "late_since", None)))
     elif args.action == "status":
-        print(status(directory, since=args.since, through=args.through, same_title=args.same_title))
+        print(status(directory, since=args.since, through=args.through, same_title=args.same_title,
+                     changed_title=args.changed_title))
     elif args.action == "show":
         print(show(directory, since=args.since, through=args.through, several=args.several, limit=args.limit,
                    as_json=args.json))

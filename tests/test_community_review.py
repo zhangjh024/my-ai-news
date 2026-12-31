@@ -502,6 +502,22 @@ class CommunityReviewTests(TestCase):
             clock.now.return_value = observed + timedelta(hours=12, seconds=1)
             self.assertEqual(self.collect([http.CollectionError("HTTP 404")] * 2)[0], 2)
 
+    def test_browser_uncertainty_only_delays_the_same_page_without_spending_a_try(self):
+        post = self.seed()
+        self.seed("2")
+        observed = datetime.now(timezone.utc) - timedelta(minutes=1)
+        report = self.file((post, ""), observed=observed.isoformat(), unavailable="无法核实")
+        tasks = self.root / "missing.json"
+        fail = http.CollectionError("temporary")
+        count, _ = self.collect([fail], bodies=[report], tasks=tasks)
+        self.assertEqual(count, 1)
+        self.assertIn((post.id, "无法核实"), [(row["id"], row["reason"]) for row in json.loads(tasks.read_text())])
+        with state.read_database(self.root) as db:
+            last = body.attempts(db)["url", post.url]
+        self.assertEqual(last[0], 0)
+        self.assertFalse(body.due(last, observed + timedelta(hours=11)))
+        self.assertTrue(body.due(last, observed + timedelta(hours=12)))
+
     def test_browser_deleted_or_empty_post_is_not_fetched_automatically(self):
         for uid, reason in (("1", "已删除"), ("2", "无文字")):
             post = self.seed(uid)

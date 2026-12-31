@@ -42,6 +42,7 @@ OWN = ("主帖", "即刻原文")  # Kinds of body the poster wrote. Every other 
 # How a try ended. The last two leave nothing a later try could read.
 OK, BLOCKED, FAILED, UNSURE, NO_TEXT, GONE = "成功", "访问受限", "请求失败", "无法核实", "无文字", "已删除"
 FINAL = (NO_TEXT, GONE)
+UNAVAILABLE = (*FINAL, BLOCKED, UNSURE)
 BROWSER = "需浏览器"  # Not a try. The program may not request this page by itself.
 TRIES, WAIT = 3, timedelta(hours=12)  # Automatic requests for one page, and the least time between two.
 WHOLE = 12_000  # A longer body is first read as an outline, then whole when the reader asks.
@@ -278,7 +279,7 @@ def save(directory, bodies=(), tries=()):
 def attempts(db):
     """Failed automatic tries in a row, then when and how the latest try ended.
 
-    Keep each post's history. Automatic tries and final results also apply to the URL itself:
+    Keep each post's history. A browser can also report an uncertain or final result for the URL itself:
     two posts can link to one page, and a post can change its title.
     """
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='community_body_attempts'").fetchone():
@@ -289,9 +290,14 @@ def attempts(db):
         keys = [(feed, uid, digest)]
         # A browser can confirm that the same URL is gone or has no text.
         # This stops automatic reads without spending an automatic attempt.
-        if method == "自动" or outcome in FINAL:
+        # An ambiguous 404 delays this URL only. It neither uses up an automatic try
+        # nor cancels a confirmed deletion from another post.
+        if method == "自动" or outcome in (*FINAL, UNSURE):
             keys.append(("url", url))
         for key in keys:
+            if method == "浏览器" and outcome == UNSURE and key in found:
+                if found[key][2] in FINAL or found[key][1] > at:
+                    continue
             failed = 0 if outcome == OK else found.get(key, (0,))[0] + (method == "自动")
             found[key] = (failed, at, outcome, reason)
     return found
@@ -378,8 +384,8 @@ def import_file(directory, path, eligible):
             except ValueError as exc:
                 raise ValueError(f"{key} {exc}") from exc  # Which of a hundred records it was.
             tries.append((m, "浏览器", r["url"], stamp, OK, ""))
-        elif r["body"] or missing not in (*FINAL, BLOCKED):
-            raise ValueError(f"{key} 的 unavailable 只能是{'、'.join((*FINAL, BLOCKED))}，同时 body 留空")
+        elif r["body"] or missing not in UNAVAILABLE:
+            raise ValueError(f"{key} 的 unavailable 只能是{'、'.join(UNAVAILABLE)}，同时 body 留空")
         else:
             tries.append((m, "浏览器", r["url"], stamp, missing, "浏览器核对后报告"))
     return save(directory, rows, tries), len(tries) - len(rows)
