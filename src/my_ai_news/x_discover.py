@@ -268,7 +268,8 @@ def _post_id(event, start, stop):
     stamp = _utc(event.get("published"))
     created = datetime.fromtimestamp(((int(match[2]) >> 22) + 1288834974657) / 1000, timezone.utc)
     if not (start <= created < stop and start <= stamp < stop) or abs((created - stamp).total_seconds()) >= 1:
-        raise CollectionError("帖子 ID、发帖时间与 48 小时窗口不匹配")
+        raise CollectionError(f"帖子 ID、发帖时间与 48 小时窗口不匹配（ID 推算 {created.isoformat()}，"
+                              f"回执填写 {stamp.isoformat()}）")
     if (not isinstance(event.get("full"), bool) or not isinstance(event.get("links"), list)
             or not all(isinstance(link, str) for link in event["links"])):
         raise CollectionError("正文完整标记或链接列表无效")
@@ -330,6 +331,40 @@ def _build_data(task, prompt):
     return data, queries
 
 
+def _skip_line(issue):
+    where = "、".join(f"{src.title()} 第 {rank} 条" for src, rank in issue["ranks"].items())
+    post = f"（帖子 {issue['post_id']}）" if issue["post_id"] else ""
+    return f"跳过 {where}{post}，{issue['reason']}"
+
+
+def _record_skips(task, source, skipped, kept):
+    # --save also works without --verify. Keep diagnostics even if the other receipt is missing.
+    if skipped:
+        path = task / f"{source}-skipped.json"
+        _save(path, _json(skipped))
+        if not kept:
+            raise CollectionError(f"{_skip_line(skipped[0])}。没有可用候选，详见 {path.name}")
+
+
+def _checked_posts(task, source, events, start, stop):
+    """Keep the original positions, even when an earlier post cannot be used."""
+    kept, skipped = {}, []
+    for rank, row in enumerate(events, 1):
+        ranks = {source: rank}
+        try:
+            post_id = _post_id(row, start, stop)
+            if post_id in kept:
+                raise CollectionError("主帖 ID 重复，已保留第一条通过校验的候选")
+        except CollectionError as exc:
+            url = row.get("url") if isinstance(row, dict) else None
+            match = isinstance(url, str) and _STATUS.fullmatch(url)
+            skipped.append(dict(ranks=ranks, post_id=match[2] if match else None, reason=str(exc)))
+            continue
+        kept[post_id] = dict(row, ranks=ranks)
+    _record_skips(task, source, skipped, kept)
+    return list(kept.values()), skipped
+
+
 def _validate(task, source="bot"):
     request, window = _inputs(task)
     start, stop = _utc(window["start"]), _utc(window["stop"])
@@ -358,8 +393,7 @@ def _validate(task, source="bot"):
     if (not all(isinstance(q, str) and q.strip() for q in queries)
             or not all(isinstance(reply.get(k), list) for k in ("accounts", "gaps"))):
         raise CollectionError("检索记录、推荐账号或缺口格式无效")
-    if len({_post_id(row, start, stop) for row in events}) != len(events):
-        raise CollectionError("主帖 ID 重复")
+    events, skipped = _checked_posts(task, source, events, start, stop)
     known = _decode(_read(task / "accounts.json"))
     authors = [row["author"].removeprefix("@").lower() for row in events]
     summary = dict(request=task.name, window=window, count=len(events), authors=len(set(authors)),
@@ -367,6 +401,8 @@ def _validate(task, source="bot"):
                    incomplete=sum(not e["full"] for e in events), gaps=len(reply["gaps"]),
                    like_filters=sum(bool(MIN_LIKES.search(q)) for q in queries),
                    bytes=len(data), chars=len(data.decode("utf-8")), sha256=_digest(data))
+    if skipped:
+        summary.update(received=reply["count"], skipped=skipped)
     if source == "build":
         summary["tool_queries"] = len(actual)
         summary["tool_like_filters"] = sum(
@@ -411,20 +447,37 @@ def _merge(task, bot, build):
         raise CollectionError("两端搜索时间窗不同，无法合并")
     grouped = {}
     for source, (_, events) in (("bot", bot), ("build", build)):
-        for rank, event in enumerate(events, 1):
+        for event in events:
             post_id = _STATUS.fullmatch(event["url"])[2]
-            grouped.setdefault(post_id, {})[source] = rank, event
-    events = [_combine(rows) for rows in grouped.values()]
+            grouped.setdefault(post_id, {})[source] = event["ranks"][source], event
+    events, conflicts = [], []
+    for post_id, rows in grouped.items():
+        try:
+            events.append(_combine(rows))
+        except CollectionError as exc:
+            ranks = {src: rank for src, (rank, _) in rows.items()}
+            conflicts.append(dict(ranks=ranks, post_id=post_id, reason=str(exc)))
+    _record_skips(task, "merge", conflicts, events)
     events.sort(key=lambda e: min(e["ranks"].values()))
-    both = len(bot[1]) + len(build[1]) - len(events)
+    both = sum(len(e["ranks"]) == 2 for e in events)
     known = _decode(_read(task / "accounts.json"))
     authors = [e["author"].lstrip("@").lower() for e in events]
     summary = dict(request=task.name, window=bot[0]["window"], count=len(events),
                    authors=len(set(authors)), outside_list=sum(a not in known for a in authors),
-                   overlap=both, bot_only=len(bot[1]) - both, build_only=len(build[1]) - both,
+                   overlap=both, bot_only=sum("build" not in e["ranks"] for e in events),
+                   build_only=sum("bot" not in e["ranks"] for e in events),
                    needs_review=sum(bool(e["review"]) for e in events),
                    incomplete=sum(not e["full"] for e in events), bot=bot[0], build=build[0])
+    if conflicts:
+        summary["conflicts"] = conflicts
     return summary, events
+
+
+def _issues(summary):
+    if "overlap" not in summary:
+        return summary.get("skipped", [])
+    return (summary["bot"].get("skipped", []) + summary["build"].get("skipped", [])
+            + summary.get("conflicts", []))
 
 
 def _report(summary, events, source="Bot"):
@@ -445,6 +498,8 @@ def _report(summary, events, source="Bot"):
                   "按两端给出的较高名次排列，同一主帖只列一次。", ""]
     if summary.get("like_filter_warning"):
         lines += ["**检索记录中发现最低点赞条件，可能漏掉低赞帖子。**", ""]
+    for issue in _issues(summary):
+        lines += [_skip_line(issue), ""]
     for i, event in enumerate(events, 1):
         author = plain(event["author"].removeprefix("@"))
         likes = event["likes"] if event["likes"] is not None else "未知"
@@ -452,6 +507,8 @@ def _report(summary, events, source="Bot"):
         if merged:
             ranks = [f"{s.title()} 第 {rank} 名" for s, rank in event["ranks"].items()]
             flag = " · " + " · ".join(ranks + event["review"])
+        else:
+            i = event["ranks"][source.lower()]
         lines += [f"## {i}. {plain(event['title'])}", "", f"[@{author}]({event['url']}) · "
                   f"{plain(event['published'])} · 点赞 {likes}{flag}", "",
                   plain(event["what"]), "", plain(event["why"]), ""]
@@ -540,10 +597,11 @@ def _candidates(root, name):
     if not valid:
         raise CollectionError("没有可以入库的候选。" + "。".join(missing))
     if len(valid) == 2:
-        _, events = _merge(task, valid["bot"], valid["build"])
+        summary, events = _merge(task, valid["bot"], valid["build"])
     else:
-        (src, (_, rows)), = valid.items()
-        events = [dict(row, ranks={src: rank}) for rank, row in enumerate(rows, 1)]
+        (summary, events), = valid.values()
+    for issue in _issues(summary):
+        print(_skip_line(issue), flush=True)
     return events, missing
 
 
@@ -572,6 +630,8 @@ def _verify(root, name, timeout):
         summary, events = sources["bot"]
     _save(task / "results.md", _report(summary, events).encode())
     _save(task / "validation.json", json.dumps(summary, indent=2).encode())
+    if n := len(_issues(summary)):
+        print(f"已跳过 {n} 条有问题的候选，原因见 {task / 'results.md'}")
     if summary.get("like_filter_warning"):
         raise CollectionError(f"REVIEW 检索记录含最低点赞条件，已保留候选 {task / 'results.md'}，请核对，不重发")
     print("VERIFIED", json.dumps(summary, ensure_ascii=False))

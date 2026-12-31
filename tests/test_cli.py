@@ -20,7 +20,7 @@ class TestCLI(TestCase):
 
     def call(self, cmd, *args):
         out, err = StringIO(), StringIO()
-        target = [] if cmd in ("audit", "thread", "models", "hf-blog") else ["--data-dir", self.directory]
+        target = [] if cmd in ("audit", "thread", "models", "hf-blog", "try") else ["--data-dir", self.directory]
         with patch("sys.argv", ["news", cmd, *target, *args]), \
                 redirect_stdout(out), redirect_stderr(err):
             try:
@@ -28,6 +28,35 @@ class TestCLI(TestCase):
             except SystemExit as exc:
                 code = exc.code
         return code, out.getvalue(), err.getvalue()
+
+    def test_try_collects_one_source_into_a_disposable_reader(self):
+        from my_ai_news import catalog, web
+
+        catalog.load.return_value = [OTHER, replace(SOURCE, id="pydantic-articles")]
+        self.client.get.return_value = feed("first", "second")
+        visited = []
+
+        def serve(directory, port, *, translate, start_raw):
+            self.assertEqual((port, translate, start_raw), (0, False, True))
+            self.assertNotEqual(Path(self.directory), directory)
+            self.assertEqual(len(web.Library(directory).entries), 2)
+            self.assertFalse((directory / "screened.sqlite3").exists())
+            visited.append(directory)
+            return 0
+
+        with patch("my_ai_news.web.serve", serve):
+            self.assertEqual(self.call("try")[0], 0)
+            self.client.get.assert_called_once()
+            self.assertEqual(self.client.get.call_args.args[0], SOURCE.feed)
+            self.client.get.side_effect = Restricted("HTTP 403")
+            status, _, message = self.call("try")
+            self.assertEqual(status, 1)
+            self.assertIn("403", message)
+            self.assertEqual(self.client.get.call_count, 2)
+            self.assertEqual(len(visited), 1)
+            self.assertFalse(visited[0].exists())
+            self.assertEqual(self.call("try", "--data-dir", self.directory)[0], 2)
+        self.assertFalse(list(Path(self.directory).iterdir()))
 
     def test_audit_checks_only_filtered_entries_in_the_current_feed(self):
         source = replace(SOURCE, include=("AI",), exclude=("Promo",), require_tags=True)

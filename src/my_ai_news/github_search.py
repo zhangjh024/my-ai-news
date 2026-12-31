@@ -9,7 +9,7 @@ A repository stays in the results for seven days. After days without a snapshot
 the creation days that left the window meanwhile are asked for once more.
 """
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta, timezone
 from itertools import groupby
 import json
@@ -226,11 +226,11 @@ def _parse(doc, day, number):
     return SearchPage(total, pages, rows)
 
 
-def _stamp(day: date) -> str:
+def _stamp(day: date, *, manual=False) -> str:
     observed = datetime.now(timezone.utc)
     if observed.date() != day:
         raise CollectionError("搜索跨过 UTC 午夜，未保存混合日期的结果")
-    return observed.isoformat(timespec="seconds")
+    return observed.isoformat(timespec="microseconds" if manual else "seconds")
 
 
 class _Pacer:
@@ -255,11 +255,42 @@ def _record(day: date, position: int, found: dict, total: int, pages: int, sourc
             row.homepage, row.pushed, row.size, row.open_issues)
 
 
+class _Pages(raw_files.Keep):
+    """Keep raw responses as usual. Only a manual job can resume between pages."""
+
+    def __init__(self, db, day, kind, job):
+        super().__init__(raw_files.root_of(db, "github"), day, kind)
+        self.db, self.job = db, job
+
+    def read(self, client, url, parse, *, pacer=None, **meta):
+        if self.job:
+            # Split queries for a creation day can have the same URL on two
+            # observation dates. Never assemble a snapshot from different UTC days.
+            part = f"{self.day} {url}"
+            saved = self.db.execute("SELECT payload FROM github_search_manual WHERE job=? AND part=?",
+                                    (self.job, part)).fetchone()
+            if saved:
+                observed, page = json.loads(saved[0])
+                return observed, SearchPage(page["total"], page["pages"], [Candidate(**r) for r in page["rows"]])
+        if pacer:
+            pacer.wait()
+        data = client.get(url)
+        observed = _stamp(self.day, manual=bool(self.job))
+        self.save(data, observed, url=url, **meta)
+        page = parse(data)
+        if self.job:
+            # A timeout on the following page must not cost the pages already checked.
+            with self.db:
+                self.db.execute("INSERT INTO github_search_manual VALUES (?,?,?)",
+                                (self.job, part, json.dumps([observed, asdict(page)], ensure_ascii=False)))
+        return observed, page
+
+
 class _Reader:
     """All API requests of one capture. Results can shift between requests, so keep
     each repository once and let the stored totals show whether the set is whole."""
 
-    def __init__(self, client: Client, day: date, keep: raw_files.Keep, span: int = DAYS):
+    def __init__(self, client: Client, day: date, keep: _Pages, span: int = DAYS):
         self.client, self.day, self.keep, self.span = client, day, keep, span
         self.pacer = _Pacer()
         self.found: list[dict] = []
@@ -273,13 +304,10 @@ class _Reader:
         when the cap would cut the results, and return True."""
         number = 1
         while True:
-            self.pacer.wait()
-            url = api_url(query, number)
-            data = self.client.get(url)
-            observed = _stamp(self.day)
+            observed, page = self.keep.read(self.client, api_url(query, number),
+                                            lambda data: parse_api(data, self.day, self.span),
+                                            pacer=self.pacer, query=query, page=number)
             self.requests += 1
-            self.keep.save(data, observed, url=url, query=query, page=number)
-            page = parse_api(data, self.day, self.span)
             if number == 1 and split and page.total > CAP:
                 return True
             for row in page.rows:
@@ -295,11 +323,33 @@ class _Reader:
         self.totals.append(page.total)
         return False
 
+    def records(self, total, pages):
+        self.found.sort(key=lambda found: (-found["row"].stars, found["row"].repo_id))
+        return [_record(self.day, position, found, total, pages, "api")
+                for position, found in enumerate(self.found, 1)]
 
-def _from_api(client: Client, day: date, keep: raw_files.Keep, span: int = DAYS) -> list[tuple]:
+    def covers_fallback(self, fallback):
+        """Keep verified whole pages of one interrupted query only if they include every web hit."""
+        if self.span != DAYS or len(self.found) != self.requests * PER_PAGE or len(self.found) <= len(fallback):
+            return False
+        total = self.found[0]["query_total"]
+        if not len(self.found) < total <= CAP:
+            return False
+        query = _query(self.day)
+        if any(v["query"] != query or v["query_total"] != total for v in self.found):
+            return False
+        names = {v["row"].repo_id: v["row"].name.casefold() for v in self.found}
+        for row in fallback:
+            web = dict(zip(COLUMNS, row, strict=True))
+            if web["total"] != total or names.get(web["repo_id"]) != web["repo"].casefold():
+                return False
+        return True
+
+
+def _from_api(reader: _Reader) -> list[tuple]:
     """The whole window in one query first. Past the cap, one query per creation day, and a
     day still past it is split by stars."""
-    reader = _Reader(client, day, keep, span)
+    day, span = reader.day, reader.span
     if reader.collect(_query(day, span), split=True):
         for offset in range(span - 1, -1, -1):
             created = day - timedelta(days=offset)
@@ -308,22 +358,16 @@ def _from_api(client: Client, day: date, keep: raw_files.Keep, span: int = DAYS)
                     reader.collect(day_query(created, f"{low}..{high}" if high else f">{low - 1}"))
     if not reader.found:
         raise CollectionError("搜索接口没有返回结果")
-    reader.found.sort(key=lambda found: (-found["row"].stars, found["row"].repo_id))
-    total = sum(reader.totals)
-    return [_record(day, position, found, total, reader.requests, "api")
-            for position, found in enumerate(reader.found, 1)]
+    return reader.records(sum(reader.totals), reader.requests)
 
 
-def _from_pages(client: Client, day: date, limit: int, keep: raw_files.Keep) -> list[tuple]:
+def _from_pages(client: Client, day: date, limit: int, keep: _Pages) -> list[tuple]:
     found = []
     ids, names = set(), set()
     previous = None
     for number in range(1, limit + 1):
-        url = search_url(day, number)
-        data = client.get(url)
-        observed = _stamp(day)
-        keep.save(data, observed, url=url, page=number)
-        result = parse_page(data, day, number)
+        observed, result = keep.read(client, search_url(day, number),
+                                     lambda data: parse_page(data, day, number), page=number)
         if number == 1:
             total, pages, size = result.total, result.pages, len(result.rows)
         elif (total, pages) != (result.total, result.pages):
@@ -402,40 +446,81 @@ def reach(db: sqlite3.Connection, day: date) -> int:
     return (day - oldest).days + 1 if oldest else DAYS
 
 
-def capture(db: sqlite3.Connection, client: Client, limit: int, *, api: bool = True) -> date:
-    """Keep the first snapshot of each UTC day.
-
-    The API gives the whole result set. When it cannot be read or checked, fall
-    back to the first `limit` pages of the public search page, which never reach
-    further back than the usual window. Every response is also kept as a file for
-    a while, next to the database.
-    """
-    day = datetime.now(timezone.utc).date()
-    if db.execute("SELECT 1 FROM github_search WHERE day=?", (day.isoformat(),)).fetchone():
-        return day
+def _fetch(db, client, day, limit, api=True, *, job=None):
+    """Return the snapshot and whether a verified API prefix can resume on the next page."""
     if limit < 1:
         raise ValueError("至少读取一页")
-    root = raw_files.root_of(db, "github")
-    records = None
+    reader = None
     if api:
         # The wider window first. When it cannot be read, the usual one is still asked for: one old creation
         # day that keeps failing must not leave only the search page, day after day. A host that has stopped
         # answering is not asked again.
         for span in dict.fromkeys((reach(db, day), DAYS)):
             try:
-                records = _from_api(client, day, raw_files.Keep(root, day, "search-api"), span)
-                break
+                reader = _Reader(client, day, _Pages(db, day, "search-api", job), span)
+                return _from_api(reader), False
             except Restricted:
                 break
             except CollectionError:
                 continue
-    if records is None:
-        records = _from_pages(client, day, limit, raw_files.Keep(root, day, "search-page"))
+    fallback = _from_pages(client, day, limit, _Pages(db, day, "search-page", job))
+    if reader and reader.covers_fallback(fallback):
+        total = reader.found[0]["query_total"]
+        return reader.records(total, (total + PER_PAGE - 1) // PER_PAGE), True
+    return fallback, False
+
+
+def capture(db: sqlite3.Connection, client: Client, limit: int, *, api: bool = True) -> date:
+    """Keep the first ordinary snapshot of each UTC day."""
+    day = datetime.now(timezone.utc).date()
+    if db.execute("SELECT 1 FROM github_search WHERE day=?", (day.isoformat(),)).fetchone():
+        return day
+    records, _ = _fetch(db, client, day, limit, api)
     with db:
         db.executemany(f"INSERT INTO github_search({', '.join(COLUMNS)}) "
                        f"VALUES ({', '.join('?' * len(COLUMNS))})", records)
-    raw_files.prune(root, day)
+    raw_files.prune(raw_files.root_of(db, "github"), day)
     return day
+
+
+def refresh(db, client, limit, job):
+    """A manual search never replaces or consumes the scheduled snapshot.
+
+    Save a complete result before publishing the candidates. A restart after that
+    point can finish the same round without asking GitHub for those pages again.
+    """
+    # During a search each part is a page URL. Once whole, replace the parts
+    # atomically with the parsed snapshot. Raw responses stay in raw/github.
+    db.execute("""CREATE TABLE IF NOT EXISTS github_search_manual (
+        job TEXT NOT NULL, part TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (job, part)
+    )""")
+    saved = db.execute("SELECT payload FROM github_search_manual WHERE job=? AND part='snapshot'", (job,)).fetchone()
+    if saved:
+        rows = json.loads(saved[0])
+        day = date.fromisoformat(rows[0]["day"])
+    else:
+        day = datetime.now(timezone.utc).date()
+        records, interrupted = _fetch(db, client, day, limit, job=job)
+        rows = [dict(zip(COLUMNS, record, strict=True)) for record in records]
+        with db:
+            if complete(rows):
+                db.execute("DELETE FROM github_search_manual WHERE job=?", (job,))
+                db.execute("INSERT INTO github_search_manual VALUES (?,'snapshot',?)",
+                           (job, json.dumps(rows, ensure_ascii=False)))
+            elif rows[0]["source"] == "api" and not interrupted:
+                # The pages themselves disagree (duplicate hits or a short page).
+                # Replaying this inconsistent set could never fill the gap.
+                db.execute("DELETE FROM github_search_manual WHERE job=?", (job,))
+        raw_files.prune(raw_files.root_of(db, "github"), day)
+    # Use the same historical baseline as snapshot(), never an earlier run today.
+    history = dict(db.execute("""
+        SELECT repo_id, max(CASE WHEN day=date(?,'-1 day') THEN stars END)
+        FROM github_search WHERE day<? GROUP BY repo_id
+    """, (day.isoformat(), day.isoformat())))
+    for row in rows:
+        before = history.get(row["repo_id"])
+        row.update(fresh=row["repo_id"] not in history, growth=row["stars"] - before if before is not None else None)
+    return day, rows, bool(saved)
 
 
 def snapshot(db: sqlite3.Connection, day: date) -> list[sqlite3.Row]:
@@ -641,6 +726,9 @@ def render_search(db: sqlite3.Connection, day: date, *, everything: bool = False
         coverage = "已取全"
     elif last["source"] == "api" and any(_over_cap(row) for row in rows):
         coverage = f"有一部分查询超过接口每次 {CAP} 个的上限，只取到按总 star 排在前面的部分"
+    elif (last["source"] == "api" and last["query"] == _query(day)
+          and max(row["page"] for row in rows) < last["pages"]):
+        coverage = "搜索中断，保留已核实的接口页，未取全"
     elif last["source"] == "api" or last["page"] == last["pages"]:
         coverage = "分页期间结果有变化，可能不完整"
     else:

@@ -18,6 +18,10 @@ LIST = _SITE + "/models?sort=trending"
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*")
 
 
+def is_card(name: str, url: str) -> bool:
+    return bool(_ID.fullmatch(name)) and url == _SITE + "/" + name
+
+
 def _public(model: dict) -> None:
     if model.get("private") is not False or model.get("gated") is not False:
         raise Restricted("所选模型受限或公开状态没能核实，已停止")

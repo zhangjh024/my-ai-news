@@ -35,7 +35,9 @@ USER_AGENT = "my-ai-news/0.1 (public news reader)"
 # Only orders and narrows topic-wide listings before anything is fetched. Whether an
 # article is really about AI is decided later, with the text in hand.
 AI = re.compile(
-    r"\b(?:AI|A\.I\.|artificial intelligence|OpenAI|ChatGPT|Anthropic|Claude|Gemini|DeepMind|Nvidia|"
+    # A final period is not a word character, so \b after it would match A.I.B. but miss A.I. alone.
+    r"\bA\.I\.(?!\w)|"
+    r"\b(?:AI|artificial intelligence|OpenAI|ChatGPT|Anthropic|Claude|Gemini|DeepMind|Nvidia|"
     r"chips?|chipmakers?|semiconductors?|LLMs?|language models?|robots?|robotics|data cent(?:er|re)s?|"
     r"Copilot|Grok|xAI|DeepSeek|Llama|Mistral|AI agents?|agentic|superintelligence|AGI|chatbots?|"
     r"machine learning|deepfakes?|GPUs?)\b", re.I)
@@ -257,7 +259,15 @@ def _from_listing(site: Site, key: str, item: reader.Listed, via: str) -> Record
 
 
 def _from_page(site: Site, key: str, item: reader.Listed, data: bytes) -> Record:
-    art = reader.read_page(data, key, site.extract, teaser=site.teaser, withheld=site.withheld, news_tables=True)
+    # CNBC live blogs expose the lead and a changing preview, not a complete article.
+    live = site.id == "cnbc" and urlsplit(key).path.endswith("-live-updates.html")
+    methods = site.extract
+    if live:
+        methods += ("//div[@class='FeaturedContent-articleBody'] | "
+                    "//div[@class='LiveBlogBody-articleBody']//div[@class='LiveBlogBody-meteredPaywallPreview']"
+                    "//div[@class='LiveBlogBody-post']",)
+    art = reader.read_page(data, key, methods, teaser=site.teaser or live,
+                           withheld=site.withheld, news_tables=True)
     return Record(key=key, site=site.id, url=item.url, via="文章页", level=art.level,
                   title=art.title or item.title, method=art.method, paid=art.paid,
                   dek=art.dek or item.summary, published=art.published or item.published,

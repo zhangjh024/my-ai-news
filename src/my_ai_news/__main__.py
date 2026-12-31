@@ -25,6 +25,29 @@ def _instant(value):
     return stamp.astimezone(timezone.utc).isoformat(timespec="seconds")
 
 
+def try_reader():
+    """Run one real collection in isolation. Only the terminal can start it."""
+    from tempfile import TemporaryDirectory
+    from .http import Client
+    from .state import database, update
+    from .web import serve
+
+    source = next((s for s in catalog.load() if s.id == "pydantic-articles"), None)
+    if not source or not source.rule:
+        raise CollectionError("官网清单缺少试读来源 pydantic-articles，未发出请求。")
+    with TemporaryDirectory(prefix="my-ai-news-") as temp:
+        directory = Path(temp)
+        if directory.resolve().is_relative_to(catalog.ROOT):
+            raise ValueError("临时目录在项目里，请把 TMPDIR 设为项目以外的目录")
+        print("临时试读 · 只采集 Pydantic 博客，不调用模型，关闭后清理试读数据。", flush=True)
+        with database(directory) as db:
+            result = update(db, source, Client(official=True), datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        if result.status != "baseline" or not result.count:
+            raise CollectionError(f"没有可供试读的文章。{result.note}")
+        print(f"已收到 {result.count} 篇，打开下方地址即可阅读原始数据。")
+        return serve(directory, 0, translate=False, start_raw=True)
+
+
 LATE = ("另外处理从这个时刻起才入库、但日期早于范围的条目，时间要带时区。"
         "第一次采集某个信源时带进来的旧内容不算")
 
@@ -230,6 +253,7 @@ def _refuse_the_repository(args):
 def main() -> int:
     parser = _Parser(prog="./news", description="AI 信息采集")
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("try", help="在临时目录联网采集 Pydantic 博客并试读，不调用模型，退出后清理")
     doctor = commands.add_parser("doctor", help="检查本机环境、AI 客户端、可选工具和信源配置，不采集")
     doctor.add_argument("--data-dir", type=Path, help="要检查的数据目录，默认检查日常使用的目录")
     web = commands.add_parser("web", help="在本机浏览原始数据和筛选结果，不联网采集")
@@ -410,6 +434,7 @@ def main() -> int:
                         help="依次处理这天起的每个 UTC 观察日，不和 --on 一起用")
     review.add_argument("--status", action="store_true", help="只看已有结果和待处理数量，不调用模型")
     review.add_argument("--limit", type=int, help="每个 UTC 观察日交给模型的项目数上限，不限制规则预筛")
+    review.add_argument("--inspect-readme", metavar="OWNER/REPO", help="单独补读模型初筛为无关的一个仓库，复核过的版本跳过")
     review.add_argument("--recheck", metavar="OWNER/REPO", action="append", help="只复核指定仓库已有的模型判断，可重复")
     review.add_argument("--data-dir", type=Path, help="与 gather 使用同一目录")
     papers_ai = commands.add_parser("paper-review", help="用完整原始摘要初筛 HF 每日论文，只解读重点论文")
@@ -440,6 +465,7 @@ def main() -> int:
     action.add_argument("--list", action="store_true", dest="listing", help="列出已有结果的标题、介绍和理由，不调用模型")
     action.add_argument("--failures", action="store_true", help="列出没通过校验的记录，不调用模型")
     action.add_argument("--recheck", metavar="ID", help="重新初筛一篇，编号见 --list")
+    action.add_argument("--read-page", metavar="ID", help="用原文复核一篇已入选的官网文章，编号见 --list")
     wechat_ai = commands.add_parser("wechat-review", help="读公众号全文，一次写完价值判断、中文标题、概括、事实和引文")
     wechat_ai.add_argument("--client", choices=("claude", "codex", "local"),
                            help="调用模型时必填，每次只用这一种：claude 是 Sonnet 5.6 high，codex 是 Luna high，"
@@ -472,6 +498,8 @@ def main() -> int:
     gather.add_argument("--source", action="append", help="限制官网采集到指定来源 ID，可重复")
     gather.add_argument("--github", action="append", choices=("trending", "search"),
                         help="github 渠道只采日榜或新仓库搜索，可重复，默认两样都采")
+    gather.add_argument("--github-refresh", metavar="JOB", help="按手动轮次重新查新仓库，同名续跑复用本轮完整结果")
+    gather.add_argument("--all-prompts", action="store_true", help="采官网时检查目录中全部模型的系统提示词页面")
     gather.add_argument("--github-pages", type=int, choices=(1, 2), default=2,
                         help="GitHub 搜索接口用不了、改读网页时的页数上限，默认 2 页")
     gather.add_argument("--check-repo", metavar="OWNER/NAME",
@@ -573,7 +601,9 @@ def main() -> int:
     joined.add_argument("--late-since", type=_instant, metavar="TIME", help=LATE)
     counted = steps.add_parser("status", help="只读，看入选条目归成了多少事件、还有多少没处理")
     counted.add_argument("--same-title", action="store_true",
-                         help="另查不同信源原题相同却分属不同事件的出处，按归入事件的 UTC 日筛选")
+                         help="另查不同信源原题或来源标识相同却分属不同事件的出处，按归入事件的 UTC 日筛选")
+    counted.add_argument("--changed-title", action="store_true",
+                         help="核对归入多出处事件后又改原题的新闻，按最新判断的 UTC 日筛选")
     told = steps.add_parser("show", help="只读，按重要性列出事件和每个事件的全部出处")
     told.add_argument("--several", action="store_true", help="只看有两个以上出处的事件")
     told.add_argument("--limit", type=int, help="只显示前若干个")
@@ -595,7 +625,9 @@ def main() -> int:
     going.add_argument("--only", choices=("collect", "process"), help="只做采集，或只做集中处理")
     going.add_argument("--scheduled", action="store_true", help="定时调用时使用，处理跨过下一轮时继续按时采集，空闲就退出")
     going.add_argument("--task", action="append", metavar="ID", help="只做指定的采集任务，可重复，编号见 config/daily.toml")
-    going.add_argument("--force", action="store_true", help="不管到没到期都做。和 --only process 一起用时立刻做一轮集中处理")
+    going.add_argument("--force", action="store_true",
+                       help="新开一轮，重新采集启用的渠道，包括 Grok 两路搜索和 GitHub 新仓库搜索。--only process 只做集中处理")
+    going.add_argument("--resume-force", type=int, metavar="轮号", help="续跑指定手动轮次的未完成任务，已提交的 Grok 搜索不重发")
     going.add_argument("--within", metavar="时长", help="这一轮采集最多用多久，如 25m。放不下的任务留到下一轮，定时调用时用")
     going.add_argument("--client", choices=("claude", "codex", "local"),
                        help="这一次处理的每一步都用这个客户端，代替配置里写的。不支持它的步骤仍按配置")
@@ -648,6 +680,8 @@ def main() -> int:
     args = parser.parse_args()
     try:
         _refuse_the_repository(args)
+        if args.command == "try":
+            return try_reader()
         if args.command == "doctor":
             from .doctor import check
             return check(args.data_dir)
@@ -722,7 +756,7 @@ def main() -> int:
             from .state import DEFAULT_DIR
             print(execute(args.data_dir or DEFAULT_DIR, since=args.since, client=args.client, limit=args.limit,
                           recheck=args.recheck, status=args.status, listing=args.listing, failures=args.failures,
-                          stage=args.stage))
+                          stage=args.stage, read_page=args.read_page))
             return 0
         if args.command == "wechat-review":
             from .state import DEFAULT_DIR
@@ -735,7 +769,8 @@ def main() -> int:
             from .github_review import execute
             from .state import DEFAULT_DIR
             print(execute(args.data_dir or DEFAULT_DIR, on=args.on, since=args.since, status=args.status,
-                          client=args.client, limit=args.limit, recheck=args.recheck, readme=args.readme))
+                          client=args.client, limit=args.limit, recheck=args.recheck, readme=args.readme,
+                          inspect_readme=args.inspect_readme))
             return 0
         if args.command == "gather":
             from .gather import gather as collect_channels

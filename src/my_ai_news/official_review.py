@@ -279,8 +279,25 @@ def _reread(directory, db, rows, client, limit, said):
     waiting = [a for a in sorted(rows.values(), key=lambda a: a.day, reverse=True)
                if (row := known.get((a.link, a.material))) and row["decision"] == "待核对" and row["basis"] != PAGE]
     waiting = brief_clients.limited(waiting, limit)
-    if not waiting:
+    if waiting:
+        _pages(directory, db, waiting, client, said, "待核对")
+
+
+def _read_one(directory, db, rows, client, said, key):
+    """A named, already selected article only. Do not enqueue the usual screening or review work."""
+    if key not in rows:
+        raise ValueError("这段时间里没有这个编号，请核对编号或用 --since 放宽范围")
+    article = rows[key]
+    result = results(db).get((article.link, article.material))
+    if not result or result["decision"] not in DECISIONS[:2]:
+        raise ValueError("只能补读当前版本已入选的官网文章，用 --list 查看")
+    if result["basis"] == PAGE:
+        said.append("当前版本已读过原文，不再请求或调用模型")
         return
+    _pages(directory, db, [article], client, said, "指定入选文章")
+
+
+def _pages(directory, db, waiting, client, said, group):
     hosts = {urlsplit(source.url).hostname for source in catalog.load() if source.rule}
     pages = official_body.collect(directory, waiting, hosts)
     ready, lines = {}, []
@@ -290,7 +307,7 @@ def _reread(directory, db, rows, client, limit, said):
             ready[article.input["id"]] = article, dict(article.input, lead=_with_page(article.input["lead"], page["body"]))
         else:
             lines.append(f"没读到 {article.input['title']}（{page.get('reason') or '同一网站刚拒绝过访问，先不请求'}）")
-    said.append("\n".join([f"补读原文：待核对 {len(waiting)} 篇，读到 {len(ready)} 篇", *lines]))
+    said.append("\n".join([f"补读原文：{group} {len(waiting)} 篇，读到 {len(ready)} 篇", *lines]))
     if ready:
         said.append(_judge(db, ready, client, PAGE, PAGES, "读原文后再判"))
 
@@ -351,6 +368,18 @@ def _report(db, rows, since, pages):
             + (f"待核对里{'，'.join(more)}。" if more else ""))
 
 
+def _missing_result(row):
+    """An inspection hint, never a screening rule or a reason to fetch a page automatically."""
+    if row["basis"] == PAGE or row["decision"] not in DECISIONS[:2]:
+        return False
+    text = row["summary"]
+    if not (re.search(r"测试|实测|评测|对比|基准", text)
+            and re.search(r"显存|内存|吞吐|延迟|时延|速度|耗时|响应时间|用时|成本|开销|功耗", text)):
+        return False
+    return not re.search(r"\d\s*(?:[%％倍万亿]|[毫微纳]?秒|分钟|小时|[GMT]i?B|ms\b|tokens?\b|美元|元)"
+                         r"|每秒.{0,10}\d|没有明显|基本不变|变化很小|未(?:公开|披露|提供)", text, re.I)
+
+
 def _listing(db, rows, since, pages):
     known = results(db)
     groups = defaultdict(list)
@@ -372,13 +401,17 @@ def _listing(db, rows, since, pages):
             page = pages.get((article.link, article.material), {})
             if row["basis"] == PAGE:
                 lines.append("  - 读过原文后判断")
-            elif decision == "待核对" and page and not page["body"]:
+            elif page and not page["body"]:
                 lines.append(f"  - 原文没读到：{_safe(page['reason'])}")
+            elif _missing_result(row):
+                lines.append(f"  - 提到性能或成本测试，可核对有无结论：`--read-page {item['id']}`")
     return "\n".join(lines)
 
 
 def execute(directory, *, since=None, client=None, limit=None, recheck=None, stage="both",
-            status=False, listing=False, failures=False):
+            status=False, listing=False, failures=False, read_page=None):
+    if read_page is not None and (not read_page or recheck or listing or status or failures or stage != "both"):
+        raise ValueError("--read-page 只用于按编号补读一篇已入选文章")
     if stage not in ("screen", "review", "both") or stage != "both" and (status or listing or failures or recheck):
         raise ValueError("--stage 只用于正常初筛或复核，不与查看进度、列清单或重判合用")
     if limit is not None and limit < 1:
@@ -407,9 +440,11 @@ def execute(directory, *, since=None, client=None, limit=None, recheck=None, sta
             before = db.execute("SELECT coalesce(max(id),0) FROM official_validation_failures").fetchone()[0]
             said, stuck, client = [], False, client or "claude"
             steps = []
-            if stage != "review":
+            if read_page is not None:
+                steps.append(lambda: _read_one(directory, db, rows, client, said, read_page))
+            elif stage != "review":
                 steps.append(lambda: said.append(_run(db, rows, client, limit, recheck)))
-            if stage != "screen":
+            if read_page is None and stage != "screen":
                 steps.append(lambda: _reread(directory, db, {recheck: rows[recheck]} if recheck else rows,
                                              client, limit, said))
             for step in steps:

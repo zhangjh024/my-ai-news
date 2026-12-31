@@ -11,6 +11,8 @@ from unittest.mock import patch
 
 from my_ai_news import article, brief_clients, judge, news_chrome as chrome, news_text, state, web
 from my_ai_news.__main__ import main
+from my_ai_news.http import Restricted
+from scripts import nyt_feeds
 
 NOW = datetime.now(timezone.utc).replace(microsecond=0)
 DAY = (NOW - timedelta(days=1)).date().isoformat()
@@ -121,6 +123,21 @@ class Handoff(TestCase):
         self.assertEqual(self.article()["dek"], LEAD)
         self.assertEqual(self.cli(*args)["results"], {"unchanged": 1})
 
+    def test_spacing_only_does_not_change_the_stored_material_or_read_clock(self):
+        original = LEAD.replace(" helps", " \u2060helps")
+        self.save(page(lead=original))
+        before = self.article()
+        later = (NOW - timedelta(minutes=10)).isoformat()
+        self.save(page(title="Lab \u200blaunches AI assistant", lead=LEAD.replace(" ", " \u200c"), seen=later))
+        self.assertEqual(self.article(), before)
+        self.assertNotEqual(self.save(page(lead=LEAD + " More.", seen=later))["results"], {"unchanged": 1})
+        self.assertEqual(self.article()["dek"], LEAD + " More.")
+        self.assertEqual(self.article()["read_at"], later)
+        # Don't strip marks inside a word, or normalize real changes of case or quantity.
+        title = "Lab launches A\u200cI assistant 2"
+        self.save(page(title=title, seen=NOW.isoformat()))
+        self.assertEqual(self.article()["title"], title)
+
     def test_bad_input_rejected_before_any_write(self):
         invalid = [page("https://www.nytimes.com/2026/10/10/test.html"), page("https://x@www.reuters.com/a"),
                    page(ORIGIN), page(body="not allowed"), page(published="2026-05-02T11:00"),
@@ -133,6 +150,58 @@ class Handoff(TestCase):
                 self.assertFalse((self.directory / "news.sqlite3").exists())
         self.file.write_text('{"site":"nyt","site":"ft"}')
         self.assertIn("重复", self.cli("import", "--all", self.file, error=True))
+
+    def test_nyt_feeds_keep_partial_results_and_stop_on_restriction(self):
+        xml = b"""<rss><channel>
+        <item><title>A.I. news</title><link>https://www.nytimes.com/2026/01/05/tech/ai.html?utm_source=x</link>
+        <description>Lead</description><pubDate>Mon, 05 Jan 2026 14:00:00 GMT</pubDate></item>
+        <item><title>Undated</title><link>https://www.nytimes.com/2026/01/04/tech/second.html</link></item>
+        <item><title>Other site</title><link>https://other.example/news</link></item>
+        </channel></rss>"""
+        output = StringIO()
+        with patch.object(news_text.Client, "get", side_effect=[xml, Restricted("stop")]) as get, \
+                redirect_stdout(output), redirect_stderr(StringIO()):
+            self.assertEqual(nyt_feeds.main(), 1)
+        self.assertEqual([c.args[0] for c in get.call_args_list],
+                         [f"https://rss.nytimes.com/services/xml/rss/nyt/{s}.xml" for s in ("Technology", "Business")])
+        self.assertTrue(all(c.kwargs == {"follow": False} for c in get.call_args_list))
+        data = json.loads(output.getvalue())
+        self.assertEqual(data[0]["items"][0]["basis"], "feed")
+        self.assertNotIn("published", data[0]["items"][1])
+        preview = self.cli("preview", self.put(data))
+        self.assertEqual((preview["unique"], preview["excluded"]), (2, {"日期待核": 1}))
+        self.assertFalse((self.directory / "news.sqlite3").exists())
+
+    def test_nyt_feed_only_and_feed_dating_a_browser_listing(self):
+        source = "https://rss.nytimes.com/services/xml/rss/nyt/Business.xml"
+        base = f"https://www.nytimes.com/{DAY.replace('-', '/')}/business/"
+        feed = page(base + "shopping.html", site="nyt", source=source, basis="feed")
+        dated = page(base + "chips.html", site="nyt", source=source, basis="feed")
+        listing = page(base + "chips.html", site="nyt", source="https://www.nytimes.com/section/business",
+                       basis="", published="")
+        self.assertEqual(self.save([feed, dated, listing])["results"], {"added": 2})
+        with state.read_database(self.directory) as db:
+            rows = {row["url"]: (row["via"], row["method"], row["published"])
+                    for row in db.execute("SELECT * FROM news_articles")}
+        self.assertEqual(rows[base + "shopping.html"], ("订阅摘要", "", DAY))
+        self.assertEqual(rows[base + "chips.html"], ("本机 Chrome", "chrome-list", DAY))
+        site, = self.cli("status", "--site", "nyt")["sites"]
+        self.assertEqual((site["total"], site["chrome"]), (2, 1))
+        listing["items"][0]["url"] = base + "shopping.html"
+        self.save(listing)
+        self.assertEqual(self.cli("status", "--site", "nyt")["sites"][0]["chrome"], 2)
+
+    def test_one_bad_feed_field_cannot_invalidate_other_articles_in_the_preview(self):
+        url = f"https://www.nytimes.com/{DAY.replace('-', '/')}/technology/"
+        rows = [article.Listed(url + "ok.html", "A.I. news", published=DAY),
+                article.Listed(url + "late.html", "Next article", published="unverified"),
+                article.Listed(url + "long.html", "A" * 601)]
+        output = StringIO()
+        with patch.object(news_text.Client, "get", side_effect=[b"feed", Restricted("stop")]), \
+                patch.object(article, "read_feed", return_value=rows), redirect_stdout(output), redirect_stderr(StringIO()):
+            self.assertEqual(nyt_feeds.main(), 1)
+        preview = self.cli("preview", self.put(json.loads(output.getvalue())))
+        self.assertEqual((preview["unique"], preview["excluded"]), (2, {"日期待核": 1}))
 
     def test_nyt_interactive_story_needs_article_path_and_separate_date_evidence(self):
         base = "https://www.nytimes.com"
@@ -236,6 +305,7 @@ class Handoff(TestCase):
         self.assertEqual(self.cli("queue"), [])
         self.judge()
         task, = self.cli("queue")
+        self.assertEqual(task["site"], "reuters")
         self.cli("review", self.reading(task, access="仅开头"), error=True)
         self.cli("review", self.reading(task))
         self.assertEqual(self.cli("queue"), [])
@@ -244,6 +314,7 @@ class Handoff(TestCase):
         self.assertEqual(info["review"]["label"], "?")
         self.assertEqual(info["news_review"]["summary"], "新功能介绍")
         self.assertEqual(info["label"], "V")
+        self.assertEqual(lib.selected_at[task["id"]], datetime.fromisoformat(info["news_review"]["at"]))
         self.assertEqual(info["zh_title"], "实验室发布 AI 助手")
         self.assertEqual(info["body"], LEAD)
         self.assertEqual(lib.feed({"source":"news/reuters","tab":"screened"})["items"][0]["preview"],"新功能介绍")

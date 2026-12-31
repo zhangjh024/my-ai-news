@@ -108,6 +108,27 @@ class WechatReview(TestCase):
         cache[key] = dict(row, **changes)
         path.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
 
+    def test_status_flags_only_current_marketing_on_an_official_release_without_requeuing(self):
+        listing = self.root / "accounts.md"
+        link = "https://wechat2rss.xlab.app/feed/" + "1" * 40 + ".xml"
+        listing.write_text(f"### 官方号（1 个）\n| 甲 | {link} | 二级 |\n### 媒体\n| 乙 | {link} | 一级 |\n")
+        with patch.object(wechat_review.wechat, "LIST", listing):
+            for title, name in (("发布新版", "甲"), ("操作教程", "甲"), ("发布旧版", "乙"), ("更新模型", "甲")):
+                self.add(title, feed="wechat/" + name)
+                if title != "更新模型":
+                    self.answers[title] = lambda item: answer(item, "M")
+            self.cli("--client", "codex")
+            calls, before = self.codex.call_count, self.stored()
+            status = self.cli("--status")
+            self.assertIn("发布新版", status)
+            for title in ("操作教程", "发布旧版", "更新模型"):
+                self.assertNotIn(title, status)
+            self.cli("--client", "codex")
+            self.assertEqual(self.stored(), before)
+            self.assertEqual(self.codex.call_count, calls)
+            self.add("发布新版", feed="wechat/甲", text="素材已变化")
+            self.assertNotIn("发布新版", self.cli("--status"))
+
     def test_one_named_client_reads_the_whole_article_and_nothing_is_read_twice(self):
         self.add("甲", size=3000)
         text = self.cli(code=1)
@@ -453,6 +474,23 @@ class WechatReview(TestCase):
                 wechat_review._check(job, dict(original, subjects=[suspect]))
         with self.assertRaises(brief_clients.InvalidOutput):
             wechat_review._check(job, dict(original, quote="原文没有这句"))
+
+    def test_title_on_a_line_before_a_paper_link_must_be_complete(self):
+        title = "On Learning: " + "A long subtitle " * 5 + "for small models"
+        link = "https://arxiv.org/pdf/2611.37168"
+        for name, text in (("正例", title + "\n" + link), ("句中", "介绍 " + title + "\n" + link),
+                           ("无关网址", title + "\nhttps://example.org/abs/2611.37168"),
+                           ("夹有说明", title + "\n链接\n" + link)):
+            self.add(name, text=body(name) + "\n" + text)
+        jobs = {j.m.title: j for j in wechat_review._plan(self.root).jobs}
+        self.assertEqual(set(jobs), {"正例", "句中", "无关网址", "夹有说明"})
+        for name, job in jobs.items():
+            row = answer(job.item(), subjects=[title])
+            if name == "正例":
+                self.assertEqual(wechat_review._check(job, row)[0]["subjects"], ["On Learning"])
+                row["subjects"] = [title[:-1]]
+            with self.subTest(name=name), self.assertRaises(brief_clients.InvalidOutput):
+                wechat_review._check(job, row)
 
     def test_an_article_without_text_is_recorded_by_rule_until_its_text_arrives(self):
         self.add("只有图", text="作者 2026-12-17 16:30 广东\n阅读原文")

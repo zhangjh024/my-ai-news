@@ -27,6 +27,22 @@ def page(*days, variant="hello"):
 
 
 class TestPrompts(TestCase):
+    def test_full_check_reads_every_model_and_preserves_the_next_scheduled_page(self):
+        urls = {BASE + f"claude-{i}": page(2, 1) for i in range(9)}
+        urls[SOURCE.url] = index(range(9))
+        client = Mock()
+        client.get.side_effect = urls.__getitem__
+        with TemporaryDirectory() as tmp, database(Path(tmp)) as db:
+            update(db, SOURCE, client, NOW)
+            self.assertEqual(client.get.call_count, 7)
+            client.get.reset_mock()
+            self.assertEqual(update(db, SOURCE, client, NOW, all_prompts=True).new, 0)
+            self.assertCountEqual([call.args[0] for call in client.get.call_args_list], urls)
+            client.get.reset_mock()
+            update(db, SOURCE, client, NOW)
+            self.assertEqual(client.get.call_count, 7)
+            self.assertEqual(client.get.call_args_list[1].args[0], BASE + "claude-6")
+
     def test_bad_detail_does_not_stall_other_models_or_fake_a_recovery(self):
         from datetime import datetime, timedelta
         from my_ai_news.report import render, save, status

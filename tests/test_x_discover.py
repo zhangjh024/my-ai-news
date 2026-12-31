@@ -165,6 +165,34 @@ class DiscoverTest(TestCase):
         self.build.assert_not_called()
         self.assertFalse(list(self.root.glob("*.job")))
 
+    def test_daily_force_pays_once_per_round_even_when_saving_fails(self):
+        from my_ai_news import daily
+
+        self.post.side_effect = self.deliver
+        self.keep.side_effect = [False, True, True]
+        commands = []
+
+        def runner(argv, **kwargs):
+            commands.append(argv[:3])
+            code, text = self.cli(*argv[1:])
+            return daily.Ran(code, err=text if code else "", argv=tuple(argv))
+
+        def run(**kwargs):
+            with redirect_stdout(StringIO()):
+                return daily.run(self.home, runner=runner, config=daily.load([daily.CONFIG]), **kwargs)
+
+        start = dict(force=True, tasks=("x-discover",))
+        self.assertEqual(run(**start), 1)
+        self.assertEqual((self.post.call_count, self.build.call_count), (1, 1))
+        self.assertEqual(run(resume_force=1), 0)
+        self.assertEqual(run(resume_force=1), 0)
+        self.assertEqual((self.post.call_count, self.build.call_count), (1, 1))
+        self.assertEqual(run(**start), 0)
+        self.assertEqual([a[1] for a in commands], ["--once", "--verify", "--save", "--once"])
+        self.assertEqual(len({a[2] for a in commands[:3]}), 1)
+        self.assertNotEqual(commands[0][2], commands[-1][2])
+        self.assertEqual((self.post.call_count, self.build.call_count), (2, 2))
+
     def test_send_once_verify_offline_and_keep_files_private(self):
         self.post.side_effect = self.deliver
         code, text = self.cli("--once", "claude-first", "--timeout", "60")
@@ -331,6 +359,106 @@ class DiscoverTest(TestCase):
         self.build.assert_called_once()
         self.post.assert_called_once()
 
+    def test_one_bad_build_time_keeps_the_other_fifteen_at_their_original_ranks(self):
+        def build_answer(*args, **kwargs):
+            text, tools = self.answer(*args, **kwargs)
+            doc = json.loads(text)
+            row = doc["events"][0]
+            base, uid = row["url"].rsplit("/", 1)
+            rows = [dict(row, url=f"{base}/{int(uid) + n}", text="English post") for n in range(1, 17)]
+            rows[1]["published"] = "2020-01-01T00:00:00Z"
+            return json.dumps(dict(doc, events=rows, count=16)), tools
+
+        self.post.side_effect = self.deliver
+        self.build.side_effect = build_answer
+        code, output = self.cli("--once", "one-bad")
+        self.assertEqual(code, 0, output)
+        self.assertIn("跳过 Build 第 2 条", output)
+        reply = self.task / "build/reply.json"
+        original = reply.read_bytes()
+        bad = json.loads(original)["events"][1]["url"]
+        stats = json.loads((self.task / "validation.json").read_text())
+        self.assertEqual((stats["count"], stats["build"]["received"], stats["build"]["count"]), (16, 16, 15))
+        issue, = stats["build"]["skipped"]
+        self.assertEqual((issue["ranks"], issue["post_id"]), ({"build": 2}, bad.rsplit("/", 1)[1]))
+        self.assertIn("48 小时", issue["reason"])
+        self.assertIn("2020-01-01", issue["reason"])
+        self.assertEqual(json.loads((self.task / "build-skipped.json").read_text()), [issue])
+        self.assertIn("跳过 Build 第 2 条", (self.task / "results.md").read_text())
+        self.assertIn("## 16. ", (self.task / "build-results.md").read_text())
+        events = json.loads((self.task / "merged.json").read_text())["events"]
+        self.assertEqual([e["ranks"]["build"] for e in events if "build" in e["ranks"]], [1, *range(3, 17)])
+        self.assertNotIn(bad, [e["url"] for e in events])
+        self.assertEqual(self.cli("--verify", "one-bad")[0], 0)
+        self.assertEqual(self.cli("--save", "one-bad")[0], 0)
+        self.assertEqual(reply.read_bytes(), original)
+        self.assertEqual([c.args[2] for c in self.keep.call_args_list], [events, events])
+        self.post.assert_called_once()
+        self.build.assert_called_once()
+
+    def test_save_without_verify_records_bad_bot_rows_and_keeps_first_valid_duplicate(self):
+        # The Bot finished late, so its receipt has never been through --verify.
+        self.cli("--once", "late-rows", "--timeout", "1")
+        self.deliver(*self.post.call_args.args)
+        row = self.reply["events"][0]
+        rows = [None, dict(row, url="not a link"), dict(row, author="wrong"), dict(row, full=1),
+                dict(row, likes=-1), dict(row, published="bad"), row, row]
+        self.reply.update(events=rows, count=len(rows))
+        self.save_result()
+        code, output = self.cli("--save", "late-rows")
+        self.assertEqual(code, 0, output)
+        issues = json.loads((self.task / "bot-skipped.json").read_text())
+        self.assertEqual([r["ranks"]["bot"] for r in issues], [1, 2, 3, 4, 5, 6, 8])
+        self.assertIsNone(issues[0]["post_id"])
+        self.assertIn("重复", issues[-1]["reason"])
+        self.assertNotIn("not a link", output)
+        event, = self.keep.call_args.args[2]
+        self.assertEqual(event["ranks"], dict(bot=7, build=1))
+        self.assertEqual(self.cli("--verify", "late-rows")[0], 0)
+        self.post.assert_called_once()
+        self.build.assert_called_once()
+
+    def test_one_unusable_source_still_saves_the_other_with_original_ranks(self):
+        def bot_answer(*args):
+            self.deliver(*args)
+            row = self.reply["events"][0]
+            self.reply.update(events=[{}, row], count=2)
+            self.save_result()
+
+        def invalid_build(*args, **kwargs):
+            text, tools = self.answer(*args, **kwargs)
+            doc = json.loads(text)
+            doc["events"][0]["published"] = "2020-01-01T00:00:00Z"
+            return json.dumps(doc), tools
+
+        self.post.side_effect = bot_answer
+        self.build.side_effect = invalid_build
+        code, output = self.cli("--once", "bad-side")
+        self.assertNotEqual(code, 0)
+        self.assertIn("PARTIAL", output)
+        self.assertIn("没有可用候选", output)
+        self.assertTrue((self.task / "build-skipped.json").exists())
+        self.assertEqual([e["ranks"] for e in self.keep.call_args.args[2]], [{"bot": 2}])
+
+    def test_author_conflict_only_removes_the_contested_post(self):
+        def build_answer(*args, **kwargs):
+            text, tools = self.answer(*args, **kwargs)
+            doc = json.loads(text.replace("OpenAI", "AnotherAuthor"))
+            row = doc["events"][0]
+            base, uid = row["url"].rsplit("/", 1)
+            doc.update(events=[row, dict(row, url=f"{base}/{int(uid) + 1}")], count=2)
+            return json.dumps(doc), tools
+
+        self.post.side_effect = self.deliver
+        self.build.side_effect = build_answer
+        code, output = self.cli("--once", "one-conflict")
+        self.assertEqual(code, 0, output)
+        self.assertIn("作者不一致", output)
+        summary = json.loads((self.task / "validation.json").read_text())
+        self.assertEqual([summary[k] for k in ("count", "overlap", "bot_only", "build_only")], [1, 0, 0, 1])
+        self.assertEqual(summary["conflicts"][0]["ranks"], dict(bot=1, build=1))
+        self.assertEqual([e["ranks"] for e in self.keep.call_args.args[2]], [{"build": 2}])
+
     def test_mismatched_authors_for_one_id_prevent_merge(self):
         def conflict(*args, **kwargs):
             text, tools = self.answer(*args, **kwargs)
@@ -342,6 +470,7 @@ class DiscoverTest(TestCase):
         self.assertNotEqual(code, 0)
         self.assertIn("作者不一致", output)
         self.assertFalse((self.task / "merged.json").exists())
+        self.keep.assert_not_called()
 
     def test_tool_record_exposes_filters_omitted_in_build_reply(self):
         def filtered(*args, **kwargs):
@@ -382,7 +511,7 @@ class DiscoverTest(TestCase):
 
     def test_invalid_payload_cannot_be_reported_as_verified(self):
         self.cli("--once", "bad", "--timeout", "1")
-        for bad in ("short", "hash", "count", "end", "nonce", "date", "duplicate", "link", "empty", "symlink"):
+        for bad in ("short", "hash", "count", "end", "nonce", "date", "link", "empty", "symlink"):
             with self.subTest(bad=bad):
                 self.deliver(*self.post.call_args.args)
                 reply_path = self.outbox / "reply.json"
@@ -398,9 +527,6 @@ class DiscoverTest(TestCase):
                         self.reply["events"][0]["published"] = "2020-01-01T00:00:00Z"
                     elif bad == "link":
                         self.reply["events"][0]["url"] = "https://invalid.example/"
-                    elif bad == "duplicate":
-                        self.reply["events"] *= 2
-                        self.reply["count"] = 2
                     elif bad == "empty":
                         self.reply.update(count=0, events=[])
                     else:
@@ -410,6 +536,9 @@ class DiscoverTest(TestCase):
                 self.assertNotEqual(code, 0)
                 self.assertNotIn("VERIFIED", out)
                 self.assertFalse((self.task / "results.md").exists())
+                skipped = self.task / "bot-skipped.json"
+                self.assertEqual(skipped.exists(), bad in ("date", "link"))
+                skipped.unlink(missing_ok=True)
                 for child in self.outbox.iterdir():
                     child.unlink()
         self.post.assert_called_once()

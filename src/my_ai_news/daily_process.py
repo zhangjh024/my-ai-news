@@ -270,15 +270,19 @@ def _update_offer(ctx, db, key, count, helper, start):
         if helper and state != "blocked" and (fresh or row["handed"] < stamp(start)):
             with db:
                 db.execute("UPDATE todos SET handed=? WHERE key=?", (stamp(ctx.clock()), key))
-            daily_collect.hand_over(ctx, helper, key, title, detail)
+            instruction = daily_collect.review_title(detail) if key == "news-review" else title
+            daily_collect.hand_over(ctx, helper, key, instruction, detail)
             number, detail = count(ctx)
             if number:
                 daily_collect.todo(db, key, title, detail, stamp(ctx.clock()))
     if number == 0:
-        row = db.execute("SELECT state, page FROM todos WHERE key=?", (key,)).fetchone()
+        if key == "news-review" and not db.in_transaction:
+            db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT state, page, detail FROM todos WHERE key=?", (key,)).fetchone()
         # Nothing to read right now says nothing about the site that asked for a person. Closing the to-do
         # would let the next list go straight to the agent, with nobody having said the check was passed.
-        if not (row and row["state"] == "blocked" and row["page"]):
+        if not (row and ((row["state"] == "blocked" and row["page"]) or
+                         (key == "news-review" and daily_collect.review_holds(db, json.loads(row["detail"]))))):
             daily_collect.close(db, key, stamp(ctx.clock()))
         else:
             daily_collect.todo(db, key, title, dict(count=0), stamp(ctx.clock()))  # The old list is gone.
@@ -286,18 +290,23 @@ def _update_offer(ctx, db, key, count, helper, start):
 
 
 def _news_queue(ctx, late=""):
+    return review_queue(ctx.directory)
+
+
+def review_queue(directory):
     """Reports the first pass wants read in full. Only a browser can open them."""
     from . import news_chrome
 
-    with library(ctx.directory) as raw:
-        if not daily._has(raw, "news_articles") or not (ctx.directory / "screened.sqlite3").is_file():
+    with library(directory) as raw:
+        if not daily._has(raw, "news_articles") or not (directory / "screened.sqlite3").is_file():
             return 0, {}
         try:
-            rows = news_chrome.queue(raw, ctx.directory, news_chrome.SITES)
+            rows = news_chrome.queue(raw, directory, news_chrome.SITES)
         except (ValueError, sqlite3.Error):
             return None, {}
-    return len(rows), dict(count=len(rows), first=[dict(title=row["title"], url=row["url"], task=row["task"])
-                                                   for row in rows[:10]])
+    counts = Counter(row["site"] for row in rows)
+    first = [{k: row[k] for k in ("title", "url", "task", "site")} for row in rows[:10]]
+    return len(rows), dict(count=len(rows), by_site=dict(counts), first=first)
 
 
 def _bodies(ctx, late=""):

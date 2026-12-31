@@ -78,6 +78,19 @@ class GatherTest(TestCase):
             self.assertEqual([r[0] for r in db.execute("SELECT source FROM runs ORDER BY id")], ["a", "b"] * 3)
             self.assertEqual([r[0] for r in db.execute("SELECT source FROM changes ORDER BY run")], ["a", "b"])
 
+    def test_parallel_full_official_read_checks_all_prompt_pages(self):
+        from test_prompts import SOURCE as prompts, BASE, index, page as model
+        self.catalog.return_value = [prompts]
+        pages = {BASE + f"claude-{i}": model(2, 1) for i in range(9)}
+        pages[prompts.url] = index(range(9))
+        self.client.get.side_effect = pages.__getitem__
+        with patch.dict(os.environ, MY_AI_NEWS_OFFICIAL_PARALLEL="1"):
+            self.assertEqual(self.call("--channel", "official", "--all-prompts")[0], 0)
+            self.assertCountEqual([r.args[0] for r in self.client.get.call_args_list], pages)
+            self.client.get.reset_mock()
+            self.assertEqual(self.call("--channel", "official")[0], 0)
+            self.assertEqual(self.client.get.call_count, 7)
+
     def test_official_read_ahead_respects_prior_skips_and_current_stops(self):
         other = replace(OTHER, id="c", url="https://other.example", feed="https://other.example/feed")
         last = replace(OTHER, id="d", url="https://safe.example", feed="https://safe.example/feed")
@@ -173,6 +186,134 @@ class GatherTest(TestCase):
                              {"trending", "github-search", "wechat/Sample", "hn", "papers"})
             self.assertEqual(db.execute("SELECT count(*) FROM entries").fetchone()[0], 1)
             self.assertEqual(db.execute("SELECT count(*) FROM changes").fetchone()[0], 0)
+
+    def test_github_manual_round_reuses_only_its_own_complete_search(self):
+        from datetime import datetime, timezone
+        from test_github_search import api
+
+        day = datetime.now(timezone.utc).date()
+        args = ("--channel", "github", "--github", "search")
+        old, new = (12, "org/old", 302), (13, "org/new", 202)
+        self.client.get.side_effect = [api(old, day=day), api((12, "org/old", 410), new, day=day),
+                                       api(new, (14, "org/third", 105), day=day)]
+        self.assertIn("搜索 1 / 1", self.call(*args)[1])
+        first = (*args, "--github-refresh", "manual-a")
+        with patch.object(gather, "_record", side_effect=CollectionError("入库失败")):
+            self.assertEqual(self.call(*first)[0], 1)
+        self.assertIn("复用本轮", self.call(*first)[1])
+        self.assertIn("本轮重新搜索", self.call(*args, "--github-refresh", "manual-b")[1])
+        self.assertIn("搜索 1 / 1", self.call(*args)[1])
+        self.assertEqual(self.client.get.call_count, 3)
+        with read_database(self.directory) as db:
+            self.assertEqual([r[0] for r in db.execute("SELECT repo_id FROM github_search")], [12])
+            current = db.execute("SELECT item FROM channel_entries WHERE uid='id:12'").fetchone()
+            self.assertEqual(json.loads(current[0])["metrics"]["stars"], 410)
+            self.assertEqual([r[0] for r in db.execute("SELECT uid FROM channel_entries ORDER BY uid")],
+                             ["id:12", "id:13", "id:14"])
+
+    def test_short_daily_snapshot_reports_coverage_without_repeating_the_search(self):
+        from datetime import datetime, timezone
+        from test_github_search import search
+
+        self.client.get.side_effect = [CollectionError("无响应"),
+                                       search((12, "org/old", 302), (13, "org/new", 202), pages=3,
+                                              total=30, day=datetime.now(timezone.utc).date())]
+        for _ in range(2):
+            code, out, _ = self.call("--channel", "github", "--github", "search", "--github-pages", "1")
+            self.assertEqual(code, 0)
+            self.assertIn("搜索 2 / 30", out)
+            self.assertIn("搜索覆盖不完整", out)
+        self.assertEqual(self.client.get.call_count, 2)
+
+    def test_github_short_web_fallback_is_partial_and_does_not_erase_api_fields(self):
+        from datetime import datetime, timezone
+        from test_github_search import api, search
+
+        day = datetime.now(timezone.utc).date()
+        args = ("--channel", "github", "--github", "search", "--github-pages", "1")
+        old, new = (12, "org/old", 302), (13, "org/new", 202)
+        self.client.get.side_effect = [api((*old, "tools"), day=day), CollectionError("无响应"),
+                                       search(old, new, pages=3, total=30, day=day),
+                                       api((*old, "tools"), new, day=day)]
+        self.assertEqual(self.call(*args)[0], 0)
+        refresh = (*args, "--github-refresh", "manual-fallback")
+        code, out, err = self.call(*refresh)
+        self.assertIn("搜索 2 / 30", out + err)
+        with read_database(self.directory) as db:
+            self.assertEqual(db.execute("SELECT status FROM channel_runs ORDER BY id DESC LIMIT 1").fetchone()[0],
+                             "partial")
+            self.assertEqual(db.execute("SELECT json_extract(item, '$.summary') FROM channel_entries "
+                                        "WHERE uid='id:12'").fetchone()[0], "tools")
+            self.assertEqual(db.execute("SELECT count(*) FROM channel_entries").fetchone()[0], 2)
+        self.assertIn("搜索 2 / 2", self.call(*refresh)[1])
+        self.assertIn("复用本轮", self.call(*refresh)[1])
+        self.assertEqual(self.client.get.call_count, 4)
+
+    def test_better_partial_api_result_still_resumes_without_repaying_for_earlier_pages(self):
+        from datetime import datetime, timezone
+        from test_github_search import api, api_url, search
+
+        day = datetime.now(timezone.utc).date()
+        args = ("--channel", "github", "--github", "search", "--github-pages", "1",
+                "--github-refresh", "manual-prefix")
+        first = [(i, f"org/r{i}", 300 - i) for i in range(1, 101)]
+        self.client.get.side_effect = [api(*first, day=day, total=101), CollectionError("中断"),
+                                       search(first[0], pages=11, total=101, day=day),
+                                       api((101, "org/last", 123), day=day, total=101)]
+        _, out, err = self.call(*args)
+        self.assertIn("搜索 100 / 101", out + err)
+        self.assertIn("搜索覆盖不完整", out + err)
+        self.assertIn("搜索 101 / 101", self.call(*args)[1])
+        self.assertEqual(self.client.get.call_args.args[0], api_url(day, 2))
+        self.assertIn("复用本轮", self.call(*args)[1])
+        self.assertEqual(self.client.get.call_count, 4)
+        with read_database(self.directory) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM github_search").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT count(*) FROM channel_entries").fetchone()[0], 101)
+
+    def test_interrupted_manual_search_resumes_at_failed_page_and_does_not_consume_scheduled_search(self):
+        from datetime import datetime, timezone
+        from test_github_search import api, api_url
+
+        day = datetime.now(timezone.utc).date()
+        args = ("--channel", "github", "--github", "search")
+        refresh = (*args, "--github-refresh", "manual-pages")
+        first = api(*[(i, f"org/r{i}", 300 - i) for i in range(1, 101)], day=day, total=101)
+        last = api((101, "org/last", 123), day=day, total=101)
+        self.client.get.side_effect = [first, CollectionError("第二页超时"), CollectionError("网页也不可用"),
+                                       last, api((102, "org/scheduled", 120), day=day)]
+        self.assertEqual(self.call(*refresh)[0], 1)
+        self.assertIn("搜索 101 / 101", self.call(*refresh)[1])
+        self.assertEqual(self.client.get.call_args.args[0], api_url(day, 2))
+        self.assertIn("搜索 1 / 1", self.call(*args)[1])
+        self.assertEqual(self.client.get.call_count, 5)
+        with read_database(self.directory) as db:
+            self.assertEqual([r[0] for r in db.execute("SELECT repo_id FROM github_search")], [102])
+            self.assertEqual([r[0] for r in db.execute("SELECT part FROM github_search_manual")], ["snapshot"])
+
+    def test_github_resuming_an_older_page_does_not_undo_a_newer_round(self):
+        from datetime import datetime, timezone
+        from test_github_search import api, api_url
+
+        day = datetime.now(timezone.utc).date()
+        args = ("--channel", "github", "--github", "search", "--github-refresh")
+        first = [(i, f"org/r{i}", 300 - i) for i in range(1, 101)]
+        self.client.get.side_effect = [api(*first, day=day, total=101), CollectionError("中断"),
+                                       CollectionError("无网页"), api((1, "org/r1", 501, "new"), day=day),
+                                       api((101, "org/last", 123), day=day, total=101)]
+        times = [f"{day}T00:00:0{n}+00:00" for n in (1, 2, 3)]
+        with patch("my_ai_news.github_search._stamp", side_effect=times):
+            self.assertEqual(self.call(*args, "older")[0], 1)
+            self.assertEqual(self.call(*args, "newer")[0], 0)
+            self.assertIn("搜索 101 / 101", self.call(*args, "older")[1])
+        self.assertEqual(self.client.get.call_count, 5)
+        self.assertEqual(self.client.get.call_args.args[0], api_url(day, 2))
+        with read_database(self.directory) as db:
+            row = db.execute("SELECT item,first_run,last_run FROM channel_entries WHERE uid='id:1'").fetchone()
+            self.assertEqual(json.loads(row["item"])["metrics"]["stars"], 501)
+            self.assertEqual(json.loads(row["item"])["summary"], "new")
+            self.assertEqual(row["first_run"], row["last_run"])
+            self.assertEqual(db.execute("SELECT count(*) FROM channel_entries").fetchone()[0], 101)
 
     def test_github_same_repository_two_observations_and_no_fake_publish_date(self):
         from datetime import datetime, timezone

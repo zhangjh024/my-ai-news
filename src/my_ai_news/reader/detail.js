@@ -350,7 +350,7 @@ function screening(item, summary) {
 }
 const listingNames = new Map([
   ["ai", "AI"], ["technology", "科技"], ["companies", "公司"], ["markets", "市场"],
-  ["news", "新闻流"], ["business", "商业"], ["finance", "金融"], ["politics", "政治"],
+  ["news", "新闻流"], ["business", "商业"], ["finance", "金融"], ["politics", "政治"], ["nyregion", "纽约本地"],
   ["sitemap", "站点地图"], ["archive", "新闻档案"], ["opinions", "观点"], ["world", "国际"],
   ["policy", "美国政策"], ["latest", "最新"], ["search", "查漏"]
 ]);
@@ -383,12 +383,14 @@ function newsReview(item, summary) {
     meta = item.chrome;
   if (!r && !meta) return null;
   const check = r || meta;
+  const sources = listingLinks(meta?.sources);
+  const feedOnly = sources.length > 0 && sources.every(link => link.hostname === "rss.nytimes.com");
   return block(
-    r ? ["新闻复核", badge(r.decision)] : "浏览器补采",
+    r ? ["新闻复核", badge(r.decision)] : feedOnly ? "官方订阅补采" : "浏览器补采",
     r?.summary !== summary && text(r?.summary),
     text(r?.analysis),
     note([check.access, check.evidence].filter(Boolean).join(" · ")),
-    links(listingLinks(meta?.sources))
+    links(sources)
   );
 }
 function threadPost(prefix, p) {
@@ -584,6 +586,7 @@ function eventArticle(item, go) {
       m.added && smallTag("新入库 · " + displayTime(m.seen, true)),
       m.pending && smallTag("待合并"),
       m.after_summary && smallTag("概括后加入"),
+      m.later_review && smallTag("概括后复核"),
       smallTag(m.role),
       m.top && badge("重点关注"),
       smallTag(scope)
@@ -593,7 +596,8 @@ function eventArticle(item, go) {
       "memberCopy",
       el("span", "memberTitle", m.title),
       repositoryName(m, m.title),
-      m.adds && el("span", "copy", "补充 · " + m.adds)
+      m.adds && el("span", "copy", "补充 · " + m.adds),
+      m.later_review && el("span", "copy", "原文复核 · " + m.summary)
     );
     const inThread = m.link_match?.kind === "post";
     const actions = links(

@@ -68,6 +68,44 @@ class NewsScreening(TestCase):
         with state.read_database(self.directory) as db:
             return next(judge._news(db, "2000", "2999"))
 
+    def test_invisible_spacing_restores_original_evidence_only(self):
+        original = "AI \u200cAgents\u2060 gained \u200b42%"
+        item = replace(self.material(), text=original + ".")
+        data = news_review.record(item)
+        row = answer(data, quote="AI Agents gained 42%")
+        result = news_review.check(item, data, row)
+        self.assertEqual(result["quote"], original)
+        self.assertEqual(result["facts"][0]["quote"], "gained \u200b42%")
+        self.assertIn(result["subjects"][0], original)
+        self.assertEqual(row, answer(data, quote="AI Agents gained 42%"))
+        for text in ("AI Agents gained 43%", "ai Agents gained 42%", "AI gained 42%", "AI Agents gained42%"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                news_review.check(item, data, dict(row, quote=text))
+        # A joiner inside a name, unlike a layout mark next to a space, can be meaningful.
+        altered = replace(item, text="AI Ag\u200cents gained 42%.")
+        with self.assertRaises(ValueError):
+            news_review.check(altered, news_review.record(altered), row)
+
+    def test_codex_news_schema_keeps_ordinary_items_with_or_without_followup(self):
+        schema = news_review.codex_schema()
+        cases = schema["properties"]["items"]["items"]["anyOf"]
+        modes = set()
+        for case in cases:
+            p = case["properties"]
+            self.assertEqual(list(p), list(news_review.ROW["properties"]))
+            self.assertEqual(case["required"], list(p))
+            more, = p["need_more"]["enum"]
+            self.assertEqual(p["check_points"]["minItems"], int(more))
+            self.assertEqual(p["check_points"]["maxItems"], 3 if more else 0)
+            for decision in p["decision"]["enum"]:
+                modes.add((decision, more))
+                if decision == "略过":
+                    self.assertEqual(p["what"]["enum"], [""])
+                else:
+                    self.assertEqual(p["what"]["minLength"], 1)
+        self.assertEqual(modes, {("重点关注", True), ("普通收录", True), ("普通收录", False), ("略过", False)})
+        self.assertNotIn("enum", news_review.ROW["properties"]["need_more"])
+
     def test_source_ownership_and_invalid_outputs(self):
         item = replace(self.material(), links=(URL+"?src=ref", URL+"#hash", LINK, LINK, "https://a:b@x.org",
                                                "javascript:alert(0)", "https:///missing", "https://x.org:bad/"))
@@ -218,7 +256,7 @@ class NewsScreening(TestCase):
 
         def reply(prompt, model, effort, *, output_schema, timeout):
             self.assertEqual((model, effort, timeout), ("gpt-6-luna", "high", 1200))
-            self.assertEqual(output_schema, news_review.SCHEMA)
+            self.assertEqual(output_schema, news_review.codex_schema())
             item, = json.loads(prompt.removeprefix(news_review.instructions()))
             self.assertEqual(item["title"], "Survey")
             return {"items": [answer(item)]}

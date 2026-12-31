@@ -333,6 +333,44 @@ class OfficialReview(TestCase):
         screening, = (e.detail["screening"] for e in library.entries.values() if e.detail.get("screening"))
         self.assertEqual(screening["reason"], "看不出 Ada 是什么。")
 
+    def test_read_page_only_reads_the_named_selected_version_and_keeps_the_lead_verdict(self):
+        link = "https://lab.org/ada"
+        self.collect(NEWS, ("Ada", link, TODAY, "", "Update"),
+                     ("Else", "https://lab.org/else", TODAY, "", "No review"))
+        self.answers["Ada"] = lambda i: answer(i, summary="团队实测了两种方案的显存占用。")
+        self.answers["Else"] = lambda i: answer(i, "待核对")
+        self.cli("official-review", "--stage", "screen")
+        key, other = [next(i["id"] for i in self.seen[0] if i["title"] == name) for name in ("Ada", "Else")]
+        self.assertIn("--read-page " + key, self.cli("official-review", "--list"))
+        self.assertFalse(self.asked)
+        self.assertIn("只能补读", self.cli("official-review", "--read-page", other, code=1))
+        self.assertIn("没有这个编号", self.cli("official-review", "--read-page", "unknown", code=1))
+        self.assertIn("--read-page", self.cli("official-review", "--read-page", key, "--stage", "review", code=1))
+        self.collect(BLOG, ("Later", "https://lab.org/later", TODAY, "", "Not screened yet"))
+        self.pages[link] = page("Ada")
+        self.answers["Ada"] = lambda i: answer(i, summary="测试中节省了 20% 的显存。")
+        self.assertIn("指定入选文章 1 篇，读到 1 篇", self.cli("official-review", "--read-page", key, "--client", "codex"))
+        self.assertIn("已读过原文", self.cli("official-review", "--read-page", key))
+        self.assertEqual(self.asked, [link])
+        self.assertEqual(len(self.seen), 2)
+        self.assertEqual([i["title"] for i in self.seen[1]], ["Ada"])
+        self.assertIn("Ada now solves", self.seen[1][0]["lead"])
+        self.assertEqual([r["basis"] for r in self.stored() if r["link"] == link], [review.LISTED, review.PAGE])
+        self.assertNotIn("--read-page " + key, self.cli("official-review", "--list"))
+        entry = next(e for e in web.Library(self.root).entries.values() if e.detail["url"] == link)
+        self.assertIn("20%", entry.info["brief"]["summary_zh"])
+        self.assertIn("Ada now solves", entry.detail["official_body"])
+
+    def test_result_hint_does_not_treat_a_model_or_gpu_number_as_a_measurement(self):
+        def hint(summary, decision="普通收录", basis=review.LISTED):
+            return review._missing_result(dict(summary=summary, decision=decision, basis=basis))
+        self.assertTrue(hint("测试了 8 张 B300 上的峰值显存。"))
+        for summary in ("发布新版本。", "测试中每秒生成 30 个词。", "延迟测试降至 3.5 ms。", "推理耗时测试从 7 秒降至 4 秒。",
+                        "测试节省显存 23.5 GiB。", "测试时延基本不变。", "未披露速度测试结果。"):
+            self.assertFalse(hint(summary), summary)
+        self.assertFalse(hint("测试了推理延迟。", decision="略过"))
+        self.assertFalse(hint("实测了内存。", basis=review.PAGE))
+
     def test_an_undecided_article_is_judged_once_more_with_its_page(self):
         self.undecided("Ada")
         self.collect(BLOG, ("Tips", "https://lab.org/tips", TODAY, "", ""))

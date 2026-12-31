@@ -1,6 +1,6 @@
 """The collecting half of the daily routine: what each task runs, and what the libraries say it achieved."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from hashlib import blake2s
 import json
@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import shutil
 import stat
+from urllib.parse import urlsplit
 
 from . import daily
 from .daily import COMPLETE, Outcome, library, slot, stamp
@@ -142,7 +143,10 @@ def steps(ctx, due, again):
         name = left[0]
         if name in SIMPLE:
             argv, feed = SIMPLE[name]
-            made.append(Step({take(name)[0]: lambda r, feed=feed: r.name == feed}, list(argv), "channel", limit(name),
+            command = list(argv)
+            if name == "github-search" and ctx.forced:
+                command += ["--github-refresh", ctx.forced.job]
+            made.append(Step({take(name)[0]: lambda r, feed=feed: r.name == feed}, command, "channel", limit(name),
                              expect={name: [feed]}))
         elif name in ("news", "techmeme"):
             if "news" in left:
@@ -171,7 +175,7 @@ def steps(ctx, due, again):
             made.append(Step({key: parts[key] for key in found}, ["gather", "--channel", "wechat", *_flat("--account", only)],
                              "channel:wechat/", limit(*found), "个号", expect={key: expect[key] for key in found}))
         elif name in ("hn", "hn-recheck"):
-            today = ctx.now.date()
+            today = (ctx.forced.began if ctx.forced else ctx.now).date()
             found, days = take("hn", "hn-recheck"), []
             if "hn" in found:
                 days += again.get("hn") or [today]
@@ -203,6 +207,8 @@ def steps(ctx, due, again):
         elif name == "official":
             only = again.get(name, ())
             argv = ["gather", "--channel", "official", *_flat("--source", only)]
+            if ctx.forced:
+                argv.append("--all-prompts")
             if tasks[name].options.get("browser"):
                 argv.append("--browser")
             made.append(Step({take(name)[0]: lambda r: True}, argv, "official", limit(name), "个来源",
@@ -241,8 +247,9 @@ def discover_root():
 
 
 def _discover(ctx, name, timeout):
-    """One search a day under one name. A name that was used already is only checked and saved, never sent again."""
-    job = f"daily-{slot(ctx.now, ctx.config.tasks[name].every, ctx.config.tasks[name].offset):%Y%m%d}"
+    """Scheduled searches belong to a slot. A manual search belongs only to its round."""
+    task = ctx.config.tasks[name]
+    job = ctx.forced.job if ctx.forced else f"daily-{slot(ctx.now, task.every, task.offset):%Y%m%d}"
     if (discover_root() / (job + ".job")).exists():
         return Step({name: lambda r: True}, ["x-discover", "--verify", job, "--timeout", "600"], "channel:x/",
                     timeout, "个账号", after=[["x-discover", "--save", job]])
@@ -432,7 +439,8 @@ def perform(ctx, step, idle=None) -> dict:
         ctx.progress(step.tasks, mark["channel"])
     try:
         argv = step.argv + (_flat("--skip-host", idle) if step.argv[0] == "gather" else [])
-        env = {"MY_AI_NEWS_OFFICIAL_PARALLEL": "1"} if ctx.progress and step.watch == "official" else None
+        parallel = step.watch == "official" and (ctx.progress or ctx.forced)
+        env = {"MY_AI_NEWS_OFFICIAL_PARALLEL": "1"} if parallel else None
         ran = ctx.start(argv, timeout=step.timeout, env=env)
     finally:
         if ctx.progress:
@@ -478,6 +486,16 @@ def perform(ctx, step, idle=None) -> dict:
             outcome = Outcome("empty", note="没有留下读取记录")
         if name == "x" and (match := re.search(r"请求 (\d+) 次，其中重试 (\d+) 次", ran.out)):
             outcome.extra.update(requests=int(match[1]), retried=int(match[2]))
+        if ctx.forced and name == "x-discover":
+            action = "请求新搜索" if step.argv[1] == "--once" else "复核本轮回执，未重发"
+            outcome.note += f"。Grok Bot 和 Build {action}，任务 {ctx.forced.job}"
+        if name == "github-search" and own:
+            from .gather import SHORT_SEARCH
+            if outcome.status in COMPLETE and SHORT_SEARCH in own[0].note:
+                outcome.extra["incomplete_snapshot"] = True
+                outcome.note = outcome.note.replace("读全", "快照不完整", 1)
+            if own[0].note:
+                outcome.note += "。" + own[0].note
         if name == "reddit" and (match := re.search(r"^Redlisten 本轮请求 (\d+) 次，返回 (\d+) 条.*$", ran.out, re.M)):
             outcome.extra.update(requests=int(match[1]), items=int(match[2]))
             outcome.note += "。" + match[0]
@@ -502,7 +520,7 @@ BRIEF = """你在替 my-ai-news 的日常流程做一件要用浏览器的采集
 5. 遇到要人手动完成的验证（验证码、按住按钮、点选图片等）：不要操作验证控件，不刷新，不重试，保留那个标签页，
    按浏览器约定里“做日常待办时遇到手动验证”一节记下来（六家媒体按它的例外做），这个网站到此为止，其余网站接着做。
 6. detail.blocked 里列出的栏目所在的网站在等人验证，跳过它们。
-7. 补采或复核结束后，六家媒体在 Chrome 和 Firefox 里的标签页都保留。其他网站只关自己新开的非验证页。
+7. 任务结束时，检查自己在 Chrome 和 Firefox 新开的标签页。只保留仍需手动人机验证的页面，其余关闭。
    最后用两三句话说明读到了什么、哪些没做成和原因。
 """
 
@@ -531,22 +549,26 @@ def wanted(ctx, name, start, released="") -> tuple[bool, dict]:
 
     released is when a person last said the checks met so far had been passed.
     """
-    began = stamp(start)
+    # A previous import may be in the same slot, even the same second. Only
+    # observations committed after a manual round began can satisfy its boards.
+    began = stamp(ctx.forced.began if ctx.forced else start)
+    after = ctx.forced.after_run if ctx.forced else 0
     with library(ctx.directory) as raw:
         if name == "linuxdo":
-            last = raw.execute("SELECT observed FROM channel_runs WHERE feed='linuxdo' AND status='ok' "
+            last = raw.execute("SELECT observed,id FROM channel_runs WHERE feed='linuxdo' AND status='ok' "
                                "ORDER BY id DESC LIMIT 1").fetchone() if daily._has(raw, "channel_runs") else None
             detail = dict(last=last[0] if last else "", page="https://linux.do/top?period=daily",
-                          new=_arrived(raw, "linuxdo", began))
-            return bool(last and last[0] >= began), detail
+                          new=_arrived(raw, "linuxdo", began, after))
+            return bool(last and last[0] >= began and last[1] > after), detail
         if name == "producthunt":
             from .producthunt import PACIFIC, source
-            ended = ctx.now.astimezone(PACIFIC).date() - timedelta(days=1)
+            ended = (ctx.forced.began if ctx.forced else ctx.now).astimezone(PACIFIC).date() - timedelta(days=1)
             read = {}
             if daily._has(raw, "channel_entries"):
                 read = dict(raw.execute("""
-                    SELECT json_extract(e.item,'$.metrics.listed'), max(r.observed) FROM channel_entries e
-                    JOIN channel_runs r ON r.id=e.last_run WHERE e.feed='producthunt' GROUP BY 1"""))
+                    SELECT json_extract(e.item,'$.metrics.listed'), max(CASE WHEN r.id>? THEN r.observed ELSE '' END)
+                    FROM channel_entries e JOIN channel_runs r ON r.id=e.last_run
+                    WHERE e.feed='producthunt' GROUP BY 1""", (after,)))
             days = [ended - timedelta(days=n) for n in range(ctx.config.tasks[name].options.get("back", 1) + 1)]
             if read:
                 # Days nobody read since the last one that was, a week at most. An archive lets them be caught up.
@@ -556,7 +578,7 @@ def wanted(ctx, name, start, released="") -> tuple[bool, dict]:
             missing = [day for day in days if read.get(str(day), "") < began]
             return not missing, dict(days=[str(day) for day in sorted(missing)],
                                      pages=[source(day) for day in sorted(missing)],
-                                     new=_arrived(raw, "producthunt", began))
+                                     new=_arrived(raw, "producthunt", began, after))
         if name == "news-chrome":
             from . import news_chrome
             progress = news_chrome._progress(raw) if raw is not None else {}
@@ -565,7 +587,8 @@ def wanted(ctx, name, start, released="") -> tuple[bool, dict]:
                 for section in (*sections, "search"):
                     row = progress.get((site, section))
                     if row and row["state"] == "done" and row["at"] >= began:
-                        continue
+                        if not ctx.forced or daily.moment(row["at"]) > ctx.forced.began:
+                            continue
                     left.append(f"{site}/{section}")
                     if row and row["state"] == "blocked" and row["at"] > released:
                         stuck.append(f"{site}/{section}：{row['cursor']}")
@@ -594,17 +617,82 @@ def stuck_now(directory, released="") -> list:
             if row["state"] == "blocked" and row["at"] > released]
 
 
-def _arrived(raw, feed, since) -> int:
+def _arrived(raw, feed, since, after=0) -> int:
     """Entries of a feed that were first stored since that moment."""
     if not daily._has(raw, "channel_entries"):
         return 0
     return raw.execute("SELECT count(*) FROM channel_entries e JOIN channel_runs r ON r.id=e.first_run "
-                       "WHERE e.feed=? AND r.observed>=?", (feed, since)).fetchone()[0]
+                       "WHERE e.feed=? AND r.observed>=? AND r.id>?", (feed, since, after)).fetchone()[0]
+
+
+def review_site(page):
+    """A verification page can pause only its own publisher."""
+    from . import news_chrome
+
+    url = urlsplit(page)
+    if url.scheme == "https" and url.netloc.lower() == url.hostname:
+        for site in news_chrome.sites().values():
+            if url.hostname in site.hosts:
+                return site.id
+    raise ValueError("新闻复核请用六家媒体之一的原文 https 地址")
+
+
+def review_holds(db, detail):
+    """Older schedulers replace the whole offer when updating the queue length."""
+    if not daily._has(db, "news_review_holds"):
+        return detail.get("review_holds", {})
+    return {site: dict(page=page, note=note)
+            for site, page, note in db.execute("SELECT site,page,note FROM news_review_holds ORDER BY rowid")}
+
+
+def save_review_holds(db, holds):
+    # The caller holds an immediate transaction spanning this update and the offer.
+    db.execute("""CREATE TABLE IF NOT EXISTS news_review_holds (
+        site TEXT PRIMARY KEY, page TEXT NOT NULL, note TEXT NOT NULL)""")
+    db.execute("DELETE FROM news_review_holds")
+    db.executemany("INSERT INTO news_review_holds VALUES (?,?,?)",
+                   [(site, h["page"], h["note"]) for site, h in holds.items()])
+
+
+def scope_reviews(detail, holds):
+    """Keep the total backlog visible, but offer only sites with actionable work."""
+    for key in ("blocked", "ready", "command", "review_holds"):
+        detail.pop(key, None)
+    if not holds:
+        return
+    counts = detail.get("by_site", {})
+    active = [site for site in counts if site not in holds and counts[site]]
+    detail.update(review_holds=holds, ready=sum(counts[s] for s in active),
+                  blocked=[f"{site}：{v['page']} {v['note']}" for site, v in holds.items()])
+    detail["first"] = [r for r in detail.get("first", []) if r.get("site") in active]
+    if active:
+        detail["command"] = "./news news-chrome queue" + "".join(f" --site {s}" for s in active)
+
+
+def review_title(detail):
+    """Show the same scoped command to a person and to the browser helper."""
+    title = BROWSER["news-review"][0]
+    if not detail.get("review_holds"):
+        return title
+    if not detail.get("command"):
+        return "新闻原文复核正在等待人工验证，暂时没有可继续复核的媒体"
+    return title.replace("./news news-chrome queue", detail["command"])
 
 
 def todo(db, key, title, detail, at, *, state=None, page=None, note=None):
     """Open a to-do, or bring an open one up to date. A blocked one stays blocked until someone resumes it."""
+    if key == "news-review" and not db.in_transaction:
+        db.execute("BEGIN IMMEDIATE")
     row = db.execute("SELECT * FROM todos WHERE key=?", (key,)).fetchone()
+    if key == "news-review" and state is None:
+        # Re-read after handoff: the reader may have just recorded a second verification.
+        old = json.loads(row["detail"]) if row and row["state"] != "done" else {}
+        holds = review_holds(db, old)
+        if holds:
+            if not daily._has(db, "news_review_holds"):
+                save_review_holds(db, holds)
+            scope_reviews(detail, holds)
+            state = "open" if detail["ready"] else "blocked"
     if row and row["state"] != "done":
         state = state or row["state"]
         with db:
@@ -685,16 +773,41 @@ def browse(ctx, db, name, start, helper) -> Outcome | None:
     title, _ = BROWSER[name]
     row = db.execute("SELECT * FROM todos WHERE key=?", (name,)).fetchone()
     released = row["resumed"] if row else ""
-    done, detail = wanted(ctx, name, start, released)
+    old = json.loads(row["detail"]) if row else {}
+    # A regular check must not close an open manual to-do with an import
+    # from earlier in the same slot. A new scheduled slot still starts normally.
+    scope = ctx
+    if not ctx.forced and row and row["state"] != "done" and old.get("forced"):
+        original, _ = daily._resume(db, old["forced"])
+        if original.began >= start:
+            scope = replace(ctx, forced=original)
+
+    def check():
+        done, detail = wanted(scope, name, start, released)
+        if scope.forced:
+            detail["forced"] = scope.forced.tick
+        return done, detail
+
+    done, detail = check()
     state = daily._state(db, name)
     seen = state["outcome"] if state["slot"] == stamp(start) else ""  # How this slot's last look ended.
     # A section can land long before the other publishers (or another day of the same board).
     # Count only arrivals not already credited to an attempt. A to-do can be edited independently.
-    credited = db.execute("SELECT coalesce(sum(new),0) FROM attempts WHERE task=? AND began>=?",
-                          (name, stamp(start))).fetchone()[0]
+    if ctx.forced:
+        seen = ""
+        credited = db.execute("""SELECT coalesce(sum(new),0) FROM attempts
+            WHERE task=? AND tick>=? AND json_extract(detail,'$.forced')=?""",
+                              (name, ctx.forced.tick, ctx.forced.tick)).fetchone()[0]
+    else:
+        credited = db.execute("SELECT coalesce(sum(new),0) FROM attempts WHERE task=? AND began>=?",
+                              (name, stamp(start))).fetchone()[0]
     new = max(0, detail.get("new", 0) - credited)
-    previous = json.loads(row["detail"]).get("revision") if row else None
+    previous = old.get("revision")
     changed = bool(detail.get("revision") and previous != detail["revision"])
+    if ctx.forced and old.get("forced", 0) > ctx.forced.tick:
+        # A later request owns this browser now. An old resume cannot overwrite
+        # its progress, dispatch the same work again or clear its verification.
+        return _read_in(new, "浏览器读到的内容已经入库") if done else Outcome("todo", new, "已有更新一轮的浏览器待办")
     # A later visit to the opening post can encounter a challenge after the board succeeded.
     # A saved board is no evidence that the user has cleared the challenge.
     if name == "linuxdo" and row and row["state"] == "blocked" and row["page"].startswith("https://linux.do/t/"):
@@ -710,12 +823,15 @@ def browse(ctx, db, name, start, helper) -> Outcome | None:
         return Outcome("blocked", new, held, extra=dict(updated_material=changed))
     # A block that was read off the sections lifts itself once they have moved on.
     todo(db, name, title, detail, stamp(ctx.clock()), state="open", note="")
-    if helper and not (row and row["state"] != "done" and row["handed"] >= stamp(start)):
+    handed = row and row["state"] != "done" and row["handed"] >= stamp(start)
+    if ctx.forced:
+        handed = row and old.get("forced") == ctx.forced.tick and row["handed"] >= stamp(ctx.forced.began)
+    if helper and not handed:
         with db:
             db.execute("UPDATE todos SET handed=? WHERE key=?", (stamp(ctx.clock()), name))
         ran = hand_over(ctx, helper, name, title, detail)
         row = db.execute("SELECT * FROM todos WHERE key=?", (name,)).fetchone()
-        done, detail = wanted(ctx, name, start, released)
+        done, detail = check()
         new = max(0, detail.get("new", 0) - credited)
         changed = bool(detail.get("revision") and previous != detail["revision"])
         at = stamp(ctx.clock())
@@ -771,7 +887,13 @@ def collect(ctx, db, tick, *, chosen=(), force=False, within=None, next_check=No
     order = sorted((task for task in config.tasks.values() if not chosen or task.id in chosen),
                    key=lambda task: task.every)
     due, waiting, again, starts = [], [], {}, {}
+    prior = ctx.forced.attempts(db) if ctx.forced else {}
     for task in order:
+        if ctx.forced and task.id not in ctx.forced.tasks:
+            continue
+        previous = prior.get(task.id)
+        if previous and previous["outcome"] in COMPLETE:
+            continue
         place, start, state = daily.standing(db, task, ctx.now, config)
         starts[task.id] = start
         if place == "off" and not (chosen and force):
@@ -782,7 +904,9 @@ def collect(ctx, db, tick, *, chosen=(), force=False, within=None, next_check=No
                 waiting.append(task.id)
         elif place == "due" or force:
             due.append(task.id)
-            if not force and (scope := retry_scope(state, start)):
+            if previous and (scope := json.loads(previous["detail"]).get("unfinished")):
+                again[task.id] = scope
+            elif not force and (scope := retry_scope(state, start)):
                 again[task.id] = scope
     began = ctx.clock()
     if idle := daily.resting(db, began):
@@ -806,7 +930,11 @@ def collect(ctx, db, tick, *, chosen=(), force=False, within=None, next_check=No
             continue
         ctx.say("· " + "、".join(config.tasks[name].title for name in step.tasks))
         at = ctx.clock()
-        ended = perform(ctx, step, daily.resting(db, at))
+        # A busy writer may have stopped the first attempt *after* both searches were
+        # submitted. Check the reservation again just before every attempt, even in this tick.
+        attempt = (_discover(ctx, "x-discover", step.timeout)
+                   if id(step) in retried and "x-discover" in step.tasks else step)
+        ended = perform(ctx, attempt, daily.resting(db, at))
         if any(outcome.status == "busy" for outcome, _ in ended.values()) and id(step) not in retried:
             # Whoever holds the library is usually done within minutes. Once more at the end of this round.
             retried.add(id(step))
@@ -819,6 +947,8 @@ def collect(ctx, db, tick, *, chosen=(), force=False, within=None, next_check=No
                     daily.rest(db, host, until, stamp(at), name, outcome.note)
                 # Divide the cost of shared work for reports, but the channels all became ready together.
                 outcome.extra["finished"] = stamp(ctx.clock())
+                if ctx.forced:
+                    outcome.extra.update(forced=ctx.forced.tick, unfinished=outcome.unfinished)
                 daily._settle(db, tick, name, at, ran.seconds / len(ended), outcome, starts[name], config, ran,
                               finished=ctx.clock())
             results.append((name, outcome))
@@ -828,6 +958,8 @@ def collect(ctx, db, tick, *, chosen=(), force=False, within=None, next_check=No
         outcome = browse(ctx, db, name, starts[name], agent(config, name))
         if outcome is None:
             continue
+        if ctx.forced:
+            outcome.extra["forced"] = ctx.forced.tick
         daily._settle(db, tick, name, ctx.clock(), 0, outcome, starts[name], config)
         results.append((name, outcome))
         ctx.say(f"· {config.tasks[name].title}：{daily.NAMES[outcome.status]}。{outcome.note}")
@@ -839,6 +971,6 @@ def _usual(db, names) -> float:
     total = 0.0
     for name in names:
         row = db.execute("SELECT seconds FROM attempts WHERE task=? AND outcome IN ('ok','empty') "
-                         "ORDER BY id DESC LIMIT 1", (name,)).fetchone()
+                         "AND json_extract(detail,'$.forced') IS NULL ORDER BY id DESC LIMIT 1", (name,)).fetchone()
         total += row[0] if row else 60.0
     return total

@@ -1,6 +1,23 @@
 # my-ai-news
 
-从官网、GitHub、公众号、社区和论文榜等公开渠道采集 AI 生态动态。用 `./news gather` 统一采集，用 [`./news daily run`](#日常运行) 按各渠道的频率把采集、筛选和事件合并连起来跑。原有的本地 Markdown 日报仍只覆盖[官网清单](docs/sources/official-sites/official-sites.md)。
+把官网、GitHub、公众号、社区和论文榜里的 AI 消息整理成事件。在本机先读五条精选，点开核对不同出处，也可以只看工具或回到单篇文章。
+
+**直接试读**　下载 [12 月 26 日的十条精选](docs/sample.html)，或在项目里双击 `docs/sample.html`。浏览器断网也能看标题和摘要，点出处才需要联网。无需安装 Python。
+
+<details>
+<summary>先看一份精选样例 · 2026 年 12 月 26 日入库的消息</summary>
+
+按 12 月 27 日 21:18 留下的数据回看，每条摘要压缩成一句话。页面会随本机数据更新。
+
+1. [Grok 4.8 的模型选择](https://x.com/elonmusk/status/2136222634945790377)。马斯克称团队选用 1.8 万亿参数的循环模型，测试版当时仍在计划中。
+2. [Pydantic 发布 Pax 与 AI Harness 1.0](https://pydantic.dev/articles/pax-harness-1-0)。开发者可以在终端运行智能体，也能通过远程沙箱并行处理任务。
+3. [AgentlyLabs/OpenFactory](https://github.com/AgentlyLabs/OpenFactory)。为代码仓库添加编程助手的角色、工作流和持续集成检查，跟踪任务交付。
+4. [boraiks/illustrate](https://github.com/boraiks/illustrate)。输入机器或器官名称，生成可旋转、剖开和查看标注的离线 3D 页面。
+5. [蚂蚁百灵开源 Ling-3.3-flash](https://huggingface.co/inclusionAI/Ling-3.3-flash)。模型支持百万级上下文，可处理文字、图片和视频。
+
+</details>
+
+收到 `my-ai-news-日期.html` 时，直接用浏览器打开就能读，无需安装。想自己试读原文，见[先试一个来源](#先试一个来源)。用 `./news gather` 统一采集，用 [`./news daily run`](#日常运行) 按各渠道的频率把采集、筛选和事件合并连起来跑。原有的本地 Markdown 日报仍只覆盖[官网清单](docs/sources/official-sites/official-sites.md)。
 
 官网不收更新日志和版本说明。新闻和博客中独立发表的产品报道、Gemma 模型发布年表、Claude 系统提示词和 Anthropic 政策页仍在范围内。沿用旧库即可，新日报与按发布日期回看会排除停收的内容。已保存的日报保留出报时的原文，`report --saved` 和 `report --restore` 仍返回历史原版。
 
@@ -8,9 +25,21 @@
 
 在项目根目录使用 Python 3.11 或更新版本。程序使用 Unix 文件锁，已在 macOS 上验证。
 
+已有 uv、刚下载项目只想试一次，可以直接运行 `uv run --no-project --with-requirements requirements.txt -- ./news try`。uv 会准备依赖，项目里不用先建虚拟环境。
+
+打算长期用，或没装 uv，按下面三步开始。
+
 ```sh
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
+./news try
+```
+
+打开终端显示的地址即可试读。`./news try` 只联网读取 [Pydantic 博客](https://pydantic.dev/articles)里符合清单条件的文章，自动选空闲端口，直接打开「原始数据」列表。无需模型、密钥或浏览器插件。按 Ctrl+C 停止，临时目录随即清理。这个命令不用日常数据库，不做筛选和合并。
+
+要自己指定来源、保留试跑数据，改用下面的命令。
+
+```sh
 ./news doctor
 trial="$(mktemp -d)"
 ./news collect --source anthropic-news --data-dir "$trial"
@@ -54,6 +83,24 @@ trial="$(mktemp -d)"
 ## 在本机浏览采集和筛选结果
 
 每天第一次打开首页，先看今天的[每日概览](http://127.0.0.1:8765/overview)。点左栏「全部信源」上方的「每日概览」，列表和详情会换成概览，顶栏和信源栏保留。收起左栏时，入口在左上角。点「继续阅读」回到刚才读的消息和滚动位置。
+
+概览先列 5 件「精选」，点「展开摘要」一起读，点「再看 5 条」往后看。点标题查看事件和全部出处。展开后，带箭头的来源名可以直接打开主出处。旁边的发布日期、发帖日或上榜日来自主出处，可能与事件首次入库日不同。
+
+按综合事件顺序，每个主渠道前两件有一手出处的消息可优先展示，具体范围见[精选的比较](docs/research/reading-quality-2026-12-27.md)。「全部事件」保留原排序。
+
+同日的一组事件里，重要的后续可以代替早期报道进入精选。待合并时，讲同一话题的几条消息可能共用一个位置。点「另见」可单独读各条消息，保存的精选也保留链接。这样展示不改变事件归属。见[实例和验证](docs/research/reading-quality-2026-12-29.md)。
+
+跟进前几天的大事时，精选会附上前情。前情有多个出处且后续已有至少三家新闻源不待补读时，前三最多给一件这样的后续提位，保留原来的前两件。同一前情有多个后续时，可分别打开它们的标题。综合概括写成后才读到文末的新闻，展开摘要时另列最新一份不同的复核和出处，详情里可以逐篇核对。见[对照结果和限制](docs/research/coverage-and-latency-2026-12-29.md)。
+
+在「精选」下方点「保存精选」，下载所选日的前 10 件事，有几件存几件。如果前六天也有精选，可以选「保存当日」或「保存七天」。七天合在一个 HTML 文件里，点日期看当天目录，点标题看头条。各日按首次入库日划分，没内容的日期留空。
+
+直接用浏览器打开文件。离线可读标题、摘要和出处。打开原文才需要联网。文件不随之后的合并和修订更新，不含原文全文或本机阅读记录。分享前请核对内容和链接。
+
+一天里多次打开时，点「新入选」看所选日入库、最近入选的 10 件事，每次显示 5 件。每件取现有出处中最早可查的入选时间，后来补一篇报道不会让旧事重新置顶。宽屏上，精选旁边还列出最多 3 条近期入选，跳过本页已经显示的事件。这里的时间是入选时间。
+
+「工具」列出主出处为 GitHub 或 Product Hunt 的前 5 件，可与精选重合。「单篇」保留原先的筛选结果前五。
+
+今天还没有入选消息时，首页先显示带日期的「昨日精选」，原始数据和统计仍是今天的。第一条消息入选后自动换回今天。没有昨日精选时，可回看近两周最近有入选消息的一天。翻看历史日期时只显示当天的内容。
 
 同一天在同一浏览器和端口重开首页，会恢复上次的日期、信源、视图、排序、筛选和阅读位置。搜索词不写入浏览器偏好。带条件的完整链接直接打开对应内容，不改首页偏好。
 
@@ -147,6 +194,10 @@ curl -fL https://argos-net.com/v1/translate-en_zh-1_9.argosmodel -o "$model_dir/
 
 `daily run` 按 [config/daily.toml](config/daily.toml) 的频率采集。每个渠道采完就单独初筛，入选内容随批次写入阅读页。正文补采和复核在后台继续。综合列表及时合并同一网址、仓库或论文，AI 每 6 小时增量归并跨平台事件。默认本机时间 7 点和 19 点再检查遗漏。完整说明见[日常运行](docs/daily-run.md)。
 
+手动全量采集用 `./news daily run --force`，每次都让启用的渠道重新采集。X 名单外发现会让 Grok Bot 和 Grok Build 各搜一次，GitHub 新仓库搜索也会重新联网。失败或中断时按输出的轮号续跑，例如 `./news daily run --resume-force 123`。再次使用 `--force` 会新开一轮并再次消耗搜索额度。
+
+单独用 `gather` 时，`--github-refresh 轮次名` 用于 GitHub 新仓库搜索，同名续跑复用该轮完整结果。`--all-prompts` 让官网采集检查目录中的所有模型页。日常命令会自动为全量采集传入这两个选项。
+
 - `--dry-run` 只看计划和客户端。`status` 看上次尝试、上次读全、排队、事件时段、缺口和待办。`report` 汇总最近几天的成功率、列表重合、复查新增、初筛耗时和模型用量。
 - 每个任务是一条现有的采集或筛选命令，在单独的进程里运行，有时限。一个任务失败不影响别的，失败的只补没读到的部分，同一个时段最多再试 2 次。网站要求验证或限流后，6 小时内所有采集任务都不再请求这个网站，其余信源照常采。
 - 每一步只用配置里 `[ai]` 给它指定的客户端，失败不换别的。客户端额度用尽或没登录时，用它的步骤停下，已经写入的都在，采集照常，之后自动再试。想临时换一种，加 `--client codex`。
@@ -183,6 +234,8 @@ curl -fL https://argos-net.com/v1/translate-en_zh-1_9.argosmodel -o "$model_dir/
 - FxTwitter 用不了时，X 可以退回 Grok。首次在终端完成 `grok login`，运行 `./news gather --channel x --x-build --x-handle OpenAI` 让 Grok Build CLI 在 Auto 下查上个完整 UTC 日。也可换用 `--x-bot`，需 macOS、Swift、辅助功能权限和已登录的 Grok Bot 专用窗口。[前提、超时恢复和离线导入](docs/sources/x/how-to-collect-x.md#1-用-grok-收集退路)。
 - `--channel news` 目前只试读新闻清单中 The Verge 的公开首页主列表。核对可见标题、地址和发布时间，区分报道与快讯，不访问正文和外链。未覆盖其他媒体或站内栏目。
 - Bloomberg、Reuters、WSJ、FT、纽约时报和华盛顿邮报用 `./news news-chrome plan` 查看任务。Codex 和 Claude Code 按[六家媒体补采流程](docs/sources/news/chrome.md)先用本机 Chrome，受阻时用获准的 Firefox 接着读。两个浏览器共用断点，预览后与 RSS、Techmeme 记录合并入库。用 `./news news-chrome status` 核对数量和断点。采集不调用模型，初筛另选一个客户端。
+- 纽约时报另有[四个官方订阅的补采脚本](docs/sources/news/how-to-collect-news.md#nyt-采集流程)，可一起预览标题、链接、导语和时间。脚本不读文章页，也不更新网页采集进度。
+- 六家媒体的[正文复核](docs/sources/news/chrome.md#4-另外要求筛选和复核时)只读初筛要求补读的报道。遇到人工验证按媒体暂停，`./news daily todo` 列出其余可继续复核的媒体。
 - 每日论文默认读首页显示的一期。用 `--channel papers --papers-date YYYY-MM-DD` 可补查一个上榜日。加 `--papers-back 2` 会沿页面给出的上一期再重读 2 期，之后遇到本地没存过的期次接着补，一次最多 14 期。页面日期不符会提示缺口，不把跳转后的榜单当成请求日的新一期。
 - 核对论文与新项目时，可在指定 GitHub 或论文渠道后加 `--check-paper-repo 论文编号`。只对本地论文榜和新仓库搜索共同出现的项目，多读一个公开仓库首页。只核对 README 里的论文链接，不请求链接目标或下载代码。仅凭仓库同名不合并。
 - 两个论坛、即刻、公众号订阅、Hugging Face 博客和 Linux.do 只显示当前列表。这次读到的和上次没有一条相同时，采集提示里会写明，并在采集库的 `channel_gaps` 里记下这段时间，`./news daily status` 能查到。Google 论坛每次只留下热门榜里的几帖，所以按榜上的全部主题比。
@@ -264,11 +317,13 @@ curl -fL https://argos-net.com/v1/translate-en_zh-1_9.argosmodel -o "$model_dir/
 ./news official-review --since 2026-12-20 --limit 25
 ./news official-review --failures
 ./news official-review --recheck 0123456789ab
+./news official-review --read-page 0123456789ab --client codex
 ```
 
 - `--status` 看各档数量，以及待核对里有几篇读过原文、几篇没读到。`--list` 在终端列出中文标题、介绍、理由和原文链接。
 - 默认处理最近 7 天发布或新发现的文章，按 UTC 计日。
 - 同一原文出现在多个栏目时只判一次，读导语最完整的一份。判过的会跳过，标题或导语变了才重判。
+- `--list` 会提示部分提到测试却可能缺少性能或成本结论的摘要。用 `--read-page ID` 可以只补读一篇已入选文章，按现行标准追加复核，分档可能变化。没读到保留旧判断，已按原文复核的当前版本会跳过。定时采集仍只自动补读待核对文章。
 - 默认用已登录的 Claude Code（Sonnet 5.6 high）。加 `--client codex` 改用 Codex CLI（Astra medium），它给出的重点会少一些，原因见[决定记录](docs/decisions/official-sites.md)。
 - 没通过校验的自动补跑一次。仍不通过时命令返回非零状态，下次运行再处理。
 
@@ -287,6 +342,8 @@ curl -fL https://argos-net.com/v1/translate-en_zh-1_9.argosmodel -o "$model_dir/
 ```
 
 `wechat-review` 读订阅保存的公众号全文，不截断，一次写完价值判断、中文标题、一句概括、关键事实、筛选理由和原文引文。结果存进 `screened.sqlite3`，在阅读页的微信公众号里查看。详细说明见[公众号全文处理](docs/sources/wechat/review.md)。
+
+`--status` 也会列出判成营销教程、标题又提到发布或更新的官方号文章，供核实是否由发布方介绍自家产品。不会自动重判或再次调用模型。
 
 - 调用模型时必须用 `--client` 写明这次用哪一种，没有默认值。`claude` 是已登录的 Claude Code（Sonnet 5.6 high），`codex` 是已登录的 Codex CLI（Luna high），`local` 是你装在仓库外的[本机程序](docs/sources/wechat/review.md#本机程序)，接口和密钥由它自己管理。
 - 每次只用指定的一种。它失败时命令停下，不会换成另一种。处理过的文章换哪一种都不会再读。
@@ -313,6 +370,8 @@ curl -fL https://argos-net.com/v1/translate-en_zh-1_9.argosmodel -o "$model_dir/
 ```
 
 示例使用已登录的 Codex CLI 或 Claude Code。普通 `gather` 只采集，加 `--review` 只做简介初筛，继续加 `--readme` 才做第二轮。`github-review` 默认只处理最近一次成功采集的观察日，`--since 2026-12-20` 依次处理这天起的每个观察日。`--limit` 按观察日分别算，试跑一个小样本时用 `--on` 指定一天。
+
+怀疑简介没有写出使用的模型时，先用 `github-review --readme --status` 查看转写类项目的核对提示。对模型初筛为无关的单个仓库，可用 `github-review --inspect-readme 作者/仓库 --on 2026-12-29 --client codex`，换成实际仓库和观察日。相同版本的正文已复核就跳过，定时复核范围不变。
 
 查看[GitHub 筛选结果](http://127.0.0.1:8765/?source=@github&tab=screened)，详见[操作指南](docs/sources/github-huggingface/review.md)。
 
@@ -368,6 +427,7 @@ curl -fL https://argos-net.com/v1/translate-en_zh-1_9.argosmodel -o "$model_dir/
 ```sh
 ./news events status
 ./news events status --same-title
+./news events status --changed-title
 ./news events run --client claude
 ./news events show --several --limit 20
 ./news web
@@ -378,7 +438,9 @@ curl -fL https://argos-net.com/v1/translate-en_zh-1_9.argosmodel -o "$model_dir/
 - 调用模型时必须用 `--client` 指定一种：`claude` 是 Sonnet 5.6 high，`codex` 是 Astra medium，`local` 是装在仓库外的本机程序。
 - 相同原文的条目直接归到一起，不问模型。其余的先让模型通读标题找出可能的同一件事，再逐组看卡片定案。没有任何相近条目的直接单独成事件，不花额度。
 - 归过事件的条目不再交给模型。之后每次运行只处理新入选的条目，后来的报道会归到已有事件上，没有新条目时不调用模型。
-- 怀疑同一篇报道分成了两件事，可用 `events status --same-title`。它额外列出不同信源原题相同的事件，按出处归入事件的 UTC 日查，至少一边在所选日期内。忽略大小写、全半角和多余空白，跳过不足 12 字符、可能截短的原题、已有的关联和人工拆开的配对。只列线索，不改库。
+- `events status` 按合并日提示归并前后仍分别关联到不同组的事件。只供核对，不会连带合并这些事件。
+- 怀疑同一篇报道分成了两件事，可用 `events status --same-title`。它列出不同信源原题相同，或指向同一原文、项目、论文或已核实模型页的事件。按出处归入事件的 UTC 日查，至少一边在所选日期内。原题比较忽略大小写、全半角和多余空白，跳过不足 12 字符或可能截短的原题。已有的关联和人工拆开的配对都跳过。只列线索，不改库。
+- 怀疑滚动更新的新闻已变成另一件事，可用 `events status --changed-title`。它列出多出处事件中，最新判断的新闻原题与归入时不同的线索。按最新判断的 UTC 日查。改写措辞也可能命中，先对照原文再决定是否拆开。
 - 默认处理最近七个 UTC 日，`--since` 和 `--through` 改范围。第一次用可以加 `--limit 100` 看看效果。
 - `--no-sweep` 跳过通读标题，省一些额度，但各家措辞不同的同一件事会漏。`--offline` 完全不调用模型，只按相同原文合并。
 - 独立的评测、评论、后续、第三方接入和发布前的爆料不并进原事件，各自成事件并标出关联。
@@ -389,7 +451,8 @@ curl -fL https://argos-net.com/v1/translate-en_zh-1_9.argosmodel -o "$model_dir/
 在阅读页点「事件」看合并后的结果：
 
 - 每行是一个事件，显示主出处、事件标题、出处数量、涉及的渠道和概括。按首次入库日排，同一天里重点关注、跨渠道多、出处多的在前。
-- 在「筛选」的「事件范围」选「跨日新增出处」，看首次入库日过后又收到报道的事件。日期和信源只筛后来的出处，列表显示匹配的新增数和最近一次入库时间。详情保留主出处在首位，其余匹配的出处排在它后面，标「新入库」。晚收的旧报道也会列出，入库时间不代表事件有新进展。
+- 在每日概览点「往日事件有新增出处」可直接查看所选日补到以前事件的报道，关联事件也会展开。也可以在「筛选」的「事件范围」选「跨日新增出处」。日期和信源只筛后来的出处，列表显示匹配的新增数和最近一次入库时间。详情保留主出处在首位，其余匹配的出处排在它后面，标「新入库」。晚收的旧报道也会列出，入库时间不代表事件有新进展。
+- 「往日消息当日入选」按当前出处最早可查的入选日找出先入库、隔日才入选的事件。也可在事件范围选「跨日入选」。它和「跨日新增出处」可能重叠。人工移到新进展的改题新闻有其他出处可参照时，旧版的日期不作为新事件的起点。
 - 点开事件，右侧列出全部出处，主出处在最前。每个出处有自己的中文标题、角色、时间和原文链接，模型写的"补充"是这个出处多出来的信息。点出处标题看它自己的详情，再点顶部的"返回事件"回来。
 - Hacker News 和 Reddit 有单独的讨论链接时，点域名打开帖子分享的页面，点「讨论」回到社区。域名只说明链接指向哪里。
 - 关联事件默认收在主事件下面，列表行显示「关联 N」。点「展开关联事件」在列表里展开。详情里点出处栏的「关联事件 N ↓」，可跳到下方第一条关联，继续用键盘或点标题打开。详情的关联链接标出目标事件最早的出处日期和依据，如「评测对象 · 最早发帖 2026-12-17」。有时区的时间按本地显示，只有年月日的保留原日期。上榜、观察等日期不代表发布时间。

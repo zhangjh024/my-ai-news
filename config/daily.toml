@@ -138,7 +138,7 @@ id = "linuxdo"         # 浏览器任务：当天热门，约覆盖过去 24 小
 every = "12h"
 
 [[task]]
-id = "github-search"   # 最近 7 天创建、超过 100 星的仓库。同一个 UTC 日只查一次
+id = "github-search"   # 最近 7 天创建、超过 100 星的仓库。定时每个 UTC 日查一次，手动 --force 每轮重查
 every = "24h"
 offset = "1h"
 
@@ -166,7 +166,7 @@ every = "24h"
 offset = "9h"
 
 [[task]]
-id = "x-discover"      # X 名单外发现。2026-12-24 起启用，每天用掉 Grok Bot 和 Build 各一次搜索额度。没配置 Grok 的电脑写 enabled = false
+id = "x-discover"      # X 名单外发现。定时每天一轮，手动 --force 另开一轮。每轮用 Grok Bot 和 Build 各一次额度。没配置 Grok 的电脑写 enabled = false
 every = "24h"
 offset = "10h"
 enabled = true

@@ -256,11 +256,15 @@ export function periodDialog(model, data, apply, ago) {
     dismiss();
     apply({ start: first.value, end: last.value, days: "custom" });
   };
-  const updates = model.event_kind === "updates";
-  const help = updates
-    ? "只看事件首次入库日之后，在所选日期又入库的出处。按本机时间计算。"
-    : "按本机时间筛选。事件以最早入库的出处为准。";
-  showDialog(updates ? "新增出处入库日期" : "首次入库日期", el("div", "", note(help), presets, form));
+  const help = {
+    updates: "只看事件首次入库日之后，在所选日期又入库的出处。按本机时间计算。",
+    late: "只看更早入库、在所选日期才有入选记录的事件。取当前各出处最早可查的入选时间，按本机时间计算。",
+  }[model.event_kind] || "按本机时间筛选。事件以最早入库的出处为准。";
+  showDialog(dateBasis(model), el("div", "", note(help), presets, form));
+}
+function dateBasis(model) {
+  if (model.event_kind === "late") return "入选日期";
+  return model.event_kind === "updates" ? "新增出处入库日期" : "首次入库日期";
 }
 function note(value) {
   return el("p", "muted", value);
@@ -301,9 +305,13 @@ export function filterDialog(model, data, apply) {
   }
   if (data.events) {
     const kind = field("event_kind", "事件范围", eventKinds);
-    const help = note("所选信源中至少一条出处标为一手。独家和调查报道也算，转发原文链接本身不算。详情保留全部出处。");
+    const help = note("");
     function showHelp() {
-      help.hidden = kind.value !== "firsthand";
+      help.textContent = {
+        firsthand: "所选信源中至少一条出处标为一手。独家和调查报道也算，转发原文链接本身不算。详情保留全部出处。",
+        late: "事件在更早的日期入库，按当前各出处最早可查的入选日筛选。补一篇新报道不算重新入选。",
+      }[kind.value] || "";
+      help.hidden = !help.textContent;
     }
     kind.addEventListener("change", showHelp);
     showHelp();
@@ -389,7 +397,7 @@ export function showTools(model, data, dense, apply) {
     btn.querySelector("small").textContent = count(n);
     btn.title =
       tab === "events"
-        ? model.event_kind === "updates" ? "按新增出处的入库日浏览事件" : "按最早入库日浏览合并和待合并的消息"
+        ? "按" + dateBasis(model) + "浏览合并和待合并的消息"
         : tab === "raw"
           ? "逐条查看原始材料"
           : "按生效的判断浏览筛选结果";
@@ -411,7 +419,7 @@ export function showTools(model, data, dense, apply) {
         ? period.slice(5).replace("-", "/")
         : period.replaceAll(" ", "");
   $("period").dataset.short = abbreviated;
-  const basis = data.papers ? "HF 上榜日" : model.event_kind === "updates" ? "新增出处入库日期" : "首次入库日期";
+  const basis = data.papers ? "HF 上榜日" : dateBasis(model);
   nameControl($("period"), collected ? "首次入库日期 · " + collected : basis + " · " + period);
   $("sort").hidden = !!data.papers;
   nameControl($("sort"), "排序 · " + orders[model.order]);

@@ -433,6 +433,55 @@ class ReadmeTests(GitHubReviewCase):
             self.assertEqual(net.call_count, 1)
             self.assertEqual(text.count("本轮停止访问 GitHub"), 2)
 
+    def test_inspect_one_omitted_description_preserves_history_and_does_not_widen_daily_work(self):
+        self.initial(repo(1, "A fast transcriber"), repo(2), repo(3, batch={"size": 9}), repo(4))
+        with judge.screened(self.root) as db, db:
+            db.execute("UPDATE judgments SET label='O' WHERE uid IN ('id:1','id:2')")
+            db.execute("UPDATE judgments SET source='human' WHERE uid='id:2'")
+        with patch("my_ai_news.http.Client") as net, patch.object(brief_clients, "codex", side_effect=answer) as reader:
+            status = self.run_review(readme=True, status=True)
+            self.assertIn("--inspect-readme Example/tool1 --on 2026-12-20", status)
+            for n in (2, 3, 4, 9):
+                with self.assertRaises(ValueError):
+                    self.run_review(inspect_readme=f"Example/tool{n}")
+            for opts in (dict(recheck=["Example/tool1"]), dict(status=True), dict(readme=True),
+                         dict(limit=1), dict(since=date(2026, 12, 20))):
+                with self.assertRaises(ValueError):
+                    self.run_review(inspect_readme="Example/tool1", **opts)
+            net.return_value.get.assert_not_called()
+            reader.assert_not_called()
+            net.return_value.get.return_value = readme_page(1)
+            code, log = self.cli("github-review", "--inspect-readme", "Example/tool1", "--client", "codex")
+            self.assertEqual(code, 0, log)
+            self.assertIn("初筛无关 → 有价值 1", log)
+            self.assertIn("未调用模型", self.run_review(inspect_readme="Example/tool1"))
+            self.assertNotIn("--inspect-readme", self.run_review(readme=True, status=True))
+            net.return_value.get.assert_called_once_with("https://github.com/Example/tool1", follow=False)
+            reader.assert_called_once()
+            self.assertEqual(self.run_review(readme=True, status=True).count("待补采 1 组"), 1)
+        lib = web.Library(self.root)
+        item, = lib.feed(dict(tab="screened", source="@github", readme="added"))["items"]
+        self.assertEqual((item["initial_label"], item["label"], item["title"]), ("O", "V", "Example/tool1"))
+        self.assertEqual(lib.entries[item["id"]].detail["initial_review"]["label"], "O")
+
+    def test_an_interrupted_inspection_only_resumes_explicitly(self):
+        self.initial(repo(1, "Audio transcription"))
+        with judge.screened(self.root) as db, db:
+            db.execute("UPDATE judgments SET label='O'")
+        with patch("my_ai_news.http.Client") as net, patch.object(brief_clients, "codex") as reader:
+            net.return_value.get.side_effect = [readme_page(1, rid=28), readme_page(1)]
+            self.assertIn("仓库编号", self.run_review(inspect_readme="Example/tool1"))
+            reader.assert_not_called()
+            reader.side_effect = ValueError("stopped")
+            with self.assertRaisesRegex(ValueError, "stopped"):
+                self.run_review(inspect_readme="Example/tool1")
+            self.assertIn("未调用模型", self.run_review(readme=True))
+            self.assertEqual(self.results()["labels"], {"O": 1})
+            reader.side_effect = answer
+            self.assertIn("初筛无关 → 有价值", self.run_review(inspect_readme="Example/tool1"))
+            self.assertEqual(net.return_value.get.call_count, 2)
+            self.assertEqual(reader.call_count, 2)
+
     def test_only_initial_model_v_and_unknown_are_reviewed_and_history_is_kept(self):
         self.initial(repo(1), repo(2, ""), repo(3), repo(4), repo(5, batch={"size": 9}), repo(6))
         with judge.screened(self.root) as db, db:

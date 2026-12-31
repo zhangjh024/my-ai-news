@@ -97,6 +97,7 @@ _CURRENT_ONLY = ("v2ex", "forum/", "jike/", "wechat/", "hf-blog", "news/", "linu
 _EVERY_READING = ("models",)
 TURNOVER, LAG, NO_EDITION = "列表断档", "归档滞后", "论文缺期"
 NOTHING = "没有读到帖子"
+SHORT_SEARCH = "搜索覆盖不完整"
 ARCHIVE_SLACK = timedelta(hours=6)  # Nine boards together rarely go this long without a post.
 EDITIONS = 14  # Earlier paper editions read in one run at most.
 DEEPEST = 60  # How many editions back a run looks for one that was never stored. Looking costs no request.
@@ -129,16 +130,22 @@ class Batch:
     board: tuple[tuple[str, int | None, dict], ...] = ()
 
 
-def _github(db, client, *, search_pages=None):
+def _github(db, client, *, search_pages=None, refresh=None):
+    partial = reused = False
     if search_pages:
-        day = github_search.capture(db, client, search_pages)
-        found = github_search.snapshot(db, day)
-        # The whole snapshot stays in github_search. Only pass on what is new
-        # today or rising fast, so the same repositories are not reported daily.
+        if refresh:
+            day, found, reused = github_search.refresh(db, client, search_pages, refresh)
+            partial = not github_search.complete(found)
+        else:
+            day = github_search.capture(db, client, search_pages)
+            found = github_search.snapshot(db, day)
+        # Only pass on what is new today or rising fast.
         fresh, rising = github_search.highlights(found)
         chosen = {row["repo_id"] for row in fresh + rising}
         rows = [row for row in found if row["repo_id"] in chosen]
         proven = github_search.given_away(db, day)
+        if refresh:
+            proven.update(github_search.one_hand(found))
         suspect = {**proven, **github_search.batches(found)}
         source = "搜索接口" if found[-1]["source"] == "api" else "网页搜索"
         note = (f"搜索 {len(found)} / {found[-1]['total']} 个仓库（{source}），"
@@ -155,6 +162,22 @@ def _github(db, client, *, search_pages=None):
         span = github_search.window(found)
         if span > github_search.DAYS:
             note += f"，断档后把建库日期的范围往前多查了 {span - github_search.DAYS} 天"
+        if refresh:
+            note += "，复用本轮已取全的搜索" if reused else "，本轮重新搜索"
+            if partial:
+                note += f"，{SHORT_SEARCH}，仅补入新仓库"
+        elif not github_search.complete(found):
+            # A normal retry would just reopen this same daily snapshot.
+            note += f"，{SHORT_SEARCH}，定时任务保留当天首份快照"
+        # A just-completed search can include pages saved before another round.
+        # Compare each page's observation, including when reopening the daily snapshot.
+        seen = dict(db.execute("""SELECT uid, coalesce(json_extract(item, '$.metrics.observed'), '')
+                                  FROM channel_entries WHERE feed='github-search'
+                                  AND uid IN (SELECT value FROM json_each(?))""",
+                               (json.dumps([f"id:{rid}" for rid in chosen]),)))
+        rows = [r for r in rows if (uid := f"id:{r['repo_id']}") not in seen
+                or (not partial and seen[uid] < r["observed"])
+                or (not partial and not reused and seen[uid] == r["observed"])]
     else:
         day = trending.capture(db, client, datetime.now(timezone.utc))
         rows = db.execute("SELECT * FROM github_trending WHERE day=? ORDER BY rank", (day.isoformat(),)).fetchall()
@@ -191,7 +214,7 @@ def _github(db, client, *, search_pages=None):
         items.append(Signal(uid, repo, f"https://github.com/{repo}",
                             summary=row["description"], via=via, metrics=metrics))
     return Batch(items, f"{day} UTC {note}，项目用途和星数真实性待核对",
-                 store=_mark(late) if search_pages and late else None)
+                 partial=partial, store=_mark(late) if search_pages and late else None)
 
 
 def _mark(late):
@@ -780,6 +803,11 @@ def gather(args, sources, channels):
         raise ValueError("Redlisten 只读周榜，不能和 --reddit-date 或 --reddit-back 一起用")
     if args.github and "github" not in channels:
         raise ValueError("--github 只用于 github 渠道")
+    if args.github_refresh is not None and ("github" not in channels or "search" not in (args.github or ("search",))
+                                            or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", args.github_refresh)):
+        raise ValueError("--github-refresh 只用于 GitHub 搜索，轮次名用 1 到 64 个小写字母、数字、短横线或下划线")
+    if args.all_prompts and "official" not in channels:
+        raise ValueError("--all-prompts 只用于官网采集")
     if args.papers_back is not None and ("papers" not in channels or args.papers_date):
         raise ValueError("--papers-back 只用于 papers 渠道，不能和 --papers-date 一起用")
     if args.subreddit and "reddit" not in channels:
@@ -817,8 +845,8 @@ def gather(args, sources, channels):
             def now():
                 return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
-            results = (read_ahead(db, selected, client, now) if parallel else
-                       ((source, update(db, source, client, now())) for source in selected))
+            results = (read_ahead(db, selected, client, now, all_prompts=args.all_prompts) if parallel else
+                       ((source, update(db, source, client, now(), all_prompts=args.all_prompts)) for source in selected))
             for source, result in results:
                 failed = result.status in ("error", "partial")
                 label = "没能核实" if failed else "首次建基线" if result.status == "baseline" else "检查完成"
@@ -829,7 +857,8 @@ def gather(args, sources, channels):
             if "trending" in (args.github or ("trending",)):
                 ok &= collect_feed(db, "trending", lambda: _github(db, client))
             if "search" in (args.github or ("search",)):
-                ok &= collect_feed(db, "github-search", lambda: _github(db, client, search_pages=args.github_pages))
+                ok &= collect_feed(db, "github-search", lambda: _github(
+                    db, client, search_pages=args.github_pages, refresh=args.github_refresh))
         for url, name in feeds.items():
             feed = f"wechat/{name}"
             ok &= collect_feed(db, feed, lambda: _wechat(db, client, feed, url))

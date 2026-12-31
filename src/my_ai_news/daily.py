@@ -14,6 +14,8 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
+import shlex
 import signal
 import sqlite3
 import subprocess
@@ -79,6 +81,17 @@ CREATE TABLE IF NOT EXISTS ticks (
     ended TEXT NOT NULL DEFAULT '',
     part TEXT NOT NULL,
     note TEXT NOT NULL DEFAULT ''
+);
+-- An explicit new collection owns one search name across interruptions and retries.
+-- The original scope is kept even when a worker never got as far as its first command.
+CREATE TABLE IF NOT EXISTS forced_rounds (
+    tick INTEGER PRIMARY KEY REFERENCES ticks(id),
+    job TEXT NOT NULL UNIQUE,
+    tasks TEXT NOT NULL,
+    after_run INTEGER NOT NULL,
+    named INTEGER NOT NULL,
+    collect_only INTEGER NOT NULL,
+    client TEXT NOT NULL
 );
 -- Every time a task or a stage was started, and how it ended. detail is JSON: what failed and why,
 -- stretches that could not be vouched for, calls to a model, the end of what the command printed.
@@ -461,7 +474,13 @@ def process_slot(now: datetime, hours) -> datetime:
     return max(start for start in starts if start <= now).astimezone(timezone.utc)
 
 
+def reported(status, detail):
+    """A short daily search is a coverage gap even when the scheduled command finished."""
+    return "partial" if status in COMPLETE and detail.get("incomplete_snapshot") else status
+
+
 def outcome_name(status, detail):
+    status = reported(status, detail)
     if status == "empty" and detail.get("discovered"):
         return "有首次发现的待核对条目"
     return NAMES[status]
@@ -586,6 +605,31 @@ def _end(process):
     process.wait()
 
 
+@dataclass(frozen=True)
+class ForcedRound:
+    tick: int
+    job: str
+    tasks: tuple[str, ...]
+    began: datetime
+    after_run: int
+
+    def attempts(self, db):
+        """Last recorded attempt for each task, including earlier resumes."""
+        return {r["task"]: r for r in db.execute("""
+            SELECT task, outcome, detail FROM attempts
+            WHERE tick>=? AND json_extract(detail, '$.forced')=? ORDER BY id
+        """, (self.tick, self.tick))}
+
+
+def _resume(db, number):
+    row = _has(db, "forced_rounds") and db.execute("""
+        SELECT f.*, t.began FROM forced_rounds f JOIN ticks t ON t.id=f.tick WHERE f.tick=?
+    """, (number,)).fetchone()
+    if not row:
+        raise ValueError(f"当前数据目录没有第 {number} 轮强制采集，请核对轮号和数据目录")
+    return ForcedRound(number, row["job"], tuple(json.loads(row["tasks"])), moment(row["began"]), row["after_run"]), row
+
+
 @dataclass
 class Context:
     directory: Path
@@ -597,6 +641,7 @@ class Context:
     clock: object = None  # The time as it moves on while tasks run. now stays where the call began.
     lines: list = field(default_factory=list)
     progress: object = None  # Only the scheduled owner watches committed account batches.
+    forced: ForcedRound | None = None
 
     def __post_init__(self):
         self.clock = self.clock or (lambda: datetime.now(timezone.utc) if self.run is launch else self.now)
@@ -646,15 +691,18 @@ def _settle(db, tick, name, began, seconds, outcome: Outcome, start: datetime, c
                       VALUES (?,?,?,?,?,?,?,?)""",
                    (tick, name, stamp(began), round(seconds, 1), outcome.status, outcome.new, outcome.note,
                     json.dumps(outcome.detail(ran), ensure_ascii=False)))
-        db.execute("""INSERT INTO tasks (id, tried, done, slot, tries, wait_until, outcome, note, unfinished, rested,
-                                         resume)
-                      VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET tried=excluded.tried,
-                      done=excluded.done, slot=excluded.slot, tries=excluded.tries, wait_until=excluded.wait_until,
-                      outcome=excluded.outcome, note=excluded.note, unfinished=excluded.unfinished,
-                      rested=excluded.rested, resume=excluded.resume""",
-                   (name, stamp(end), done, stamp(start), tries, wait, outcome.status, outcome.note,
-                    json.dumps(outcome.unfinished, ensure_ascii=False),
-                    json.dumps(outcome.rested, ensure_ascii=False), resume))
+        # Manual collections have their own retry history. Neither success nor failure
+        # spends a scheduled slot or changes its backoff. New material still enters the inbox.
+        if not outcome.extra.get("forced"):
+            db.execute("""INSERT INTO tasks (id, tried, done, slot, tries, wait_until, outcome, note, unfinished,
+                                             rested, resume)
+                          VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET tried=excluded.tried,
+                          done=excluded.done, slot=excluded.slot, tries=excluded.tries, wait_until=excluded.wait_until,
+                          outcome=excluded.outcome, note=excluded.note, unfinished=excluded.unfinished,
+                          rested=excluded.rested, resume=excluded.resume""",
+                       (name, stamp(end), done, stamp(start), tries, wait, outcome.status, outcome.note,
+                        json.dumps(outcome.unfinished, ensure_ascii=False),
+                        json.dumps(outcome.rested, ensure_ascii=False), resume))
         fresh = outcome.new or outcome.extra.get("discovered")
         if name in config.tasks and (fresh or outcome.extra.get("updated_material")
                                      or outcome.status in (*COMPLETE, "partial")):
@@ -707,8 +755,8 @@ def standing(db, task: Task, now: datetime, config: Config):
 
 # ---------------------------------------------------------------- one call
 
-def run(directory: Path, *, only=None, tasks=(), force=False, within=None, client="", dry_run=False, scheduled=False,
-        quiet=False, now=None, runner=launch, config=None, clock=None) -> int:
+def run(directory: Path, *, only=None, tasks=(), force=False, resume_force=None, within=None, client="", dry_run=False,
+        scheduled=False, quiet=False, now=None, runner=launch, config=None, clock=None) -> int:
     """Do what is due and end. Collecting and reviewing each step aside for a call that is already at it."""
     from . import daily_process, daily_queue, daily_report
 
@@ -718,24 +766,50 @@ def run(directory: Path, *, only=None, tasks=(), force=False, within=None, clien
         raise ValueError("不认识的任务：" + "、".join(unknown) + "。可用的任务：" + "、".join(config.tasks))
     if client and client not in ("claude", "codex", "local"):
         raise ValueError("--client 只能写 claude、codex 或 local")
+    forced = None
+    if resume_force is not None:
+        if scheduled or force or only == "process" or tasks:
+            raise ValueError("--resume-force 沿用原轮的任务，不能和 --force、--scheduled、--only process 或 --task 同用")
+        if not 0 < resume_force < 2 ** 63:
+            raise ValueError("请填写有效的手动采集轮号")
+        with book(directory, create=False) as db:
+            forced, original = _resume(db, resume_force)
+        force, client = True, client or original["client"]
+        if original["named"]:
+            tasks = forced.tasks
+        if original["collect_only"]:
+            only = "collect"
     if scheduled and (only or tasks or force):
         raise ValueError("--scheduled 用于整套日常运行，不能和 --only、--task 或 --force 同用")
     if dry_run:
         print(daily_report.plan(directory, config, now, only=only, tasks=tasks, force=force, client=client,
-                                scheduled=scheduled))
+                                scheduled=scheduled, forced=forced))
         return 0
     # Whoever watches a log wants each line as it happens, not when the call ends.
     ctx = Context(directory, config, now, run=runner, echo=None if quiet else lambda text: print(text, flush=True),
-                  client=client, clock=clock)
+                  client=client, clock=clock, forced=forced)
     began = time.monotonic()
     results, staged = [], []
     with book(directory) as db:
         with db:
             first = db.execute("INSERT OR IGNORE INTO meta VALUES ('enabled', ?)", (stamp(now),)).rowcount
-            tick = db.execute("INSERT INTO ticks (began, part) VALUES (?, ?)", (stamp(now), only or "all")).lastrowid
+            new_round = force and only != "process" and not forced
+            # Chrome checkpoints have subsecond precision. Keep the original boundary on resume.
+            at = now.astimezone(timezone.utc).isoformat() if new_round else stamp(now)
+            tick = db.execute("INSERT INTO ticks (began, part) VALUES (?, ?)", (at, only or "all")).lastrowid
+            if new_round:
+                from . import daily_collect
+                names = tuple(tasks) or tuple(t.id for t in config.tasks.values() if t.enabled)
+                job = f"manual-{now:%Y%m%d}-{tick}-{secrets.token_hex(8)}"
+                after = daily_collect.marks(directory)["channel"]
+                ctx.forced = ForcedRound(tick, job, names, now, after)
+                db.execute("INSERT INTO forced_rounds VALUES (?,?,?,?,?,?,?)",
+                           (tick, job, json.dumps(names), after, bool(tasks), bool(only or tasks), client))
+        if ctx.forced:
+            ctx.say(f"手动采集第 {ctx.forced.tick} 轮，中断后用 ./news daily run --resume-force {ctx.forced.tick} 继续")
         if first:
             ctx.say("第一次运行日常流程。从现在起入库的内容会被追踪，之前已有的沿用原来的范围规则，不补跑历史。")
-        note = ""
+        note = f"手动采集第 {ctx.forced.tick} 轮" if ctx.forced else ""
         try:
             if not only and not tasks:
                 results, staged = daily_queue.run(ctx, db, tick, force=force, within=within, scheduled=scheduled)
@@ -756,10 +830,14 @@ def run(directory: Path, *, only=None, tasks=(), force=False, within=None, clien
                 db.execute("UPDATE ticks SET ended=?, note=? WHERE id=?", (stamp(ctx.clock()), note, tick))
         waiting = db.execute("SELECT count(*) FROM todos WHERE state<>'done'").fetchone()[0]
     text = daily_report.summary(results, staged, time.monotonic() - began, waiting)
+    if ctx.forced:
+        text += f" · 手动采集第 {ctx.forced.tick} 轮（续跑 --resume-force {ctx.forced.tick}）"
     # A quiet call still leaves one line in the log of whatever started it.
     print(text, flush=True) if quiet else ctx.say(text)
-    failed = [name for name, outcome in results + staged if outcome.status in ("error", "timeout", "down")]
-    return int(bool(failed))
+    failed = {"error", "timeout", "down"}
+    if ctx.forced:
+        failed.add("busy")
+    return int(any(outcome.status in failed for _, outcome in results + staged))
 
 
 def note_todo(directory: Path, key: str, *, block=False, page="", note="", now=None) -> str:
@@ -770,16 +848,58 @@ def note_todo(directory: Path, key: str, *, block=False, page="", note="", now=N
         raise ValueError("待办编号只能是：" + "、".join(daily_collect.BROWSER))
     at = stamp(now or datetime.now(timezone.utc))
     with book(directory) as db:
+        if key == "news-review":
+            db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT * FROM todos WHERE key=?", (key,)).fetchone()
+        detail = json.loads(row["detail"]) if row and row["state"] != "done" else {}
+        holds = daily_collect.review_holds(db, detail) if key == "news-review" else {}
+        if key == "news-review" and "by_site" not in detail and (holds or block):
+            from . import daily_process
+            _, current = daily_process.review_queue(directory)
+            if current:
+                detail = current
         if block:
             if not page.startswith("https://") or not note.strip():
                 raise ValueError("--block 要同时写 --page 页面地址 和 --note 情况说明，地址以 https:// 开头")
+            if key == "news-review":
+                site = daily_collect.review_site(page)
+                if row and row["state"] == "blocked" and not holds:
+                    raise ValueError("旧版整项暂停可能涉及多家媒体，原记录已保留。请先核实原验证页面。")
+                holds[site] = dict(page=page, note=note.strip()[:300])
+                daily_collect.save_review_holds(db, holds)
+                daily_collect.scope_reviews(detail, holds)
+                state = "open" if detail["ready"] else "blocked"
+                daily_collect.todo(db, key, daily_collect.BROWSER[key][0], detail, at,
+                                   state=state, page=page, note=holds[site]["note"])
+                return (f"已暂停 {site} 的原文复核，其他媒体可继续。验证完成后运行 "
+                        f"./news daily todo --resume news-review --page {shlex.quote(page)}")
             daily_collect.todo(db, key, daily_collect.BROWSER[key][0], json.loads(row["detail"]) if row else {}, at,
                                state="blocked", page=page, note=note.strip()[:300])
             more = ("这条待办管六个网站，现在六家都停了。只想停一家时先 --resume，再用 "
                     "./news news-chrome mark --state blocked 记那个栏目。") if key == "news-chrome" else ""
             return (f"已记下 {key} 在等人工验证：{page}。验证前程序和 agent 都不会再请求这个网站，其他任务照常。"
                     f"{more}验证完成后运行 ./news daily todo --resume {key}")
+        if key == "news-review" and holds:
+            if not page and len(holds) > 1:
+                raise ValueError("多家媒体正在等验证，请用 --page 指定已完成验证的原文地址")
+            site = daily_collect.review_site(page) if page else next(iter(holds))
+            if site not in holds or (page and holds[site]["page"] != page):
+                raise ValueError("请使用待办中记录的验证页面，其他网站保持暂停")
+            del holds[site]
+            daily_collect.save_review_holds(db, holds)
+            daily_collect.scope_reviews(detail, holds)
+            remaining = next(iter(holds.values()), {})
+            with db:
+                db.execute("""UPDATE todos SET state=?, detail=?, page=?, note=?, updated=?, closed='', handed='', resumed=?
+                              WHERE key='news-review'""",
+                           ("blocked" if holds and not detail["ready"] else "open",
+                            json.dumps(detail, ensure_ascii=False), remaining.get("page", ""),
+                            remaining.get("note", ""), at, at))
+                from . import daily_queue
+                daily_queue.enqueue(db, key, at)
+            return f"已恢复 {site} 的原文复核，另有 {len(holds)} 家仍在等验证。"
+        if key == "news-review" and page:
+            raise ValueError("没有匹配的分站验证记录，旧版整项暂停请先核实全部验证页面")
         # One site of several may be waiting while the to-do itself stays open for the others. The sections
         # are looked at as they stand now: one may have met a check since the routine last came by.
         stuck = daily_collect.stuck_now(directory, row["resumed"] if row else "") if key == "news-chrome" else []
@@ -815,7 +935,7 @@ def main(args) -> int:
     directory = args.data_dir or DEFAULT_DIR
     now = datetime.now(timezone.utc)
     if args.action == "run":
-        return run(directory, only=args.only, tasks=args.task or (), force=args.force,
+        return run(directory, only=args.only, tasks=args.task or (), force=args.force, resume_force=args.resume_force,
                    within=span(args.within).total_seconds() if args.within else None, client=args.client or "",
                    dry_run=args.dry_run, quiet=args.quiet, scheduled=args.scheduled)
     if args.action == "status":

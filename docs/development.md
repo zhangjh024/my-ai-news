@@ -7,6 +7,7 @@
 
 - Python 3.11 或更新，Python 依赖见 `requirements.txt`。`./news` 会用项目里的 `.venv`。新闻的第二份正文对照可选用 Node.js 20 或更新版本。在仓库根目录运行 `npm ci --prefix scripts/webxtract --ignore-scripts --no-audit --no-fund` 安装锁定版本。只装 Python 也能采集，实际调用 webxtract 的集成测试会跳过。
 - 整套测试：`PYTHONPATH=src .venv/bin/python -m unittest discover -s tests`。离线，不联网，不调用模型，约半分钟。
+- 修改阅读评测脚本时，另跑 `PYTHONPATH=src .venv/bin/python -m unittest discover -s evals/reading`。上面的命令不含这组测试。
 - 只跑一个文件：在上面的命令后面加 `-p test_daily.py`。项目没装 pytest。
 - 阅读页的切换测试使用 Playwright 启动独立的无头 Chrome，只访问临时库的本地服务。缺少 Playwright 或 Chrome 时跳过这项，接口测试照常运行。
 - 测试里的网络用假客户端，数据库建在临时目录里。新功能照同一个文件里已有的写法补测试。
@@ -60,7 +61,7 @@ grep -m1 '"""' src/my_ai_news/*.py
 | 初筛和判断 | `judge.py`（筛选库、导出导入和校验）、`judge_run.py`（通用筛选）、`official_review.py`、`official_body.py`（待核对的官网文章读原文）、`github_review.py`、`paper_review.py`、`paper_prompts.py`、`paper_numbers.py`、`wechat_review.py`、`community_review.py`、`community_body.py`、`brief_clients.py`（调用 Claude Code、Codex 和本机程序）、`briefs.py` |
 | 合成事件 | `events.py`（按硬依据分组）、`priority.py`（规则分档，社区的促销招聘预筛也在这里）、`shortlist.py`、`event_merge.py`（模型合并） |
 | 日常运行 | `daily.py`、`daily_collect.py`、`daily_queue.py`、`daily_process.py`、`daily_report.py` |
-| 阅读页 | `web.py`（阅读服务和列表）、`web_overview.py`（每日概览）、`reader_zh.py`（本机翻译），页面文件在 `reader/` |
+| 阅读页 | `web.py`（阅读服务和列表）、`web_overview.py`（每日概览）、`web_picks.py`（精选中的后续和另见链接）、`web_digest.py`（保存精选）、`reader_zh.py`（本机翻译），页面文件在 `reader/` |
 | 环境检查 | `doctor.py` |
 
 - 给已有的一类信源加一个新成员时，它的名字会登记在采集、补正文、事件、阅读页、日常配置和文档里。先搜一个相邻成员的名字把这些地方找全，比如 `grep -rn "forum/grok" src tests config docs`。

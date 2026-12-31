@@ -335,6 +335,24 @@ class LateItems(TestCase):
     def story(self, n, day):
         return Signal(str(n), f"Story {n}", f"https://example.org/{n}", f"{day}T10:00:00+00:00")
 
+    def test_updated_browser_articles_outside_the_window_include_earlier_aggregator_links(self):
+        since, start = "2026-12-22T05:00:00+00:00", "2026-12-17"
+        later = "2026-12-23T08:00:00+00:00"
+        with database(self.directory) as db, db:
+            db.execute("UPDATE news_articles SET read_at=?, via='本机 Chrome' WHERE key LIKE '%/late'", (later,))
+            expected = {judge.item_id("news/n", "https://n.example/late")}
+            self.assertEqual(judge.late(db, since, start, ["news"]), expected)
+            db.execute("CREATE TABLE news_chrome (key TEXT PRIMARY KEY, seen TEXT)")
+            db.execute("UPDATE news_articles SET via='Techmeme',read_at=? WHERE key LIKE '%/old'", (later,))
+            db.execute("UPDATE news_articles SET via='Techmeme' WHERE key LIKE '%/page'")
+            db.execute("INSERT INTO news_chrome SELECT key,? FROM news_articles", (later,))
+            self.assertEqual(judge.late(db, since, start, ["news"]), expected)  # No material update to /page.
+            db.execute("UPDATE news_articles SET read_at=? WHERE key LIKE '%/page'", (later,))
+            expected.add(judge.item_id("news/n", "https://n.example/page"))
+            self.assertEqual(judge.late(db, since, start, ["news"]), expected)
+            self.assertEqual(judge.late(db, since, start, skip={"news"}), set())
+            self.assertEqual(judge.late(db, "2026-12-24", start), set())
+
     def test_late_bodies_and_first_sightings_obey_the_same_channel_filter(self):
         since, start = "2026-12-21T00:00:00+00:00", "2026-12-17"
         with database(self.directory) as db, db:

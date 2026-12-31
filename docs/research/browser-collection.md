@@ -191,3 +191,32 @@ open -a "Firefox Developer Edition" --args --marionette --remote-debugging-port=
 | WSJ | 一打开就要求验证 | 没开 |
 
 受控的 Firefox 不适合读这几家。同一天凌晨用普通 Chrome 补采时，Bloomberg 和 WSJ 都没有被拦，差别可能来自受控标记。两次的时间、浏览器和当天的访问次数都不同，也没做对照，所以不能确定原因。
+
+## 2026-12-27 五家原文加载过程和纽约时报订阅范围
+
+北京时间 23:13 至 23:15，Codex 在用户的本机 Chrome 里每家抽查 1 篇。沿用浏览器当前状态，没有登录、切换账号或改动扩展。仅核对能否看到文末，未改这些文章的正式复核结论。此次抽查不能推断整站、其他配置或无人值守任务都可读。
+
+| 媒体与样本 | 原页观察 |
+|---|---|
+| [彭博，Meta 眼镜](https://www.bloomberg.com/news/articles/2026-12-24/meta-smart-glasses-banned-in-netherlands-over-privacy-concerns-my1k4dgu) | 复用已打开的文章，末段讨论隐私法规，随后是终端推广。 |
+| [路透，中国支付机构](https://www.reuters.com/legal/government/ai-powered-hack-hits-over-50-chinese-payment-firms-caixin-reports-2026-12-27/) | 起初空白。等原页出现正文后，可见监管提示、北京采编署名和新闻准则。只数较长的段落标签会误把订阅提示和准则当成全部正文。 |
+| [华尔街日报，初级岗位薪酬](https://www.wsj.com/lifestyle/careers/ai-is-helping-junior-hires-do-more-so-why-are-they-losing-ground-on-pay-0c52d8a3) | 初次只有两段和版权行，等待原页后出现薪酬数据、招聘案例、末段、版权行和作者简介。 |
+| [金融时报，企业如何用 AI](https://www.ft.com/content/fe522b3b-fbcd-4ab4-8e77-f10e82a4ee13) | 可见零售、餐饮和农业案例，末段后有版权行和评论入口。 |
+| [华盛顿邮报，研究人员使用 Claude](https://www.washingtonpost.com/technology/2026/12/24/theyre-top-ai-researchers-their-favorite-ai-no-longer-wants-help/) | 研究者、公司回应和末段之后可见更正及通讯订阅栏。 |
+
+纽约时报主站没有取得工具读页权限（原因与恢复见[12-28 复测](#2026-12-28-恢复-chrome-devtools-mcp-后复测纽约时报)）。用户截图的 4 篇均已在库，同一晚的科技、商业、政治、纽约本地 4 份官方订阅仅覆盖其中 1 篇。按项目订阅解析器回放，110 条有导语，0 条带正文。未重试受限页面，未把截图、测试或历史结果当作当前正文读取成功。
+
+## 2026-12-28 恢复 Chrome DevTools MCP 后复测纽约时报
+
+12-27 拒读是因 `chrome-devtools` MCP 被 macOS 拦截 `DevToolsActivePort`，Codex 回退到内置 Browser Use 后触发服务端站点安全策略（`site_status_blocked`）。补授 Chrome 目录权限并新开会话后，仅用 `chrome-devtools` MCP 只读复测（未改库、未存正文）：
+
+- **AI 栏目页**（`https://www.nytimes.com/spotlight/artificial-intelligence`）：正常读取标题与前 5 条报道，无 DataDome 验证。
+- **文章正文**（[To Understand A.I.’s Leap Forward in 2026, Watch It Play These Games](https://www.nytimes.com/2026/12/24/science/ai-2026-puzzle-games.html)）：33 段、约 1,799 词，可见末段、作者简介与评论入口，无付费墙或验证。
+
+仅针对 Codex 桌面端工具链；网站自身反爬仍需遵守访问间隔。
+
+## 2026-12-30 FT 原文复测
+
+[OpenAI 上市报道](https://www.ft.com/content/2041badc-7d50-419d-aa76-fa40c01d530a)的原页在 Chrome 和 Firefox 都只显示了插件提示。分别点开同篇 FT App 链接后，两个浏览器都能读到相同末段，后面有相关报道、评论和版权信息。Chrome 中目标正文有 22 段，另有相邻文章，统计时只取当前标题下的正文。
+
+用本机 Chrome 重查 FT 历史复核。带 `--retry` 的队列共有 24 篇，与旧复核按原文和版本匹配后，排除 13 篇首次待读稿。其余 11 篇原为 `正文未核实`，均在官方 App 读到文末，8 篇重点关注、3 篇普通收录。年度股市盘点的部分嵌入内容未显示，未推算正文没列的涨幅。只写回复核依据、结论和概括等字段，原始文章和初筛逐条比对无变化。此次结果只适用于这批样本。
